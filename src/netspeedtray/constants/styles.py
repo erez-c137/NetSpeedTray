@@ -72,6 +72,12 @@ class UIStyleConstants:
     CARD_BG_DARK: Final[str] = "#2D2D2D"
     CARD_STROKE_LIGHT: Final[str] = "#E5E5E5"
     CARD_STROKE_DARK: Final[str] = "#3A3A3A"
+    # A combo pop-up's separator (#633): a Fluent hairline with breathing room. Light uses the card
+    # stroke; dark can't - #3A3A3A on the #3C3C3C pop-up is invisible - so it takes the same ~20-step
+    # lift from its surface that the light stroke has (#E5E5E5 on #F9F9F9).
+    COMBOBOX_SEPARATOR_DARK: Final[str] = "#505050"
+    COMBOBOX_SEPARATOR_ROW_HEIGHT: Final[int] = 9   # 4 px above, the 1 px line, 4 px below
+    COMBOBOX_SEPARATOR_INSET: Final[int] = 4        # from the pop-up's sides
     SUBTLE_FILL_LIGHT: Final[str] = "rgba(0, 0, 0, 0.04)"   # hover overlay
     SUBTLE_FILL_DARK: Final[str] = "rgba(255, 255, 255, 0.06)"
 

@@ -280,37 +280,14 @@ def memory_label_width(metrics) -> int:
     return metrics.horizontalAdvance(constants.renderer.MEMORY_LABEL_VRAM + " ")
 
 
-def format_speed(
-    speed: float,
-    i18n,
-    use_megabytes: bool = False,  # Deprecated
-    *,
-    force_mega_unit: bool = False,
-    decimal_places: int = 1,
-    unit_type: str = "bits_decimal",
-    fixed_width: bool = False,
-    short_labels: bool = False,
-    split_unit: bool = False
-) -> str | Tuple[str, str]:
-    """
-    Format a speed value (in bytes/sec) into human-readable components.
-    
-    Returns:
-        If split_unit is True: Tuple[str, str] (formatted_value, unit)
-        If split_unit is False: str "formatted_value unit"
-    """
-    if not isinstance(speed, (int, float)):
-        raise TypeError(f"Speed must be a number (int or float), got {type(speed)}")
-
-    # Self-clamp decimal_places: production config already constrains it, but this is a public
-    # helper and a negative value would make the f-string ".{-1}f" raise ValueError.
-    decimal_places = max(0, min(2, int(decimal_places)))
-
+def _speed_tier_value(speed: float, force_mega_unit: bool, decimal_places: int,
+                      unit_type: str) -> Tuple[int, float, float, Tuple[float, float, float, float]]:
+    """``format_speed``'s unit choice: (tier 0 base .. 3 giga, value in that unit, the rate in bits or
+    bytes per second, the four tier divisors). ``decimal_places`` is already clamped."""
     current_speed = max(0.0, float(speed))
     if not math.isfinite(current_speed):
         current_speed = 0.0   # reject NaN/inf so we never render the literal "inf"/"nan" (#14)
     val: float
-    unit: str
     network_consts = constants.network.units
 
     # Select divisors based on binary vs decimal
@@ -326,9 +303,6 @@ def format_speed(
         mega_div = network_consts.MEGA_DIVISOR
         giga_div = network_consts.GIGA_DIVISOR
     
-    # Get translated labels [base, kilo, mega, giga]
-    labels = get_unit_labels_for_type(i18n, unit_type, short_labels)
-    
     # Select numeric value based on bytes vs bits
     speed_value = current_speed if is_bytes else current_speed * network_consts.BITS_PER_BYTE
 
@@ -343,7 +317,6 @@ def format_speed(
     if current_speed < network_consts.MINIMUM_DISPLAY_SPEED:
         tier = 2 if force_mega_unit else 1
         val = 0.0
-        unit = labels[tier]
     elif force_mega_unit:
         tier = 2
         val = speed_value / mega_div
@@ -354,7 +327,6 @@ def format_speed(
         if round(val, decimal_places) >= step_ratio:
             tier = 3
             val = speed_value / giga_div
-        unit = labels[tier]
     else:
         if speed_value >= giga_div:
             tier = 3
@@ -376,21 +348,89 @@ def format_speed(
                 break
             tier += 1
             val = speed_value / divisors[tier]
+
+    return tier, val, speed_value, divisors
+
+
+def _speed_number_text(val: float, tier: int, decimal_places: int) -> str:
+    """``format_speed``'s number before the locale separator: whole in the base unit, else
+    ``decimal_places`` decimals."""
+    return f"{val:.0f}" if tier == 0 else f"{val:.{decimal_places}f}"
+
+
+def _has_nonzero_digit(text: str) -> bool:
+    return any(ch in "123456789" for ch in text)
+
+
+def speed_reads_nonzero_at(speed: float, tier: int, *, decimal_places: int = 1,
+                           unit_type: str = "bits_decimal") -> bool:
+    """Would ``speed`` (bytes/sec), shown in unit ``tier``, read as something other than zero ("0.3",
+    not "0.0")? The live widget's unit hold keeps a larger unit only while it does (#633)."""
+    try:
+        speed = float(speed)
+    except (TypeError, ValueError):
+        speed = 0.0
+    dp = max(0, min(2, int(decimal_places)))
+    tier = max(0, min(3, int(tier)))
+    _tier, _val, speed_value, divisors = _speed_tier_value(speed, False, dp, unit_type)
+    return _has_nonzero_digit(_speed_number_text(speed_value / divisors[tier], tier, dp))
+
+
+def speed_unit_tier(speed: float, *, force_mega_unit: bool = False, decimal_places: int = 1,
+                    unit_type: str = "bits_decimal") -> int:
+    """The unit tier (0 base, 1 kilo, 2 mega, 3 giga) ``format_speed`` picks for ``speed`` (bytes/sec)
+    with these settings - what the live widget's unit hold compares (#633)."""
+    try:
+        speed = float(speed)
+    except (TypeError, ValueError):
+        speed = 0.0
+    dp = max(0, min(2, int(decimal_places)))
+    return _speed_tier_value(speed, force_mega_unit, dp, unit_type)[0]
+
+
+def format_speed(
+    speed: float,
+    i18n,
+    use_megabytes: bool = False,  # Deprecated
+    *,
+    force_mega_unit: bool = False,
+    decimal_places: int = 1,
+    unit_type: str = "bits_decimal",
+    fixed_width: bool = False,
+    short_labels: bool = False,
+    split_unit: bool = False,
+    min_tier: Optional[int] = None
+) -> str | Tuple[str, str]:
+    """
+    Format a speed value (in bytes/sec) into human-readable components.
+
+    ``min_tier`` (0 base, 1 kilo, 2 mega, 3 giga): render in at least that unit - the live widget's
+    held unit (core/unit_hold, #633). A value whose own unit is larger keeps it, so nothing ever shows
+    wider than it would without the hold. None (every other caller) changes nothing.
+    
+    Returns:
+        If split_unit is True: Tuple[str, str] (formatted_value, unit)
+        If split_unit is False: str "formatted_value unit"
+    """
+    if not isinstance(speed, (int, float)):
+        raise TypeError(f"Speed must be a number (int or float), got {type(speed)}")
+
+    # Self-clamp decimal_places: production config already constrains it, but this is a public
+    # helper and a negative value would make the f-string ".{-1}f" raise ValueError.
+    decimal_places = max(0, min(2, int(decimal_places)))
+
+    tier, val, speed_value, divisors = _speed_tier_value(speed, force_mega_unit, decimal_places, unit_type)
+    # Get translated labels [base, kilo, mega, giga]
+    labels = get_unit_labels_for_type(i18n, unit_type, short_labels)
+    unit = labels[tier]
+
+    if min_tier is not None and int(min_tier) > tier:
+        tier = min(3, int(min_tier))
+        val = speed_value / divisors[tier]
         unit = labels[tier]
 
     # Format numeric part
-    if tier == 0:
-        formatted_val = f"{val:.0f}"
-    else:
-        formatted_val = f"{val:.{decimal_places}f}"
-
-    # Traffic that rounds to zero reads "below the smallest step" - "<0.1" (or "<1" / "<0.01") - instead of a
-    # "0.0" that looks like nothing is moving (#556). True zero still reads "0.0", and no extra digits are added
-    # (2.1.5 tried that and #303 read it as a broken Decimal places setting). Only the forced mega unit gets
-    # here: auto mode steps down to a smaller unit first, so its tier >= 1 values are always >= 1.
-    if current_speed > 0 and tier > 0 and round(val, decimal_places) == 0:
-        smallest_step = "1" if decimal_places == 0 else "0." + "0" * (decimal_places - 1) + "1"
-        formatted_val = network_consts.BELOW_STEP_PREFIX + smallest_step
+    formatted_val = _speed_number_text(val, tier, decimal_places)
 
     if fixed_width:
         # Use reference string to match logic in layout/renderer
@@ -431,27 +471,10 @@ def compact_speed_reference_strings(decimal_places: int, whole_from_ten: bool,
     return refs
 
 
-def format_speed_compact(
-    upload: float,
-    download: float,
-    i18n,
-    *,
-    force_mega_unit: bool = False,
-    decimal_places: int = 1,
-    unit_type: str = "bits_decimal",
-    short_labels: bool = False,
-    whole_from_ten: bool = False,
-) -> Tuple[str, str, str]:
-    """``(upload_text, download_text, unit)`` for the side-taskbar compact readout - the sibling of
-    ``format_speed`` for a widget too narrow for a unit on every row.
-
-    - ONE shared unit for both values: the smallest whose larger value stays below 999.5 (rounds to at
-      most three digits). ``force_mega_unit`` keeps the mega floor and still promotes to giga.
-    - At most three digits per value (``99.9``, ``999``); ``whole_from_ten`` drops the decimal from 10
-      up (the Small 32 px bar). ``decimal_places`` 0 is honoured, 2 is capped to 1.
-    - The locale's decimal separator, as ``format_speed`` uses.
-    """
-    dp = max(0, min(1, int(decimal_places)))
+def _compact_tier_values(upload: float, download: float, force_mega_unit: bool,
+                         unit_type: str) -> Tuple[int, float, float, Tuple[float, float, float, float]]:
+    """``format_speed_compact``'s shared unit: (tier, upload and download in bits or bytes per second,
+    the four tier divisors)."""
     units = constants.network.units
     is_binary = unit_type.endswith("_binary")
     is_bytes = unit_type.startswith("bytes")
@@ -477,6 +500,53 @@ def format_speed_compact(
         tier = floor_tier
         while tier < 3 and peak / divisors[tier] >= 999.5:
             tier += 1
+    return tier, up, dw, divisors
+
+
+def compact_reads_nonzero_at(upload: float, download: float, tier: int, *, decimal_places: int = 1,
+                             unit_type: str = "bits_decimal") -> bool:
+    """``speed_reads_nonzero_at`` for the side-taskbar readout's shared unit: does the larger of the two
+    values read as something other than zero in unit ``tier``?"""
+    dp = max(0, min(1, int(decimal_places)))
+    tier = max(0, min(3, int(tier)))
+    _tier, up, dw, divisors = _compact_tier_values(upload, download, False, unit_type)
+    tier_dp = 0 if tier == 0 else dp
+    return _has_nonzero_digit(_compact_number(max(up, dw) / divisors[tier], tier_dp, False))
+
+
+def compact_speed_unit_tier(upload: float, download: float, *, force_mega_unit: bool = False,
+                            unit_type: str = "bits_decimal") -> int:
+    """The shared unit tier ``format_speed_compact`` picks for these rates (bytes/sec) - what the live
+    widget's unit hold compares for the side-taskbar readout (#633)."""
+    return _compact_tier_values(upload, download, force_mega_unit, unit_type)[0]
+
+
+def format_speed_compact(
+    upload: float,
+    download: float,
+    i18n,
+    *,
+    force_mega_unit: bool = False,
+    decimal_places: int = 1,
+    unit_type: str = "bits_decimal",
+    short_labels: bool = False,
+    whole_from_ten: bool = False,
+    min_tier: Optional[int] = None,
+) -> Tuple[str, str, str]:
+    """``(upload_text, download_text, unit)`` for the side-taskbar compact readout - the sibling of
+    ``format_speed`` for a widget too narrow for a unit on every row.
+
+    - ONE shared unit for both values: the smallest whose larger value stays below 999.5 (rounds to at
+      most three digits). ``force_mega_unit`` keeps the mega floor and still promotes to giga.
+    - At most three digits per value (``99.9``, ``999``); ``whole_from_ten`` drops the decimal from 10
+      up (the Small 32 px bar). ``decimal_places`` 0 is honoured, 2 is capped to 1.
+    - The locale's decimal separator, as ``format_speed`` uses.
+    - ``min_tier``: the live widget's held shared unit (#633), as in ``format_speed``; None changes nothing.
+    """
+    dp = max(0, min(1, int(decimal_places)))
+    tier, up, dw, divisors = _compact_tier_values(upload, download, force_mega_unit, unit_type)
+    if min_tier is not None and int(min_tier) > tier:
+        tier = min(3, int(min_tier))
     labels = get_unit_labels_for_type(i18n, unit_type, short_labels)
     tier_dp = 0 if tier == 0 else dp          # whole bits/bytes, like format_speed's base unit
     up_txt = _compact_number(up / divisors[tier], tier_dp, whole_from_ten)

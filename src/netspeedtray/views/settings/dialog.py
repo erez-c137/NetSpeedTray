@@ -43,7 +43,7 @@ from netspeedtray.views.settings.pages.appearance import AppearancePage
 from netspeedtray.views.settings.pages.hardware import HardwarePage
 from netspeedtray.views.settings.pages.advanced import AdvancedPage
 # units.py + colors.py are now embedded inside AppearancePage (the dialog reaches them via
-# appearance_page.units_section / .colors_section for the Force-MB rule + color-picker routing).
+# appearance_page.units_section / .colors_section for the threshold unit + color-picker routing).
 from netspeedtray.views.widget.preview import PreviewWidget
 
 
@@ -474,8 +474,8 @@ class SettingsDialog(QDialog):
             page.layout_changed.connect(self._adjust_size_and_reposition)
         if name == "appearance":
             units, colors = page.units_section, page.colors_section
-            units.unit_type.currentIndexChanged.connect(
-                lambda _i: colors.set_unit_type(units.unit_type.currentData()))
+            units.speed_units.currentIndexChanged.connect(
+                lambda _i: colors.set_unit_type(units.current_unit_type()))
         if name == "hardware":
             # The Record-hardware-history card greys out live as CPU/GPU monitoring is switched.
             page.monitor_cpu.toggled.connect(self._sync_record_card)

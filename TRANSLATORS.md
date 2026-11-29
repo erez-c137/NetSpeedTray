@@ -200,6 +200,12 @@ Other locales (English, German, Spanish) are currently maintained by the project
 > - `USAGE_HISTORY_MENU_ITEM` - an optional right-click menu item, off unless turned on in Settings > General > Right-click menu items (#619): "Usage &history". It opens the same window as your `USAGE_HISTORY_TITLE`, so use the same words plus an Alt-key letter (same rule as above; CJK and Bengali `(&H)`).
 > - **Hebrew:** masculine singular, like the rest of `he_IL`; the Lock item is a noun, "נעילת מיקום", matching "איפוס מיקום".
 
+> 🆕 **Pending native review for 2.2.2 (one "Speed units" choice, #633, see #364):** every non-English value below is machine-drafted (AI-assisted) and not yet checked by a native speaker. All 16 translated locales. Settings > Appearance used to have a "Unit type" list and an "Always show megabytes" switch; they are one list now, and its entries are built from your own unit labels (`MBITS_LABEL`, `KBPS_LABEL`, ...) joined with " · " - so there is nothing to translate per entry.
+> - `SPEED_UNITS_LABEL` - the list's title: "Speed units".
+> - `SPEED_UNITS_DESC` - the line under it: "The widget only uses the units shown. Mbps matches internet plans, MB/s matches download apps." **Write "Mbps" and "MB/s" exactly as your `MBITS_LABEL` and `MBPS_LABEL`** (German "Mbit/s", French "Mbit/s" / "Mo/s", Polish "Mb/s", Russian "Мбит/с" / "МБ/с", Japanese "MB/秒") - the list shows them that way. "Internet plans" are the speeds a provider sells; "download apps" are browsers' download lists, Steam and similar, which show MB/s.
+> - **Removed:** `FORCE_MB_LABEL`, `UNIT_TYPE_LABEL`, `UNIT_TYPE_BITS_DECIMAL`, `UNIT_TYPE_BITS_BINARY`, `UNIT_TYPE_BYTES_DECIMAL`, `UNIT_TYPE_BYTES_BINARY`.
+> - **Hebrew:** masculine singular; the description starts with a Hebrew word ("היישומון משתמש ...") so the line keeps its right-to-left direction.
+
 ## How translation works in NetSpeedTray
 
 - Each locale lives in a single JSON file under [`src/netspeedtray/constants/locales/`](src/netspeedtray/constants/locales/)
