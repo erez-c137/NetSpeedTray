@@ -75,6 +75,51 @@ ALSO
 
 ---
 
+## [2.2.2-beta.2] - November 30, 2026
+
+*A beta, for testers. It's a manual download from the release page - the in-app updater, WinGet
+and the Store never offer prereleases.*
+
+Since beta.1: one clear "Speed units" choice, and the widget stops flickering on light traffic.
+
+> **Upgrading:** "Unit type" and "Always show megabytes" are now one setting, **Speed units**
+> (Settings → Appearance). Your choice carries over as it is.
+
+### Changed
+
+- **One "Speed units" choice instead of two.** "Unit type" and "Always show megabytes" are now a single
+  list that shows the units themselves: **Mbps · Gbps** (the default), **Kbps · Mbps · Gbps**,
+  **MB/s · GB/s** and **KB/s · MB/s · GB/s**, with the 1024-based units (Kibps, KiB/s, ...) below a
+  divider. The widget only ever uses the units in the entry you pick. ([#635]; from [#633], thanks
+  [@lootoscz])
+- **Light traffic reads "0.0" again in Mbps · Gbps,** not "<0.1". Background traffic comes in short
+  bursts, so the widget flipped between "0.0" and "<0.1" every second or two - the very jumping a fixed
+  unit is there to prevent. If you want to see small speeds, pick an entry that starts with Kbps (or
+  KB/s). This undoes 2.2.1's "<0.1" ([#578]). ([#635]; [#633], thanks [@lootoscz])
+- **Automatic units are calmer.** The widget moves up a unit as soon as a speed needs it, but only moves
+  back down once the smaller unit has fit for 5 seconds, so a speed hovering around 1 Mbps no longer
+  flips between "980.0 Kbps" and "1.0 Mbps". It never holds a unit where the speed would read "0.0": it
+  drops straight to the right one. Only the live widget (and the Start panel) do this; the Monitor
+  shows each value in its own unit, as before. ([#635]; the "calmer" option in [#577])
+
+### Developer notes
+
+- `format_speed(min_tier=)` renders at a given unit or larger; `None` (every existing caller) is
+  byte-identical, which a test sweeps across all unit types, modes and decimal places. The hold lives in
+  `core/unit_hold.py` (Qt-free, monotonic clock) and only reaches the painter through `WidgetMetrics`.
+- A test that failed every night between 00:00 and 00:50 (its "50 minutes ago" landed on the previous
+  day, where the Overview rightly adds the date) now keeps its sample on today's date. ([#634])
+- 9,973 tests.
+
+[#577]: https://github.com/erez-c137/NetSpeedTray/issues/577
+[#578]: https://github.com/erez-c137/NetSpeedTray/pull/578
+[#633]: https://github.com/erez-c137/NetSpeedTray/issues/633
+[#634]: https://github.com/erez-c137/NetSpeedTray/pull/634
+[#635]: https://github.com/erez-c137/NetSpeedTray/pull/635
+[@lootoscz]: https://github.com/lootoscz
+
+---
+
 ## [2.2.2-beta.1] - November 26, 2026
 
 *A beta, for testers. It's a manual download from the release page - the in-app updater, WinGet
