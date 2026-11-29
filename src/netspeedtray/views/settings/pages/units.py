@@ -1,14 +1,40 @@
 """
 Units and "Speed text layout" (was "Interface Layout" until 2.2.2 D7), embedded in the Appearance page.
 """
-from typing import Dict, Any, Callable
+from typing import Dict, Any, Callable, Optional, Tuple
 
 from PyQt6.QtWidgets import QWidget
 
 from netspeedtray import constants
 from netspeedtray.utils.components import Win11Toggle, Win11Segmented, SettingCard, Win11ComboBox
-from netspeedtray.utils.helpers import line_spacing_px
+from netspeedtray.utils.helpers import line_spacing_px, get_unit_labels_for_type
 from netspeedtray.views.settings.pages._fluent import section_header, page_layout, as_int
+
+# The "Speed units" choices (#633), in list order: (unit_type, speed_display_mode). None is the separator
+# between the everyday decimal units and the binary ones. One choice stands for the old "Unit type" combo
+# plus the "Always show megabytes" switch; the config keys and their values are unchanged.
+SPEED_UNIT_CHOICES: Tuple[Optional[Tuple[str, str]], ...] = (
+    ("bits_decimal", "always_mbps"),
+    ("bits_decimal", "auto"),
+    ("bytes_decimal", "always_mbps"),
+    ("bytes_decimal", "auto"),
+    None,
+    ("bits_binary", "always_mbps"),
+    ("bits_binary", "auto"),
+    ("bytes_binary", "always_mbps"),
+    ("bytes_binary", "auto"),
+)
+
+
+def speed_units_text(i18n, unit_type: str, speed_display_mode: str) -> str:
+    """A choice's text, from the unit labels the widget paints: the mega and giga units for the fixed
+    mode ("Mbps · Gbps"), kilo to giga for automatic ("Kbps · Mbps · Gbps"). No string per entry, and a
+    locale that translates its units ("Mbit/s") shows its own. The labels are Latin/Cyrillic/CJK runs
+    around a neutral middle dot, so a right-to-left (Hebrew) list keeps them in reading order as one
+    left-to-right run - no bidi marks, which Segoe UI has no glyph for (see _line_spacing_text)."""
+    labels = [str(label) for label in get_unit_labels_for_type(i18n, unit_type, False)]
+    return " · ".join(labels[2:] if speed_display_mode == "always_mbps" else labels[1:])
+
 
 class UnitsPage(QWidget):
     def __init__(self, i18n, on_change: Callable[[], None]):
@@ -29,20 +55,24 @@ class UnitsPage(QWidget):
         # --- Data Format ---
         layout.addWidget(section_header(self._tr("DISPLAY_FORMAT_GROUP", "Data Format")))
 
-        self.unit_type = Win11ComboBox()
-        self.unit_type.addItem(self.i18n.UNIT_TYPE_BITS_DECIMAL, "bits_decimal")
-        self.unit_type.addItem(self.i18n.UNIT_TYPE_BITS_BINARY, "bits_binary")
-        self.unit_type.addItem(self.i18n.UNIT_TYPE_BYTES_DECIMAL, "bytes_decimal")
-        self.unit_type.addItem(self.i18n.UNIT_TYPE_BYTES_BINARY, "bytes_binary")
-        self.unit_type.setMinimumWidth(180)
-        self.unit_type.currentIndexChanged.connect(self.on_change)
-        layout.addWidget(SettingCard(self.i18n.UNIT_TYPE_LABEL, control=self.unit_type))
-
-        # Force MB Display - when on, the renderer forces MB output regardless of unit type.
-        self.speed_display_mode = Win11Toggle(label_text="")
-        self.speed_display_mode.toggled.connect(self._on_force_mb_toggled)
-        layout.addWidget(SettingCard(self._tr("FORCE_MB_LABEL", "Force MB Display"),
-                                     control=self.speed_display_mode))
+        # Speed units (#633): one choice for the unit family and fixed vs automatic sizing - it replaced
+        # the "Unit type" combo and the "Always show megabytes" switch. Each item's data is
+        # (unit_type, speed_display_mode); the separator item is disabled, so arrows and the wheel skip it.
+        speed_units_label = self._tr("SPEED_UNITS_LABEL", "Speed units")
+        self.speed_units = Win11ComboBox()
+        for choice in SPEED_UNIT_CHOICES:
+            if choice is None:
+                self.speed_units.insertSeparator(self.speed_units.count())
+            else:
+                self.speed_units.addItem(speed_units_text(self.i18n, *choice), choice)
+        self.speed_units.setMinimumWidth(180)
+        self.speed_units.setAccessibleName(speed_units_label)
+        self.speed_units.currentIndexChanged.connect(self.on_change)
+        layout.addWidget(SettingCard(
+            speed_units_label,
+            description=self._tr("SPEED_UNITS_DESC", "Mbps · Gbps keeps the number steady. "
+                                                     "The others also show small speeds."),
+            control=self.speed_units))
 
         # Decimals - a 3-value enum {0,1,2}: a segmented control is the native Win11 idiom, NOT a
         # continuous slider (which implied a magnitude and showed a meaningless "1").
@@ -109,17 +139,15 @@ class UnitsPage(QWidget):
         return f"\u202a{text}\u202c" if getattr(self.i18n, "is_rtl", False) is True else text
 
     def load_settings(self, config: Dict[str, Any]):
-        # Unit Type
-        ut = config.get("unit_type", "bytes_binary")
-        idx = self.unit_type.findData(ut)
-        if idx >= 0: self.unit_type.setCurrentIndex(idx)
-        
-        # Force MB toggle
-        mode = config.get("speed_display_mode", "auto")
-        is_forced_mb = True if mode == "always_mbps" else False
-        self.speed_display_mode.setChecked(is_forced_mb)
-        self.unit_type.setEnabled(True)
-        
+        # Speed units: the entry for unit_type + speed_display_mode (an unknown pair keeps the default).
+        defaults = constants.config.defaults
+        choice = (config.get("unit_type", defaults.DEFAULT_UNIT_TYPE),
+                  config.get("speed_display_mode", defaults.DEFAULT_SPEED_DISPLAY_MODE))
+        idx = self._speed_units_index(choice)
+        if idx < 0:
+            idx = self._speed_units_index((defaults.DEFAULT_UNIT_TYPE, defaults.DEFAULT_SPEED_DISPLAY_MODE))
+        self.speed_units.setCurrentIndex(max(0, idx))
+
         # Others
         self.decimal_places.setValue(as_int(config.get("decimal_places"),
                                             constants.config.defaults.DEFAULT_DECIMAL_PLACES))
@@ -139,8 +167,7 @@ class UnitsPage(QWidget):
 
 
     def get_settings(self) -> Dict[str, Any]:
-        speed_mode = "always_mbps" if self.speed_display_mode.isChecked() else "auto"
-        unit_type = self.unit_type.currentData()
+        unit_type, speed_mode = self.current_speed_units()
 
         return {
             "unit_type": unit_type,
@@ -153,7 +180,22 @@ class UnitsPage(QWidget):
             "line_spacing": self.line_spacing.value(),
         }
 
-    def _on_force_mb_toggled(self, checked: bool) -> None:
-        """Handler when the Force MB toggle changes."""
-        # The toggle state is saved, and the rendering logic will handle the display.
-        self.on_change()
+    def _speed_units_index(self, choice: Tuple[str, str]) -> int:
+        """The list row holding ``choice`` (unit_type, speed_display_mode), or -1. A loop, not findData:
+        the data is a Python tuple, which QVariant compares by identity."""
+        for row in range(self.speed_units.count()):
+            data = self.speed_units.itemData(row)
+            if isinstance(data, tuple) and tuple(data) == tuple(choice):
+                return row
+        return -1
+
+    def current_speed_units(self) -> Tuple[str, str]:
+        """(unit_type, speed_display_mode) of the selected Speed units entry."""
+        data = self.speed_units.currentData()
+        if isinstance(data, tuple) and len(data) == 2:
+            return data[0], data[1]
+        defaults = constants.config.defaults
+        return defaults.DEFAULT_UNIT_TYPE, defaults.DEFAULT_SPEED_DISPLAY_MODE
+
+    def current_unit_type(self) -> str:
+        return self.current_speed_units()[0]

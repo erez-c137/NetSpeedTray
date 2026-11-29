@@ -92,7 +92,7 @@ def test_appearance_section_order(dlg):
 
 def test_appearance_tab_order_follows_the_new_section_order(dlg):
     a = dlg.appearance_page
-    pos = _focus_positions(dlg, [a.font_family_button, a.units_section.unit_type,
+    pos = _focus_positions(dlg, [a.font_family_button, a.units_section.speed_units,
                                  a.units_section.hide_arrows, a.colors_section.enable_colors,
                                  a.background_color_button, a.use_separate_arrow_font,
                                  a.use_custom_arrow_colors])

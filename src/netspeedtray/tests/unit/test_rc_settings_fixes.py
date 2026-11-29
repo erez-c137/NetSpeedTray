@@ -359,8 +359,8 @@ def test_monitor_names_are_translated(qtbot, lang):
 def test_threshold_unit_follows_a_unit_change(qtbot):
     dlg, _ = _make(qtbot, dict(DEFAULTS, unit_type="bits_decimal", color_coding=True))
     before = dlg.colors_page.high_speed_threshold.suffix()
-    ut = dlg.units_page.unit_type
-    ut.setCurrentIndex(ut.findData("bytes_binary"))
+    su = dlg.units_page.speed_units
+    su.setCurrentIndex(dlg.units_page._speed_units_index(("bytes_binary", "always_mbps")))
     after = dlg.colors_page.high_speed_threshold.suffix()
     assert after != before
     assert after == dlg.colors_page._threshold_suffix({"unit_type": "bytes_binary"})

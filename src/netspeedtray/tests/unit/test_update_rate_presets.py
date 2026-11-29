@@ -278,8 +278,9 @@ def test_force_mb_off_leaves_the_rate_alone(qtbot):
         dlg = SettingsDialog(main_widget=m, config=cfg, version="2.2.0", i18n=I18nStrings("en_US"),
                              available_interfaces=["Ethernet"], is_startup_enabled=False)
         qtbot.addWidget(dlg)
-        dlg.units_page.speed_display_mode.setChecked(True)
-        dlg.units_page.speed_display_mode.setChecked(False)
+        su = dlg.units_page.speed_units
+        su.setCurrentIndex(dlg.units_page._speed_units_index(("bits_decimal", "always_mbps")))
+        su.setCurrentIndex(dlg.units_page._speed_units_index(("bits_decimal", "auto")))
         assert dlg.get_settings()["update_rate"] == rate
         assert not hasattr(dlg, "_on_force_mb_toggled")
 

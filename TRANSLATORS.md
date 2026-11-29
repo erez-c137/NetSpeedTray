@@ -200,6 +200,12 @@ Other locales (English, German, Spanish) are currently maintained by the project
 > - `USAGE_HISTORY_MENU_ITEM` - an optional right-click menu item, off unless turned on in Settings > General > Right-click menu items (#619): "Usage &history". It opens the same window as your `USAGE_HISTORY_TITLE`, so use the same words plus an Alt-key letter (same rule as above; CJK and Bengali `(&H)`).
 > - **Hebrew:** masculine singular, like the rest of `he_IL`; the Lock item is a noun, "נעילת מיקום", matching "איפוס מיקום".
 
+> 🆕 **Pending native review for 2.2.2 (one "Speed units" choice, #633, see #364):** every non-English value below is machine-drafted (AI-assisted) and not yet checked by a native speaker. All 16 translated locales. Settings > Appearance used to have a "Unit type" list and an "Always show megabytes" switch; they are one list now, and its entries are built from your own unit labels (`MBITS_LABEL`, `KBPS_LABEL`, ...) joined with " · " - so there is nothing to translate per entry.
+> - `SPEED_UNITS_LABEL` - the list's title: "Speed units".
+> - `SPEED_UNITS_DESC` - the line under it: "Mbps · Gbps keeps the number steady. The others also show small speeds." **Keep "Mbps · Gbps" exactly as your `MBITS_LABEL` · `GBITS_LABEL`** (German "Mbit/s · Gbit/s", Polish "Mb/s · Gb/s", Russian "Мбит/с · Гбит/с") - it names the first entry of the list as the list shows it. "Steady" means the number stays in one unit instead of jumping between units; "small speeds" means light traffic that the fixed choice shows as 0.0.
+> - **Removed:** `FORCE_MB_LABEL`, `UNIT_TYPE_LABEL`, `UNIT_TYPE_BITS_DECIMAL`, `UNIT_TYPE_BITS_BINARY`, `UNIT_TYPE_BYTES_DECIMAL`, `UNIT_TYPE_BYTES_BINARY`.
+> - **Hebrew:** the description starts with a Hebrew word ("עם Mbps · Gbps ...") so the line keeps its right-to-left direction.
+
 ## How translation works in NetSpeedTray
 
 - Each locale lives in a single JSON file under [`src/netspeedtray/constants/locales/`](src/netspeedtray/constants/locales/)
