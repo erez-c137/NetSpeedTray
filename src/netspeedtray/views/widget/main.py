@@ -1210,6 +1210,18 @@ class NetworkSpeedWidget(QWidget):
             return None
         return self._unit_tiers
 
+    def speeds_share_one_unit(self) -> bool:
+        """The widget paints the compact side-taskbar readout - both speeds in ONE shared unit
+        (widget_paint._draw_side_compact) - rather than a unit per row."""
+        from netspeedtray.utils.widget_paint import TIER_CLASSIC
+        fit = self._side_bar_fit()
+        if fit is None or fit.classic:
+            return False
+        # Separate upload/download graphs in network-only mode always use the compact rows there.
+        split = bool(self.config.get("graph_enabled") and self.config.get("graph_split_directions")
+                     and effective_display_mode(self.config) == "network_only")
+        return split or fit.tier != TIER_CLASSIC
+
     def _bar_shows(self, modes: Tuple[str, ...]) -> bool:
         """The widget's painted display mode is one of ``modes`` (see _CPU_BAR_MODES). The reading is
         stored either way - the hover card and the Monitor window use it."""

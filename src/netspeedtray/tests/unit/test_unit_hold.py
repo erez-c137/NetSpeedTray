@@ -451,3 +451,33 @@ def test_resume_restarts_pending_step_downs():
                                  logger=types.SimpleNamespace(info=lambda *a: None, debug=lambda *a: None))
     W.resume(fake)
     hold.restart_countdowns.assert_called_once_with()
+
+
+@pytest.mark.parametrize("shared,down,up", [(False, "10.0 Kbps", "900.0 Kbps"), (True, "0.0 Mbps", "0.9 Mbps")])
+def test_running_panel_uses_the_shared_unit_when_the_widget_is_compact(en, shared, down, up):
+    # Both directions in Kbps, the side bar's shared unit in Mbps: on a compact side bar both rows read
+    # the shared unit, as the widget paints them; otherwise each direction keeps its own.
+    from netspeedtray.views import running_panel as rp
+
+    mw = types.SimpleNamespace(config={"unit_type": "bits_decimal", "decimal_places": 1,
+                                       "speed_display_mode": "auto", "short_unit_labels": False},
+                               held_unit_tiers=lambda: (1, 1, 2), speeds_share_one_unit=lambda: shared)
+    stub = types.SimpleNamespace(_mw=mw, i18n=en)
+    down_part, up_part = rp.RunningPanel._speeds_text(stub, 0.01, 0.9, rtl=False, held=True).split("   ")
+    assert down_part.endswith(down) and up_part.endswith(up), (down_part, up_part)
+
+
+def test_widget_speeds_share_one_unit_only_on_a_compact_side_bar():
+    from netspeedtray.utils.widget_paint import TIER_CLASSIC, TIER_UNIT_ROW
+    from netspeedtray.views.widget.main import NetworkSpeedWidget as W
+
+    def fake(fit, **cfg):
+        f = types.SimpleNamespace(config=dict(cfg), _side_bar_fit=lambda: fit)
+        return W.speeds_share_one_unit(f)
+
+    assert fake(None) is False
+    assert fake(types.SimpleNamespace(classic=True, tier=TIER_CLASSIC)) is False
+    assert fake(types.SimpleNamespace(classic=False, tier=TIER_UNIT_ROW)) is True
+    assert fake(types.SimpleNamespace(classic=False, tier=TIER_CLASSIC)) is False   # only hardware moved
+    assert fake(types.SimpleNamespace(classic=False, tier=TIER_CLASSIC), graph_enabled=True,
+                graph_split_directions=True, widget_display_mode="network_only") is True

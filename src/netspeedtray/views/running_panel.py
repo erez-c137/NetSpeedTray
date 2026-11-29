@@ -713,7 +713,8 @@ class RunningPanel(QDialog):
 
     def _speeds_text(self, down_mbps, up_mbps, rtl: bool, held: bool = False) -> str:
         """``held``: the live speeds - shown in the widget's held automatic units (#633), so the panel
-        reads the same unit as the taskbar. The width probe passes synthetic values and no hold."""
+        reads the same unit as the taskbar: per direction, or the one shared unit when the widget
+        paints the compact side-taskbar readout. The width probe passes synthetic values and no hold."""
         from netspeedtray.utils.helpers import format_speed
         cfg = getattr(self._mw, "config", None) or {}
         d = constants.config.defaults
@@ -726,7 +727,13 @@ class RunningPanel(QDialog):
                 tiers = None
         if not (isinstance(tiers, tuple) and len(tiers) == 3 and all(isinstance(t, int) for t in tiers)):
             tiers = None
-        up_tier, down_tier = (tiers[0], tiers[1]) if tiers else (None, None)
+        up_tier = down_tier = None
+        if tiers:
+            try:
+                shared = self._mw.speeds_share_one_unit() is True
+            except Exception:
+                shared = False
+            up_tier, down_tier = (tiers[2], tiers[2]) if shared else (tiers[0], tiers[1])
 
         def fmt(mbps, min_tier=None) -> str:
             try:
