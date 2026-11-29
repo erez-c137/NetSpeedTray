@@ -6,6 +6,7 @@ the widget tests.
 """
 import types
 
+from netspeedtray.core.unit_hold import UnitHold
 from netspeedtray.views.widget.main import NetworkSpeedWidget
 
 
@@ -21,6 +22,12 @@ def _fake():
     f._bar_shows = lambda modes: f.config.get("widget_display_mode") in modes
     f._refresh_hover_hardware = lambda: None
     f._set_hw_metric = types.MethodType(NetworkSpeedWidget._set_hw_metric, f)
+    # The automatic-units hold (#633) the speed slot feeds - real, so pausing is checked against it too.
+    f._unit_hold = UnitHold()
+    f._unit_tiers = None
+    f.logger = types.SimpleNamespace(debug=lambda *a, **k: None)
+    f._unit_context = types.MethodType(NetworkSpeedWidget._unit_context, f)
+    f._feed_unit_hold = types.MethodType(NetworkSpeedWidget._feed_unit_hold, f)
     return f
 
 

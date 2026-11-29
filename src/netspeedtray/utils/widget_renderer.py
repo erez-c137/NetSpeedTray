@@ -970,15 +970,16 @@ class WidgetRenderer:
     def _speed_columns(self, upload: float, download: float, config: RenderConfig) -> "_SpeedColumns":
         """Formatted speeds plus the shared arrow / number / unit column geometry of the readout. Both
         values feed it, so the two rows (or the two split panels, or the two cycle phases) line up."""
+        up_tier, dw_tier, _shared = self._held_tiers(config)
         up_val, up_unit = format_speed(
             upload, self.i18n, force_mega_unit=(config.speed_display_mode == "always_mbps"),
             decimal_places=config.decimal_places, unit_type=config.unit_type,
-            short_labels=config.short_unit_labels, split_unit=True
+            short_labels=config.short_unit_labels, split_unit=True, min_tier=up_tier
         )
         dw_val, dw_unit = format_speed(
             download, self.i18n, force_mega_unit=(config.speed_display_mode == "always_mbps"),
             decimal_places=config.decimal_places, unit_type=config.unit_type,
-            short_labels=config.short_unit_labels, split_unit=True
+            short_labels=config.short_unit_labels, split_unit=True, min_tier=dw_tier
         )
 
         # --- FIXED/DYNAMIC WIDTH CALCULATIONS ---
@@ -1012,6 +1013,15 @@ class WidgetRenderer:
         max_unit_width = max(self.metrics.horizontalAdvance(up_unit), self.metrics.horizontalAdvance(dw_unit)) if not config.hide_unit_suffix else 0
         return _SpeedColumns(up_val, up_unit, dw_val, dw_unit, number_area_width, max_arrow_width,
                              arrow_gap, unit_gap, max_unit_width)
+
+    def _held_tiers(self, config: RenderConfig) -> Tuple[Optional[int], Optional[int], Optional[int]]:
+        """(upload, download, side-taskbar shared) unit tiers to render at least in: the live widget's
+        held automatic units (#633), set by render_widget for its frame. (None, None, None) otherwise -
+        previews, the fixed "Mbps · Gbps" mode, or no reading yet."""
+        tiers = getattr(self, "held_unit_tiers", None)
+        if config.speed_display_mode != "auto" or not tiers or len(tiers) != 3:
+            return None, None, None
+        return tiers[0], tiers[1], tiers[2]
 
     def identity_reserve(self, identity_text: Optional[str], identity_ssid: Optional[str]) -> int:
         """Width the identity badge adds after the unit column (0 without one) - the same geometry
@@ -1105,7 +1115,7 @@ class WidgetRenderer:
             up_t, dw_t, unit = format_speed_compact(
                 upload, download, self.i18n, force_mega_unit=(config.speed_display_mode == "always_mbps"),
                 decimal_places=config.decimal_places, unit_type=config.unit_type, short_labels=short,
-                whole_from_ten=whole)
+                whole_from_ten=whole, min_tier=self._held_tiers(config)[2])
             show_arrows = not config.hide_arrows and tier < TIER_NO_ARROWS
             first_up = not config.swap_upload_download
             rows = [] if unit_only else [(is_up, up_t if is_up else dw_t, upload if is_up else download)

@@ -50,6 +50,7 @@ from netspeedtray.core.config_controller import ConfigController
 from netspeedtray.core.update_checker import UpdateChecker
 from netspeedtray.core import shutdown_channel
 from netspeedtray.utils.helpers import effective_display_mode, hardware_in_hover_card_active, hardware_slots
+from netspeedtray.core.unit_hold import UnitHold
 
 # Display modes whose taskbar widget paints a CPU (and RAM) / GPU (and VRAM) reading - a new value
 # for one of them is worth a repaint. Read through effective_display_mode, so with "Show hardware in
@@ -366,6 +367,10 @@ class NetworkSpeedWidget(QWidget):
         
         self.upload_speed: float = 0.0
         self.download_speed: float = 0.0
+        # Automatic units hold a larger unit for a few seconds before stepping down (#633): the held
+        # tiers of the painted readout - (upload, download, side-taskbar shared) - for _unit_context.
+        self._unit_hold = UnitHold()
+        self._unit_tiers: Optional[Tuple[int, int, int]] = None
         # NaN, not 0.0: these are seeded before anything has measured them, and 0.0 is a value a
         # user reads as a measurement. Under RDP the GPU poll is skipped outright (monitor_thread.run
         # gates the whole block on `not _in_rdp`), so update_gpu_usage is NEVER called and the seed is
@@ -1133,6 +1138,9 @@ class NetworkSpeedWidget(QWidget):
         self.logger.info("Resuming widget updates")
         self.is_paused = False
         self._paused_histories = None
+        hold = getattr(self, "_unit_hold", None)
+        if hold is not None:
+            hold.restart_countdowns()   # the rate was not watched while paused (#633)
         monitor = getattr(self, "monitor_thread", None)
         if monitor is not None:
             monitor.request_network_identity_update()
@@ -1148,10 +1156,51 @@ class NetworkSpeedWidget(QWidget):
             return
         self.upload_speed = upload_mbps
         self.download_speed = download_mbps
+        self._feed_unit_hold(upload_mbps, download_mbps)
         self.update() # Trigger a repaint
         if getattr(self, "_hover_card_pinned", False):
             self._refresh_pinned_usage()
 
+
+    def _unit_context(self) -> Tuple[str, str]:
+        d = constants.config.defaults
+        return (str(self.config.get("unit_type", d.DEFAULT_UNIT_TYPE)),
+                str(self.config.get("speed_display_mode", d.DEFAULT_SPEED_DISPLAY_MODE)))
+
+    def _feed_unit_hold(self, upload_mbps: float, download_mbps: float) -> None:
+        """Feed the new rates to the automatic-units hold (#633). Only "auto" uses it; a change of unit
+        type or display mode starts it fresh. A failure here never stops the repaint."""
+        from netspeedtray.utils.helpers import compact_speed_unit_tier, speed_unit_tier
+        try:
+            context = self._unit_context()
+            hold = self._unit_hold
+            hold.set_context(context)
+            unit_type, mode = context
+            if mode != "auto":
+                self._unit_tiers = None
+                return
+            try:
+                dp = int(self.config.get("decimal_places", constants.config.defaults.DEFAULT_DECIMAL_PLACES))
+            except (TypeError, ValueError):
+                dp = constants.config.defaults.DEFAULT_DECIMAL_PLACES
+            units = constants.network.units
+            up_b = float(upload_mbps or 0.0) * units.MEGA_DIVISOR / units.BITS_PER_BYTE
+            dw_b = float(download_mbps or 0.0) * units.MEGA_DIVISOR / units.BITS_PER_BYTE
+            self._unit_tiers = (
+                hold.update("upload", speed_unit_tier(up_b, decimal_places=dp, unit_type=unit_type)),
+                hold.update("download", speed_unit_tier(dw_b, decimal_places=dp, unit_type=unit_type)),
+                hold.update("compact", compact_speed_unit_tier(up_b, dw_b, unit_type=unit_type)),
+            )
+        except Exception as e:
+            self.logger.debug("unit hold not fed: %s", e)
+            self._unit_tiers = None
+
+    def held_unit_tiers(self) -> Optional[Tuple[int, int, int]]:
+        """The painted readout's held unit tiers (upload, download, side-taskbar shared), or None when
+        automatic units are off or the settings changed since the last reading."""
+        if self._unit_tiers is None or self._unit_hold.context != self._unit_context():
+            return None
+        return self._unit_tiers
 
     def _bar_shows(self, modes: Tuple[str, ...]) -> bool:
         """The widget's painted display mode is one of ``modes`` (see _CPU_BAR_MODES). The reading is
@@ -1537,6 +1586,7 @@ class NetworkSpeedWidget(QWidget):
             identity_band_color=identity_color,
             identity_band_solid=identity_solid,
             identity_ssid=identity_ssid,
+            unit_tiers=self.held_unit_tiers(),
         )
 
     def _identity_ssid_text(self) -> Optional[str]:

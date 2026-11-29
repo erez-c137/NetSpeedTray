@@ -62,6 +62,9 @@ class WidgetMetrics:
     identity_band_color: Optional[str] = None  # band tint (hex) or None for the widget's default text color
     identity_band_solid: bool = False          # True = solid alert pill; False = outline pill
     identity_ssid: Optional[str] = None        # v2.1 truncated SSID / connection name, or None when off/blocked
+    # The live widget's held unit tiers in automatic units (#633): (upload, download, side-taskbar
+    # shared), each 0 base .. 3 giga. None (previews, the fixed mode) = each value's own unit.
+    unit_tiers: Optional[Tuple[int, int, int]] = None
 
     def net_bytes(self) -> Tuple[float, float]:
         """(upload, download) in bytes/sec from the stored Mbps - the renderer's unit."""
@@ -791,6 +794,17 @@ def render_widget(painter: QPainter, rect: QRect, renderer: WidgetRenderer, conf
     """
     kwargs = dict(layout_mode=layout_mode, cycle_mode=cycle_mode, network_width=network_width, font=font)
     renderer.pause_glyph_rects = []
+    # The frame's held units (#633), set for this frame only, so nothing else drawn through the same
+    # renderer inherits them.
+    renderer.held_unit_tiers = metrics.unit_tiers
+    try:
+        _render_widget_frame(painter, rect, renderer, config, metrics, paused, kwargs)
+    finally:
+        renderer.held_unit_tiers = None
+
+
+def _render_widget_frame(painter: QPainter, rect: QRect, renderer: WidgetRenderer, config: RenderConfig,
+                         metrics: WidgetMetrics, paused: bool, kwargs: Dict[str, Any]) -> None:
     if not paused:
         _render_widget_content(painter, rect, renderer, config, metrics, **kwargs)
         return

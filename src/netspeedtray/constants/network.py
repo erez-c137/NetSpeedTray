@@ -21,6 +21,10 @@ class UnitConstants:
     MEGA_THRESHOLD: Final[int] = MEGA_DIVISOR
     GIGA_THRESHOLD: Final[int] = GIGA_DIVISOR
     MINIMUM_DISPLAY_SPEED: Final[float] = 0.0
+    # Automatic units on the live widget (#633, #577): a step UP to a larger unit shows at once, a step
+    # DOWN only after the smaller unit has fit for this long without a break - so a rate hovering around
+    # 1 Mbps stops flipping "900 Kbps" <-> "1.1 Mbps" every poll. Seconds, so 0.5 s and 1 s polling hold alike.
+    UNIT_DOWNSHIFT_HOLD_S: Final[float] = 5.0
     
     # Decimal (SI) unit labels - i18n keys
     BPS_LABEL: Final[str] = "BPS_LABEL"

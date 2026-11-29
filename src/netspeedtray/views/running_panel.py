@@ -711,13 +711,24 @@ class RunningPanel(QDialog):
             "hidden": self._tr("RUNNING_PANEL_HIDDEN", "Running - the widget is hidden right now"),
         }.get(state, self._tr("RUNNING_PANEL_RUNNING", "Running on your taskbar"))
 
-    def _speeds_text(self, down_mbps, up_mbps, rtl: bool) -> str:
+    def _speeds_text(self, down_mbps, up_mbps, rtl: bool, held: bool = False) -> str:
+        """``held``: the live speeds - shown in the widget's held automatic units (#633), so the panel
+        reads the same unit as the taskbar. The width probe passes synthetic values and no hold."""
         from netspeedtray.utils.helpers import format_speed
         cfg = getattr(self._mw, "config", None) or {}
         d = constants.config.defaults
         units = constants.network.units
+        tiers = None
+        if held:
+            try:
+                tiers = self._mw.held_unit_tiers()
+            except Exception:
+                tiers = None
+        if not (isinstance(tiers, tuple) and len(tiers) == 3 and all(isinstance(t, int) for t in tiers)):
+            tiers = None
+        up_tier, down_tier = (tiers[0], tiers[1]) if tiers else (None, None)
 
-        def fmt(mbps) -> str:
+        def fmt(mbps, min_tier=None) -> str:
             try:
                 bps = float(mbps or 0.0) * units.MEGA_DIVISOR / units.BITS_PER_BYTE
             except (TypeError, ValueError):
@@ -727,9 +738,10 @@ class RunningPanel(QDialog):
                 force_mega_unit=(cfg.get("speed_display_mode", d.DEFAULT_SPEED_DISPLAY_MODE) == "always_mbps"),
                 decimal_places=int(cfg.get("decimal_places", d.DEFAULT_DECIMAL_PLACES)),
                 unit_type=str(cfg.get("unit_type", d.DEFAULT_UNIT_TYPE)),
-                short_labels=bool(cfg.get("short_unit_labels", d.DEFAULT_SHORT_UNIT_LABELS)))
+                short_labels=bool(cfg.get("short_unit_labels", d.DEFAULT_SHORT_UNIT_LABELS)),
+                min_tier=min_tier)
 
-        down, up = f"{_DOWN} {fmt(down_mbps)}", f"{_UP} {fmt(up_mbps)}"
+        down, up = f"{_DOWN} {fmt(down_mbps, down_tier)}", f"{_UP} {fmt(up_mbps, up_tier)}"
         if rtl:
             return f"{_RLM}{_LRI}{down}{_PDI}   {_LRI}{up}{_PDI}"
         return f"{down}   {up}"
@@ -780,7 +792,8 @@ class RunningPanel(QDialog):
             paused = state == "paused"
             self._set_label(self.running_label, self._title_for(state))
             speeds = "" if paused else self._speeds_text(getattr(mw, "download_speed", 0.0),
-                                                         getattr(mw, "upload_speed", 0.0), self._rtl())
+                                                         getattr(mw, "upload_speed", 0.0), self._rtl(),
+                                                         held=True)
             conn = "" if paused else self._connection_text()
             self._set_label(self.speeds_label, speeds)
             self._set_label(self.connection_label, conn)
