@@ -43,7 +43,7 @@ from netspeedtray.views.settings.pages.appearance import AppearancePage
 from netspeedtray.views.settings.pages.hardware import HardwarePage
 from netspeedtray.views.settings.pages.advanced import AdvancedPage
 # units.py + colors.py are now embedded inside AppearancePage (the dialog reaches them via
-# appearance_page.units_section / .colors_section for the Force-MB rule + color-picker routing).
+# appearance_page.units_section / .colors_section for the threshold unit + color-picker routing).
 from netspeedtray.views.widget.preview import PreviewWidget
 
 

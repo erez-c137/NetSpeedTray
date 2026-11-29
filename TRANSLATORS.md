@@ -202,9 +202,9 @@ Other locales (English, German, Spanish) are currently maintained by the project
 
 > 🆕 **Pending native review for 2.2.2 (one "Speed units" choice, #633, see #364):** every non-English value below is machine-drafted (AI-assisted) and not yet checked by a native speaker. All 16 translated locales. Settings > Appearance used to have a "Unit type" list and an "Always show megabytes" switch; they are one list now, and its entries are built from your own unit labels (`MBITS_LABEL`, `KBPS_LABEL`, ...) joined with " · " - so there is nothing to translate per entry.
 > - `SPEED_UNITS_LABEL` - the list's title: "Speed units".
-> - `SPEED_UNITS_DESC` - the line under it: "Mbps · Gbps keeps the number steady. The others also show small speeds." **Keep "Mbps · Gbps" exactly as your `MBITS_LABEL` · `GBITS_LABEL`** (German "Mbit/s · Gbit/s", Polish "Mb/s · Gb/s", Russian "Мбит/с · Гбит/с") - it names the first entry of the list as the list shows it. "Steady" means the number stays in one unit instead of jumping between units; "small speeds" means light traffic that the fixed choice shows as 0.0.
+> - `SPEED_UNITS_DESC` - the line under it: "The widget only uses the units shown. Mbps matches internet plans, MB/s matches download apps." **Write "Mbps" and "MB/s" exactly as your `MBITS_LABEL` and `MBPS_LABEL`** (German "Mbit/s", French "Mbit/s" / "Mo/s", Polish "Mb/s", Russian "Мбит/с" / "МБ/с", Japanese "MB/秒") - the list shows them that way. "Internet plans" are the speeds a provider sells; "download apps" are browsers' download lists, Steam and similar, which show MB/s.
 > - **Removed:** `FORCE_MB_LABEL`, `UNIT_TYPE_LABEL`, `UNIT_TYPE_BITS_DECIMAL`, `UNIT_TYPE_BITS_BINARY`, `UNIT_TYPE_BYTES_DECIMAL`, `UNIT_TYPE_BYTES_BINARY`.
-> - **Hebrew:** the description starts with a Hebrew word ("עם Mbps · Gbps ...") so the line keeps its right-to-left direction.
+> - **Hebrew:** masculine singular; the description starts with a Hebrew word ("היישומון משתמש ...") so the line keeps its right-to-left direction.
 
 ## How translation works in NetSpeedTray
 

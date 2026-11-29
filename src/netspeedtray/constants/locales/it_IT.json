@@ -246,7 +246,7 @@
     "MIBITS_SHORT_LABEL": "Mib",
     "GIBITS_SHORT_LABEL": "Gib",
     "SPEED_UNITS_LABEL": "Unità di velocità",
-    "SPEED_UNITS_DESC": "Mbps · Gbps mantiene il numero stabile. Le altre mostrano anche le velocità basse.",
+    "SPEED_UNITS_DESC": "Il widget usa solo le unità indicate. Mbps corrisponde alle offerte internet, MB/s alle app di download.",
     "SWAP_UPLOAD_DOWNLOAD_LABEL": "Inverti ordine upload/download",
     "HIDE_ARROWS_LABEL": "Nascondi frecce",
     "HIDE_UNIT_SUFFIX_LABEL": "Nascondi suffisso unità",
