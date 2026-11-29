@@ -10,8 +10,9 @@ import pytest
 from netspeedtray import constants
 from netspeedtray.constants.i18n import I18nStrings
 from netspeedtray.core.unit_hold import UnitHold
-from netspeedtray.utils.helpers import (compact_speed_unit_tier, format_speed, format_speed_compact,
-                                        get_reference_value_string, speed_unit_tier)
+from netspeedtray.utils.helpers import (compact_reads_nonzero_at, compact_speed_unit_tier, format_speed,
+                                        format_speed_compact, get_reference_value_string,
+                                        speed_reads_nonzero_at, speed_unit_tier)
 
 HOLD = constants.network.units.UNIT_DOWNSHIFT_HOLD_S
 KBPS_900 = 112_500       # bytes/s = 900 Kbps
@@ -31,6 +32,17 @@ def en():
     return I18nStrings("en_US")
 
 
+def NZ(_tier):
+    """A value that reads as a number in any unit (the tier-only tests)."""
+    return True
+
+
+def _feed(hold, slot, rate, dp=1):
+    """What the widget feeds: the rate's own tier, and whether it reads non-zero in a held one."""
+    return hold.update(slot, speed_unit_tier(rate, decimal_places=dp),
+                       lambda t: speed_reads_nonzero_at(rate, t, decimal_places=dp))
+
+
 def test_hold_constant():
     assert HOLD == 5.0
 
@@ -41,7 +53,7 @@ def _run(rates, step_s, clock, hold):
     """Feed one rate per poll; return the tier shown after each."""
     shown = []
     for r in rates:
-        shown.append(hold.update("download", speed_unit_tier(r)))
+        shown.append(_feed(hold, "download", r))
         clock.t += step_s
     return shown
 
@@ -61,76 +73,173 @@ def test_oscillating_around_1_mbps_stays_in_mbps(en, step_s):
 def test_a_sustained_drop_steps_down_after_the_hold_not_before(step_s):
     clock = Clock()
     hold = UnitHold(clock=clock)
-    assert hold.update("download", speed_unit_tier(MBPS_1_1)) == 2
+    assert _feed(hold, "download", MBPS_1_1) == 2
     clock.t += step_s
     first_low = clock.t
     while clock.t - first_low < HOLD:
-        assert hold.update("download", speed_unit_tier(KBPS_900)) == 2, clock.t - first_low
+        assert _feed(hold, "download", KBPS_900) == 2, clock.t - first_low
         clock.t += step_s
-    assert hold.update("download", speed_unit_tier(KBPS_900)) == 1
+    assert _feed(hold, "download", KBPS_900) == 1
     # Time, not samples: at 0.5 s the drop takes twice the polls it takes at 1 s.
     assert round((clock.t - first_low) / step_s) == round(HOLD / step_s)
+
+
+GBPS_1_2 = 150_000_000   # bytes/s = 1.2 Gbps
+MBPS_50 = 6_250_000      # bytes/s = 50 Mbps
+KBPS_300 = 37_500        # bytes/s = 300 Kbps
+KBPS_20 = 2_500          # bytes/s = 20 Kbps
+KBPS_400 = 50_000        # bytes/s = 400 Kbps
+
+
+def test_a_fall_of_two_units_steps_straight_down(en):
+    # 1.2 Gbps then 300 Kbps: holding Gbps would read "0.0 Gbps" - a false zero in automatic mode.
+    clock = Clock()
+    hold = UnitHold(clock=clock)
+    assert _feed(hold, "download", GBPS_1_2) == 3
+    clock.t += 1
+    assert _feed(hold, "download", KBPS_300) == 1
+    assert format_speed(KBPS_300, en, split_unit=True, min_tier=1) == ("300.0", en.KBITS_LABEL)
+
+
+def test_a_value_that_would_read_zero_in_the_held_unit_steps_down_at_once(en):
+    # A download ending at ~20 Kbps: "0.0 Mbps" would look like nothing is moving.
+    clock = Clock()
+    hold = UnitHold(clock=clock)
+    assert _feed(hold, "download", MBPS_50) == 2
+    clock.t += 1
+    assert _feed(hold, "download", KBPS_20) == 1
+    assert format_speed(KBPS_20, en, split_unit=True, min_tier=1) == ("20.0", en.KBITS_LABEL)
+
+
+def test_one_unit_down_that_still_reads_holds_then_steps_down(en):
+    clock = Clock()
+    hold = UnitHold(clock=clock)
+    assert _feed(hold, "download", MBPS_50) == 2
+    clock.t += 1
+    first_low = clock.t
+    while clock.t - first_low < HOLD:
+        t = _feed(hold, "download", KBPS_300)
+        assert t == 2
+        assert format_speed(KBPS_300, en, split_unit=True, min_tier=t) == ("0.3", en.MBITS_LABEL)
+        clock.t += 1
+    t = _feed(hold, "download", KBPS_300)
+    assert t == 1
+    assert format_speed(KBPS_300, en, split_unit=True, min_tier=t) == ("300.0", en.KBITS_LABEL)
+
+
+def test_zero_decimals_steps_down_when_the_held_unit_rounds_to_zero(en):
+    # 400 Kbps at 0 decimals is "0 Mbps" in the held unit -> straight to "400 Kbps".
+    clock = Clock()
+    hold = UnitHold(clock=clock)
+    assert _feed(hold, "download", MBPS_50, dp=0) == 2
+    clock.t += 1
+    assert _feed(hold, "download", KBPS_400, dp=0) == 1
+    assert format_speed(KBPS_400, en, split_unit=True, decimal_places=0, min_tier=1) == ("400", en.KBITS_LABEL)
+    # 900 Kbps rounds to "1 Mbps": still a number, so it holds.
+    assert _feed(hold, "download", MBPS_50, dp=0) == 2
+    clock.t += 1
+    assert _feed(hold, "download", KBPS_900, dp=0) == 2
+
+
+def test_a_held_unit_drops_the_moment_the_value_would_read_zero():
+    clock = Clock()
+    hold = UnitHold(clock=clock)
+    _feed(hold, "download", MBPS_50)
+    clock.t += 1
+    assert _feed(hold, "download", KBPS_300) == 2      # holding "0.3 Mbps"
+    clock.t += 1
+    assert _feed(hold, "download", KBPS_20) == 1       # mid-countdown, "0.0 Mbps" is never shown
+
+
+def _feed_compact(hold, up, dw, dp=1):
+    return hold.update("compact", compact_speed_unit_tier(up, dw),
+                       lambda t: compact_reads_nonzero_at(up, dw, t, decimal_places=dp))
+
+
+def test_compact_shared_tier_follows_the_same_rule():
+    clock = Clock()
+    hold = UnitHold(clock=clock)
+    assert _feed_compact(hold, 100, MBPS_50) == 2
+    clock.t += 1
+    assert _feed_compact(hold, 100, KBPS_300) == 2     # "0.3" Mbps still reads: held
+    clock.t += HOLD
+    assert _feed_compact(hold, 100, KBPS_300) == 1
+    assert _feed_compact(hold, 100, MBPS_50) == 2
+    clock.t += 1
+    assert _feed_compact(hold, 100, KBPS_20) == 1      # "0.0" Mbps: straight down
+    assert _feed_compact(hold, 100, GBPS_1_2) == 3
+    clock.t += 1
+    assert _feed_compact(hold, 100, KBPS_300) == 1     # two units down: straight down
+
+
+def test_reads_nonzero_helpers(en):
+    assert speed_reads_nonzero_at(KBPS_300, 2) and not speed_reads_nonzero_at(KBPS_300, 3)
+    assert not speed_reads_nonzero_at(KBPS_20, 2)
+    assert speed_reads_nonzero_at(KBPS_20, 2, decimal_places=2)            # "0.02"
+    assert not speed_reads_nonzero_at(KBPS_400, 2, decimal_places=0)
+    assert not speed_reads_nonzero_at(0, 1)
+    assert compact_reads_nonzero_at(0, KBPS_300, 2) and not compact_reads_nonzero_at(0, KBPS_20, 2)
 
 
 def test_a_break_in_the_drop_restarts_the_countdown():
     clock = Clock()
     hold = UnitHold(clock=clock)
-    hold.update("download", 2)
+    hold.update("download", 2, NZ)
     for _ in range(4):
         clock.t += 1
-        assert hold.update("download", 1) == 2
+        assert hold.update("download", 1, NZ) == 2
     clock.t += 1
-    assert hold.update("download", 2) == 2     # back in Mbps: not "continuously lower" any more
+    assert hold.update("download", 2, NZ) == 2     # back in Mbps: not "continuously lower" any more
     for _ in range(4):
         clock.t += 1
-        assert hold.update("download", 1) == 2
+        assert hold.update("download", 1, NZ) == 2
     clock.t += 1
-    assert hold.update("download", 1) == 2
+    assert hold.update("download", 1, NZ) == 2
     clock.t += 1
-    assert hold.update("download", 1) == 1
+    assert hold.update("download", 1, NZ) == 1
 
 
 def test_a_jump_up_shows_at_once():
     clock = Clock()
     hold = UnitHold(clock=clock)
-    assert hold.update("upload", 1) == 1
-    assert hold.update("upload", 2) == 2       # same instant
-    assert hold.update("upload", 3) == 3
+    assert hold.update("upload", 1, NZ) == 1
+    assert hold.update("upload", 2, NZ) == 2       # same instant
+    assert hold.update("upload", 3, NZ) == 3
 
 
 def test_directions_hold_independently():
     clock = Clock()
     hold = UnitHold(clock=clock)
-    hold.update("upload", 2)
-    hold.update("download", 1)
+    hold.update("upload", 2, NZ)
+    hold.update("download", 1, NZ)
     clock.t += 1
-    assert hold.update("upload", 1) == 2
-    assert hold.update("download", 1) == 1
+    assert hold.update("upload", 1, NZ) == 2
+    assert hold.update("download", 1, NZ) == 1
 
 
 def test_context_change_resets():
     clock = Clock()
     hold = UnitHold(clock=clock)
     hold.set_context(("bits_decimal", "auto"))
-    hold.update("download", 2)
+    hold.update("download", 2, NZ)
     hold.set_context(("bits_decimal", "auto"))   # same settings: kept
     assert hold.shown("download") == 2
     hold.set_context(("bytes_decimal", "auto"))
     assert hold.shown("download") is None
-    assert hold.update("download", 1) == 1        # starts fresh, no hold from the old unit
+    assert hold.update("download", 1, NZ) == 1        # starts fresh, no hold from the old unit
 
 
 def test_restart_countdowns_keeps_the_shown_tier():
     clock = Clock()
     hold = UnitHold(clock=clock)
-    hold.update("download", 2)
+    hold.update("download", 2, NZ)
     clock.t += 1
-    hold.update("download", 1)
+    hold.update("download", 1, NZ)
     clock.t += 100                               # e.g. paused for a while
     hold.restart_countdowns()
-    assert hold.update("download", 1) == 2       # the countdown starts over
+    assert hold.update("download", 1, NZ) == 2       # the countdown starts over
     clock.t += HOLD
-    assert hold.update("download", 1) == 1
+    assert hold.update("download", 1, NZ) == 1
 
 
 # --- format_speed / format_speed_compact with a held tier ------------------------------------------

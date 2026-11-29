@@ -1170,7 +1170,8 @@ class NetworkSpeedWidget(QWidget):
     def _feed_unit_hold(self, upload_mbps: float, download_mbps: float) -> None:
         """Feed the new rates to the automatic-units hold (#633). Only "auto" uses it; a change of unit
         type or display mode starts it fresh. A failure here never stops the repaint."""
-        from netspeedtray.utils.helpers import compact_speed_unit_tier, speed_unit_tier
+        from netspeedtray.utils.helpers import (compact_reads_nonzero_at, compact_speed_unit_tier,
+                                                speed_reads_nonzero_at, speed_unit_tier)
         try:
             context = self._unit_context()
             hold = self._unit_hold
@@ -1186,10 +1187,17 @@ class NetworkSpeedWidget(QWidget):
             units = constants.network.units
             up_b = float(upload_mbps or 0.0) * units.MEGA_DIVISOR / units.BITS_PER_BYTE
             dw_b = float(download_mbps or 0.0) * units.MEGA_DIVISOR / units.BITS_PER_BYTE
+            def one(rate: float, slot: str) -> int:
+                return hold.update(slot, speed_unit_tier(rate, decimal_places=dp, unit_type=unit_type),
+                                   lambda t: speed_reads_nonzero_at(rate, t, decimal_places=dp,
+                                                                    unit_type=unit_type))
+
             self._unit_tiers = (
-                hold.update("upload", speed_unit_tier(up_b, decimal_places=dp, unit_type=unit_type)),
-                hold.update("download", speed_unit_tier(dw_b, decimal_places=dp, unit_type=unit_type)),
-                hold.update("compact", compact_speed_unit_tier(up_b, dw_b, unit_type=unit_type)),
+                one(up_b, "upload"),
+                one(dw_b, "download"),
+                hold.update("compact", compact_speed_unit_tier(up_b, dw_b, unit_type=unit_type),
+                            lambda t: compact_reads_nonzero_at(up_b, dw_b, t, decimal_places=dp,
+                                                               unit_type=unit_type)),
             )
         except Exception as e:
             self.logger.debug("unit hold not fed: %s", e)

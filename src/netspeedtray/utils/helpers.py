@@ -352,6 +352,30 @@ def _speed_tier_value(speed: float, force_mega_unit: bool, decimal_places: int,
     return tier, val, speed_value, divisors
 
 
+def _speed_number_text(val: float, tier: int, decimal_places: int) -> str:
+    """``format_speed``'s number before the locale separator: whole in the base unit, else
+    ``decimal_places`` decimals."""
+    return f"{val:.0f}" if tier == 0 else f"{val:.{decimal_places}f}"
+
+
+def _has_nonzero_digit(text: str) -> bool:
+    return any(ch in "123456789" for ch in text)
+
+
+def speed_reads_nonzero_at(speed: float, tier: int, *, decimal_places: int = 1,
+                           unit_type: str = "bits_decimal") -> bool:
+    """Would ``speed`` (bytes/sec), shown in unit ``tier``, read as something other than zero ("0.3",
+    not "0.0")? The live widget's unit hold keeps a larger unit only while it does (#633)."""
+    try:
+        speed = float(speed)
+    except (TypeError, ValueError):
+        speed = 0.0
+    dp = max(0, min(2, int(decimal_places)))
+    tier = max(0, min(3, int(tier)))
+    _tier, _val, speed_value, divisors = _speed_tier_value(speed, False, dp, unit_type)
+    return _has_nonzero_digit(_speed_number_text(speed_value / divisors[tier], tier, dp))
+
+
 def speed_unit_tier(speed: float, *, force_mega_unit: bool = False, decimal_places: int = 1,
                     unit_type: str = "bits_decimal") -> int:
     """The unit tier (0 base, 1 kilo, 2 mega, 3 giga) ``format_speed`` picks for ``speed`` (bytes/sec)
@@ -406,10 +430,7 @@ def format_speed(
         unit = labels[tier]
 
     # Format numeric part
-    if tier == 0:
-        formatted_val = f"{val:.0f}"
-    else:
-        formatted_val = f"{val:.{decimal_places}f}"
+    formatted_val = _speed_number_text(val, tier, decimal_places)
 
     if fixed_width:
         # Use reference string to match logic in layout/renderer
@@ -480,6 +501,17 @@ def _compact_tier_values(upload: float, download: float, force_mega_unit: bool,
         while tier < 3 and peak / divisors[tier] >= 999.5:
             tier += 1
     return tier, up, dw, divisors
+
+
+def compact_reads_nonzero_at(upload: float, download: float, tier: int, *, decimal_places: int = 1,
+                             unit_type: str = "bits_decimal") -> bool:
+    """``speed_reads_nonzero_at`` for the side-taskbar readout's shared unit: does the larger of the two
+    values read as something other than zero in unit ``tier``?"""
+    dp = max(0, min(1, int(decimal_places)))
+    tier = max(0, min(3, int(tier)))
+    _tier, up, dw, divisors = _compact_tier_values(upload, download, False, unit_type)
+    tier_dp = 0 if tier == 0 else dp
+    return _has_nonzero_digit(_compact_number(max(up, dw) / divisors[tier], tier_dp, False))
 
 
 def compact_speed_unit_tier(upload: float, download: float, *, force_mega_unit: bool = False,

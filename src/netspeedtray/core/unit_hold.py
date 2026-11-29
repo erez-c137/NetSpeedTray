@@ -6,9 +6,11 @@ painted unit every poll ("900 Kbps" / "1.1 Mbps" / "950 Kbps" ...). ``UnitHold``
 currently shown for each readout slot (upload, download, the side taskbar's shared unit):
 
 - a LARGER natural tier is shown at once - a value that would not fit is never shown in the smaller unit;
-- a SMALLER natural tier is shown only after it has been the natural tier, without a break, for
-  ``hold_s`` seconds (``constants.network.units.UNIT_DOWNSHIFT_HOLD_S``). Until then the larger unit stays
-  and small values simply read small ("0.3 Mbps").
+- a natural tier ONE below the shown one is held while the value still reads as a number there
+  ("0.3 Mbps", never "0.0 Mbps"), and shown once it has been the natural tier, without a break, for
+  ``hold_s`` seconds (``constants.network.units.UNIT_DOWNSHIFT_HOLD_S``);
+- a fall of two or more units, or a value that would read zero in the held unit, steps down at once -
+  automatic units never show a false-looking 0.0 ("0.0 Gbps" for 300 Kbps).
 
 Time-based, never sample-counted, so the 0.5 s and 1 s update rates hold alike. Qt-free; the clock is
 injectable for tests. The fixed "Mbps · Gbps" mode does not use it (its unit never moves anyway).
@@ -17,6 +19,10 @@ from __future__ import annotations
 
 import time
 from typing import Callable, Dict, Hashable, Optional
+
+#: ``reads_nonzero(tier)``: does the current value read as something other than zero in unit ``tier``
+#: (helpers.speed_reads_nonzero_at / compact_reads_nonzero_at, with the user's decimal places)?
+ReadsNonzero = Callable[[int], bool]
 
 from netspeedtray import constants
 
@@ -55,12 +61,15 @@ class UnitHold:
     def shown(self, slot: str) -> Optional[int]:
         return self._shown.get(slot)
 
-    def update(self, slot: str, natural: int) -> int:
-        """Feed one new rate's natural tier for ``slot``; returns the tier to show."""
+    def update(self, slot: str, natural: int, reads_nonzero: ReadsNonzero) -> int:
+        """Feed one new rate's natural tier for ``slot``; returns the tier to show. ``reads_nonzero``
+        tells whether the rate reads as a number in a given tier (see ReadsNonzero)."""
         natural = int(natural)
         shown = self._shown.get(slot)
-        if shown is None or natural >= shown:
-            # First reading, the same unit, or a step up: show it now.
+        if (shown is None or natural >= shown or shown - natural > 1
+                or not reads_nonzero(shown)):
+            # First reading, the same unit, a step up - or a fall the hold must not hide (two units
+            # down, or "0.0" in the held unit): show the natural unit now.
             self._shown[slot] = natural
             self._lower_since.pop(slot, None)
             return natural
