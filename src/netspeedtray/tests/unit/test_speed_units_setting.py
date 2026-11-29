@@ -147,3 +147,51 @@ def test_hebrew_entries_are_one_left_to_right_run(q_app):
         classes = [unicodedata.bidirectional(ch) for ch in text]
         assert classes[0] == "L" and classes[-1] == "L", text
         assert not {"R", "AL"} & set(classes), text
+
+
+def test_separator_is_a_fluent_hairline_row(q_app):
+    from netspeedtray.constants.styles import styles as tokens
+    from netspeedtray.utils.components import ComboSeparatorDelegate
+
+    page = _page()
+    combo = page.speed_units
+    sep = SPEED_UNIT_CHOICES.index(None)
+    assert isinstance(combo.itemDelegate(), ComboSeparatorDelegate)
+    view = combo.view()
+    assert view.sizeHintForRow(sep) == tokens.COMBOBOX_SEPARATOR_ROW_HEIGHT == 9
+    assert view.sizeHintForRow(0) > tokens.COMBOBOX_SEPARATOR_ROW_HEIGHT    # the entries keep their own size
+
+
+@pytest.mark.parametrize("dark", [False, True])
+@pytest.mark.parametrize("dpr", [1.0, 1.5])
+def test_separator_paints_one_device_pixel_in_the_stroke_colour(q_app, monkeypatch, dark, dpr):
+    from PyQt6.QtCore import QRect
+    from PyQt6.QtGui import QColor, QImage, QPainter
+    from PyQt6.QtWidgets import QStyleOptionViewItem
+
+    import netspeedtray.utils.components as comp
+    from netspeedtray.constants.styles import styles as tokens
+
+    import netspeedtray.utils.styles as su
+    monkeypatch.setattr(comp, "is_dark_mode", lambda: dark)
+    monkeypatch.setattr(su, "is_dark_mode", lambda: dark)        # semantic_colors() reads this one
+    expected = QColor(tokens.COMBOBOX_SEPARATOR_DARK if dark else tokens.CARD_STROKE_LIGHT)
+    page = _page()
+    combo = page.speed_units
+    sep = SPEED_UNIT_CHOICES.index(None)
+    bg = QColor("#3C3C3C" if dark else "#F9F9F9")
+    w, h = 120, tokens.COMBOBOX_SEPARATOR_ROW_HEIGHT
+    img = QImage(int(w * dpr), int(h * dpr), QImage.Format.Format_ARGB32)
+    img.setDevicePixelRatio(dpr)
+    img.fill(bg)
+    opt = QStyleOptionViewItem()
+    opt.rect = QRect(0, 0, w, h)
+    p = QPainter(img)
+    combo.itemDelegate().paint(p, opt, combo.model().index(sep, 0))
+    p.end()
+    x = img.width() // 2
+    column = [QColor(img.pixel(x, y)) for y in range(img.height())]
+    lines = [y for y, c in enumerate(column) if c != bg]
+    assert len(lines) == 1, [c.name() for c in column]                  # a hairline: one device pixel
+    assert column[lines[0]].name() == expected.name()
+    assert QColor(img.pixel(1, lines[0])) == bg                          # inset from the sides

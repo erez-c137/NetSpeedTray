@@ -14,9 +14,11 @@ from PyQt6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QBoxLayout, QCheckBox, QLabel, QSlider,
     QSizePolicy, QStyle, QStyleOption, QLineEdit, QFrame, QToolButton, QButtonGroup,
     QPushButton, QColorDialog, QComboBox,
-    QApplication, QScrollArea, QAbstractSlider, QAbstractSpinBox, QAbstractButton
+    QApplication, QScrollArea, QAbstractSlider, QAbstractSpinBox, QAbstractButton,
+    QStyledItemDelegate, QAbstractItemDelegate
 )
-from PyQt6.QtCore import Qt, QSize, pyqtSignal, QPropertyAnimation, QEasingCurve, QPoint, QTimer, QObject, QEvent
+from PyQt6.QtCore import (Qt, QSize, pyqtSignal, QPropertyAnimation, QEasingCurve, QPoint, QTimer, QObject, QEvent,
+                          QRectF)
 from PyQt6.QtGui import QFont, QPaintEvent, QPainter, QColor, QIcon
 from netspeedtray.utils.styles import (
     toggle_style, slider_style, font as token_font, semantic_colors, get_accent_color,
@@ -78,6 +80,53 @@ def install_wheel_guard(root: QWidget) -> None:
                 w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
 
+def combo_separator_color() -> str:
+    """The pop-up separator's colour: the card stroke in light, a visible hairline in dark."""
+    return tokens.COMBOBOX_SEPARATOR_DARK if is_dark_mode() else semantic_colors()["card_stroke"]
+
+
+def is_combo_separator(index) -> bool:
+    """QComboBox.insertSeparator marks its row with this accessible description."""
+    return index.data(Qt.ItemDataRole.AccessibleDescriptionRole) == "separator"
+
+
+class ComboSeparatorDelegate(QStyledItemDelegate):
+    """Paints a combo pop-up's separator rows as a Fluent hairline (1 device px in
+    combo_separator_color(), inset, with 4 px above and below) instead of the style's heavy 2 px line.
+    Every other row goes to the combo's own delegate, untouched."""
+
+    def __init__(self, base: Optional[QAbstractItemDelegate], parent: Optional[QObject] = None) -> None:
+        super().__init__(parent)
+        self._base = base
+
+    def sizeHint(self, option, index) -> QSize:
+        if is_combo_separator(index):
+            base = self._base.sizeHint(option, index) if self._base is not None else super().sizeHint(option, index)
+            return QSize(base.width(), tokens.COMBOBOX_SEPARATOR_ROW_HEIGHT)
+        if self._base is not None:
+            return self._base.sizeHint(option, index)
+        return super().sizeHint(option, index)
+
+    def paint(self, painter, option, index) -> None:
+        if not is_combo_separator(index):
+            if self._base is not None:
+                self._base.paint(painter, option, index)
+            else:
+                super().paint(painter, option, index)
+            return
+        rect = option.rect
+        inset = tokens.COMBOBOX_SEPARATOR_INSET
+        dpr = painter.device().devicePixelRatioF() if painter.device() is not None else 1.0
+        thickness = 1.0 / max(1.0, dpr)        # one device pixel at any scale
+        y = rect.top() + (rect.height() - thickness) / 2.0
+        y = round(y * dpr) / dpr                 # on the device pixel grid: crisp, not smeared over two
+        painter.save()
+        painter.setRenderHint(painter.RenderHint.Antialiasing, False)
+        painter.fillRect(QRectF(rect.left() + inset, y, max(0, rect.width() - 2 * inset), thickness),
+                         QColor(combo_separator_color()))
+        painter.restore()
+
+
 class Win11ComboBox(QComboBox):
     """A drop-in QComboBox whose pop-up list is guaranteed opaque.
 
@@ -88,6 +137,14 @@ class Win11ComboBox(QComboBox):
     (the container is created lazily on the first show and then reused). Colors still come from the
     QSS (``QComboBox QAbstractItemView``); this only removes the transparency. Use everywhere a
     settings combo is needed, exactly like a plain QComboBox."""
+
+    def insertSeparator(self, index: int) -> None:
+        """A separator row drawn as a Fluent hairline (ComboSeparatorDelegate); like QComboBox's, it is
+        disabled and unselectable, so arrows, Home/End and type-ahead skip it."""
+        super().insertSeparator(index)
+        if not isinstance(self.itemDelegate(), ComboSeparatorDelegate):
+            self._separator_delegate = ComboSeparatorDelegate(self.itemDelegate(), self)
+            self.setItemDelegate(self._separator_delegate)
 
     def showPopup(self) -> None:
         super().showPopup()
