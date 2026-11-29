@@ -66,12 +66,13 @@ class UnitsPage(QWidget):
             else:
                 self.speed_units.addItem(speed_units_text(self.i18n, *choice), choice)
         self.speed_units.setMinimumWidth(180)
-        self.speed_units.setAccessibleName(speed_units_label)
         self.speed_units.currentIndexChanged.connect(self.on_change)
+        # The card names the combo (title) and describes it (description) for Narrator - so no
+        # setAccessibleName here: name_controls skips a control that is already named.
         layout.addWidget(SettingCard(
             speed_units_label,
-            description=self._tr("SPEED_UNITS_DESC", "Mbps · Gbps keeps the number steady. "
-                                                     "The others also show small speeds."),
+            description=self._tr("SPEED_UNITS_DESC", "The widget only uses the units shown. Mbps matches "
+                                                     "internet plans, MB/s matches download apps."),
             control=self.speed_units))
 
         # Decimals - a 3-value enum {0,1,2}: a segmented control is the native Win11 idiom, NOT a

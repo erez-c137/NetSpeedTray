@@ -105,10 +105,21 @@ def test_old_controls_are_gone(q_app):
 
 def test_card_shows_title_and_description(q_app):
     page = _page()
+    desc = "The widget only uses the units shown. Mbps matches internet plans, MB/s matches download apps."
     texts = {label.text() for label in page.findChildren(QLabel)}
-    assert "Speed units" in texts
-    assert "Mbps · Gbps keeps the number steady. The others also show small speeds." in texts
+    assert "Speed units" in texts and desc in texts
+    # Narrator: the card names the combo AND describes it (a pre-set name made the card skip both).
     assert page.speed_units.accessibleName() == "Speed units"
+    assert page.speed_units.accessibleDescription() == desc
+
+
+@pytest.mark.parametrize("path", sorted(LOCALES.glob("*.json")), ids=lambda p: p.stem)
+def test_narrator_gets_title_and_description_in_every_locale(q_app, path):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    page = _page(path.stem)
+    combo = page.speed_units
+    assert combo.accessibleName() == data["SPEED_UNITS_LABEL"]
+    assert combo.accessibleDescription() and combo.accessibleDescription() == data["SPEED_UNITS_DESC"]
 
 
 @pytest.mark.parametrize("path", sorted(LOCALES.glob("*.json")), ids=lambda p: p.stem)
@@ -118,8 +129,8 @@ def test_every_locale_builds_its_entries_from_its_own_unit_labels(q_app, path):
     for gone in ("FORCE_MB_LABEL", "UNIT_TYPE_LABEL", "UNIT_TYPE_BITS_DECIMAL", "UNIT_TYPE_BITS_BINARY",
                  "UNIT_TYPE_BYTES_DECIMAL", "UNIT_TYPE_BYTES_BINARY"):
         assert gone not in data
-    # The description names the fixed choice by the locale's own labels, exactly as the list shows it.
-    assert f"{data['MBITS_LABEL']} · {data['GBITS_LABEL']}" in data["SPEED_UNITS_DESC"]
+    # The description names the megabit and megabyte units by the locale's own labels, as the list shows them.
+    assert data["MBITS_LABEL"] in data["SPEED_UNITS_DESC"] and data["MBPS_LABEL"] in data["SPEED_UNITS_DESC"]
     rows = _rows(_page(path.stem))
     assert rows[0][0] == f"{data['MBITS_LABEL']} · {data['GBITS_LABEL']}"
     assert rows[1][0] == f"{data['KBITS_LABEL']} · {data['MBITS_LABEL']} · {data['GBITS_LABEL']}"
