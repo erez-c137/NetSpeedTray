@@ -391,7 +391,10 @@ class UpdateChecker(QObject):
         worker = self._worker
         if worker is None or not worker.isRunning():
             return
-        for sig in (worker.finished, worker.beta_finished, worker.failed):
+        for name in ("finished", "beta_finished", "failed"):
+            sig = getattr(worker, name, None)   # tolerate a worker without the beta signal
+            if sig is None:
+                continue
             try:
                 sig.disconnect()
             except (TypeError, RuntimeError):
