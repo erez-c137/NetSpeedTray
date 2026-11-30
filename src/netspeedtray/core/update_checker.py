@@ -16,6 +16,13 @@ from netspeedtray import constants
 logger = logging.getLogger(f"{constants.app.APP_NAME}.UpdateChecker")
 
 RELEASES_URL = f"https://api.github.com/repos/{constants.app.GITHUB_OWNER}/{constants.app.GITHUB_REPO}/releases/latest"
+# "Get beta versions" (2.3 C9): the first page of the release list, prereleases included. Only ever
+# fetched for a user who opted in (beta_channel_enabled); everyone else stays on RELEASES_URL.
+RELEASES_LIST_URL = (f"https://api.github.com/repos/{constants.app.GITHUB_OWNER}/"
+                     f"{constants.app.GITHUB_REPO}/releases?per_page=30")
+# A list page carries every release's notes and asset metadata: far bigger than one release, still
+# bounded (a truncated payload fails to parse and lands in the normal failed path).
+RELEASES_LIST_MAX_BYTES = 8_000_000
 CHECK_INTERVAL_HOURS = 24
 # A last_update_check stamp further in the future than this means the clock was set ahead and then
 # corrected; the stamp is treated as stale, or automatic checks would stop until real time caught up.
@@ -71,6 +78,19 @@ def automatic_update_checks_allowed(config: dict) -> bool:
     fullscreen app, nobody at the screen) past the user turning checks off. Not the 24 h interval:
     a found offer is never 'due'."""
     return bool(config.get("check_for_updates", True)) and not update_check_disabled_by_policy()
+
+
+def beta_updates_disabled_by_policy() -> bool:
+    """True when IT has forced "Get beta versions" off: a nonzero DWORD ``DisableBetaUpdates`` under
+    ``HKLM\\SOFTWARE\\Policies\\NetSpeedTray`` or the same under HKCU (2.3 C9). See policy_value_set."""
+    return policy_value_set(constants.app.POLICY_DISABLE_BETA_UPDATES_VALUE)
+
+
+def beta_channel_enabled(config: dict) -> bool:
+    """The user opted in to beta versions (config ``beta_updates`` is exactly True) AND no IT policy
+    forbids it. Fails closed: anything but a real True - a missing key, a hand-edited "true" - is
+    off. Re-read on every check and again when its result arrives."""
+    return (config or {}).get("beta_updates", False) is True and not beta_updates_disabled_by_policy()
 
 
 # Pre-release stage ordering. An unrecognised stage sorts ABOVE these but still
@@ -142,6 +162,25 @@ def is_newer(latest: str, current: str) -> bool:
     return _parse_version(latest) > _parse_version(current)
 
 
+def is_final_version(version: str) -> bool:
+    """True for a final release tag (``2.2.2``, ``v2.2.1.0``, ``2.3.0+build``); False for a
+    prerelease (``2.3.0-beta.1``) and for anything unparseable. ``is_final`` sits at a fixed offset
+    from the END of the parse tuple: the release core is padded to at least 3 parts but not capped,
+    so for a 4-part tag index 3 is the fourth core number, not the flag (review L3)."""
+    parsed = _parse_version(version or "")
+    return len(parsed) >= 4 and parsed[-3] == 1
+
+
+def offer_allowed(config: dict, version: str) -> bool:
+    """May ``version`` be offered (flyout, dialog, download) to this user right now? A final release:
+    yes. A prerelease (or anything unparseable): only while the user is opted in to beta versions and
+    no policy forbids it - re-read here, so an offer found before the user turned the switch off (or
+    IT pushed DisableBetaUpdates) is dropped, not shown."""
+    if is_final_version(version):
+        return True
+    return beta_channel_enabled(config)
+
+
 # "Not now" in the update dialog, persisted (config ``update_snooze``): "<version>@<until, UTC>", e.g.
 # "2.2.1@2026-11-14T15:00:00Z", or "" for none. The config schema validates the same shape
 # (SNOOZE_REGEX), so a hand-edited or truncated value resets to "" instead of reaching the parser.
@@ -191,13 +230,52 @@ def select_release_assets(assets) -> Tuple[str, str]:
     return installer_url, portable_url
 
 
+def pick_beta_channel_release(releases) -> Optional[dict]:
+    """From a GitHub ``/releases`` list page, the release a beta-channel user is offered: drafts and
+    releases without our assets (neither the installer nor the portable zip) skipped, unparseable
+    tags skipped, then the highest by ``_parse_version`` - so a final outranks its own prereleases
+    (a beta user lands on the final) and a newer beta outranks an older final. None when nothing
+    qualifies. Never raises on odd entries."""
+    best, best_key = None, ()
+    if not isinstance(releases, list):
+        return None
+    for rel in releases:
+        if not isinstance(rel, dict) or rel.get("draft"):
+            continue
+        tag = rel.get("tag_name")
+        if not isinstance(tag, str) or not tag:
+            continue
+        key = _parse_version(tag)
+        if not key:
+            continue
+        installer_url, portable_url = select_release_assets(rel.get("assets") or [])
+        if not installer_url and not portable_url:
+            continue
+        if best is None or key > best_key:
+            best, best_key = rel, key
+    return best
+
+
 class _CheckWorker(QThread):
-    """Background thread that hits the GitHub API."""
+    """Background thread that hits the GitHub API.
+
+    ``beta`` (decided on the GUI thread by check_now) picks the source: False -> ``/releases/latest``
+    and the result goes out on ``finished``; True -> the ``/releases`` list, and the result goes out on
+    ``beta_finished``, the ONLY signal whose results may carry a prerelease offer. Keeping the two
+    apart means nothing on the ordinary path can ever unlock a prerelease."""
     # (latest_version, release_url, release_body, installer_url, portable_url)
     finished = pyqtSignal(str, str, str, str, str)
+    beta_finished = pyqtSignal(str, str, str, str, str)
     failed = pyqtSignal(str)         # error message
 
+    def __init__(self, parent: Optional[QObject] = None, *, beta: bool = False) -> None:
+        super().__init__(parent)
+        self.beta = bool(beta)
+
     def run(self) -> None:
+        if self.beta:
+            self._run_beta()
+            return
         try:
             # Imported here, on the worker, not with the module: the widget imports this module at
             # startup, and with update checks off (or before the first one, 5 s in) urllib.request
@@ -226,6 +304,30 @@ class _CheckWorker(QThread):
                 self.finished.emit(tag, html_url, body, installer_url, portable_url)
             else:
                 self.failed.emit("No tag_name in response")
+        except Exception as e:
+            self.failed.emit(str(e))
+
+    def _run_beta(self) -> None:
+        try:
+            import urllib.request
+            from netspeedtray.utils import https
+            req = urllib.request.Request(
+                RELEASES_LIST_URL,
+                headers={"Accept": "application/vnd.github.v3+json",
+                         "User-Agent": f"NetSpeedTray/{constants.app.VERSION}"}
+            )
+            with https.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read(RELEASES_LIST_MAX_BYTES).decode())
+            if not isinstance(data, list):
+                self.failed.emit("Release list response is not a list")
+                return
+            rel = pick_beta_channel_release(data)
+            if rel is None:
+                self.failed.emit("No release with downloads in the release list")
+                return
+            installer_url, portable_url = select_release_assets(rel.get("assets") or [])
+            self.beta_finished.emit(str(rel.get("tag_name", "")), str(rel.get("html_url", "") or ""),
+                                    str(rel.get("body", "") or ""), installer_url, portable_url)
         except Exception as e:
             self.failed.emit(str(e))
 
@@ -260,7 +362,7 @@ class UpdateChecker(QObject):
         worker = self._worker
         if worker is None or not worker.isRunning():
             return
-        for sig in (worker.finished, worker.failed):
+        for sig in (worker.finished, worker.beta_finished, worker.failed):
             try:
                 sig.disconnect()
             except (TypeError, RuntimeError):
@@ -308,9 +410,13 @@ class UpdateChecker(QObject):
             logger.info("Update check refused: disabled by policy.")
             return
 
-        logger.info("Checking for updates...")
-        self._worker = _CheckWorker(self)
+        # The channel is decided here, per check: the user's switch AND the DisableBetaUpdates policy,
+        # both re-read now (so a policy pushed while the app runs applies at the next check).
+        beta = beta_channel_enabled(self.config)
+        logger.info("Checking for updates%s...", " (beta versions included)" if beta else "")
+        self._worker = _CheckWorker(self, beta=beta)
         self._worker.finished.connect(self._on_result)
+        self._worker.beta_finished.connect(self._on_beta_result)
         self._worker.failed.connect(self._on_failed)
         # Free the thread once it has ended. _CheckWorker.finished is its own result signal (it
         # shadows QThread's), so the thread's end is reached through the base-class descriptor.
@@ -326,21 +432,27 @@ class UpdateChecker(QObject):
             self._worker = None
         worker.deleteLater()
 
+    def _on_beta_result(self, latest_version: str, release_url: str, release_body: str = "",
+                        installer_url: str = "", portable_url: str = "") -> None:
+        """A beta-channel (``/releases`` list) result. Prereleases are allowed only if the user is
+        STILL opted in and no policy forbids it - re-read now, as the check may have started before
+        the switch was turned off."""
+        self._on_result(latest_version, release_url, release_body, installer_url, portable_url,
+                        allow_prerelease=beta_channel_enabled(self.config))
+
     def _on_result(self, latest_version: str, release_url: str, release_body: str = "",
-                   installer_url: str = "", portable_url: str = "") -> None:
-        """Handle a successful API response."""
+                   installer_url: str = "", portable_url: str = "", *,
+                   allow_prerelease: bool = False) -> None:
+        """Handle a successful API response. ``allow_prerelease`` is True only from _on_beta_result
+        (the opted-in list fetch); the ``/releases/latest`` path never sets it."""
         self.config["last_update_check"] = datetime.now(timezone.utc).isoformat()
         current = constants.app.VERSION
         skipped = self.config.get("skipped_version")
 
-        parsed = _parse_version(latest_version)
-        # is_final sits at a fixed offset from the END of the tuple: _parse_version pads the
-        # release core to AT LEAST 3 parts without capping it, so for a 4-part tag (v2.2.1.0)
-        # index 3 is the fourth core number, not the flag (review L3).
-        is_final_release = len(parsed) >= 4 and parsed[-3] == 1
+        is_final_release = is_final_version(latest_version)
 
         if is_newer(latest_version, current):
-            if not is_final_release:
+            if not is_final_release and not allow_prerelease:
                 # Never auto-offer a prerelease. `/releases/latest` should not return one, but
                 # the workflow flag guaranteeing that lives in the repo, not in this binary -
                 # and by the time a beta lands at that endpoint, the whole polling population

@@ -460,6 +460,9 @@ class ConfigConstants:
         "gpu_load_high_threshold": DEFAULT_GPU_LOAD_HIGH_THRESHOLD,
         "gpu_load_low_threshold": DEFAULT_GPU_LOAD_LOW_THRESHOLD,
         "check_for_updates": True,
+        # 2.3 C9 "Get beta versions": opt-in to prerelease offers (off = only stable releases are ever
+        # offered). The DisableBetaUpdates policy overrides it. Turning it off never downgrades.
+        "beta_updates": False,
         "skipped_version": None,
         "last_update_check": None,
         # "Not now" in the update dialog: "<version>@<until, UTC>" ("" = none). Holds automatic offers of
@@ -660,6 +663,7 @@ class ConfigConstants:
         "gpu_load_high_threshold": {"type": (int, float), "default": DEFAULT_GPU_LOAD_HIGH_THRESHOLD, "min": 0, "max": 100},
         "gpu_load_low_threshold": {"type": (int, float), "default": DEFAULT_GPU_LOAD_LOW_THRESHOLD, "min": 0, "max": 100},
         "check_for_updates": {"type": bool, "default": True},
+        "beta_updates": {"type": bool, "default": False},
         "skipped_version": {"type": (str, type(None)), "default": None},
         "last_update_check": {"type": (str, type(None)), "default": None},
         # Same shape as core/update_checker.SNOOZE_REGEX (pinned by test_update_recheck_while_running).

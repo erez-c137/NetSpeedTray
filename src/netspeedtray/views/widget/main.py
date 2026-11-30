@@ -3456,6 +3456,15 @@ class NetworkSpeedWidget(QWidget):
                 self.logger.info("Update %s found while an update prompt is open; not stacking another.",
                                  latest_version)
             return
+        from netspeedtray.core.update_checker import offer_allowed
+        if not offer_allowed(getattr(self, "config", None) or {}, latest_version):
+            # Backstop (2.3 C9): the checker already refuses a prerelease to anyone not opted in to
+            # beta versions; nothing may reach the flyout, the panel or the dialog around it.
+            self.logger.info("Update %s is a prerelease and beta versions are off; not offering it.",
+                             latest_version)
+            if manual and not _deliver_update_reply(self, "up_to_date"):
+                self._on_up_to_date_manual()
+            return
         offer = (latest_version, release_url, body, installer_url, portable_url)
         if manual:
             if not _deliver_update_reply(self, "available", latest_version, offer):
@@ -3496,10 +3505,16 @@ class NetworkSpeedWidget(QWidget):
         try:
             # The offer may have waited (fullscreen, idle) past the user turning automatic checks
             # off, or IT pushing the policy: then it is dropped, not shown. The checker's own gate.
-            from netspeedtray.core.update_checker import automatic_update_checks_allowed
+            from netspeedtray.core.update_checker import automatic_update_checks_allowed, offer_allowed
             if not automatic_update_checks_allowed(getattr(self, "config", None) or {}):
                 self._pending_update_offer = None
                 self.logger.info("Update %s not offered: automatic update checks are now off.", offer[0])
+                return
+            if not offer_allowed(getattr(self, "config", None) or {}, offer[0]):
+                # A beta found while opted in, then "Get beta versions" was turned off (or IT pushed
+                # DisableBetaUpdates) while the offer waited: dropped, never shown.
+                self._pending_update_offer = None
+                self.logger.info("Update %s not offered: beta versions are now off.", offer[0])
                 return
             if self._update_offer_blocked():
                 timer = getattr(self, "_update_offer_retry_timer", None)
@@ -3515,8 +3530,13 @@ class NetworkSpeedWidget(QWidget):
             if previous is not None and not sip.isdeleted(previous):
                 previous.close()   # Qt-owned and self-deleting: replace it, never stack two
             latest = offer[0].lstrip("vV")
-            # Existing, already-translated strings: no new locale keys.
-            flyout = Flyout(self.i18n.UPDATE_AVAILABLE_TITLE,
+            # Existing, already-translated strings: no new locale keys. A prerelease offer (only ever
+            # reached with "Get beta versions" on) says "Beta" in the title, the running panel's badge.
+            from netspeedtray.core.update_checker import is_final_version
+            title = self.i18n.UPDATE_AVAILABLE_TITLE
+            if not is_final_version(latest):
+                title = f"{title} · {getattr(self.i18n, 'RUNNING_PANEL_BETA', 'Beta')}"
+            flyout = Flyout(title,
                             self.i18n.UPDATE_AVAILABLE_TEXT.format(current=constants.app.VERSION,
                                                                    latest=latest),
                             action_text=self.i18n.WELCOME_2_0_WHATS_NEW_BUTTON,
@@ -3553,10 +3573,16 @@ class NetworkSpeedWidget(QWidget):
     def _show_update_dialog(self, latest_version: str, release_url: str, body: str = "",
                             installer_url: str = "", portable_url: str = "") -> None:
         """Show the update-available dialog: version delta + inert release notes,
-        with Download / Skip / Not Now."""
+        with Download / Skip / Not Now. A prerelease (beta channel, 2.3 C9) is marked "Beta" with a
+        link to its release page - and is never shown at all unless beta versions are on NOW."""
+        from netspeedtray.core.update_checker import is_final_version, offer_allowed
+        if not offer_allowed(getattr(self, "config", None) or {}, latest_version):
+            self.logger.info("Update %s not shown: a prerelease, and beta versions are off.", latest_version)
+            return
         from netspeedtray.views.update_dialog import UpdateDialog
         latest = latest_version.lstrip("vV")
-        dlg = UpdateDialog(self.i18n, constants.app.VERSION, latest, body, parent=self)
+        dlg = UpdateDialog(self.i18n, constants.app.VERSION, latest, body, parent=self,
+                           prerelease=not is_final_version(latest), release_url=release_url)
         # This dialog answers any automatic offer still waiting out a fullscreen app / an idle
         # desk (#508 review): left queued, its retry re-offered the release a minute after the user
         # chose "Not now" here, or while the download they just started was running.

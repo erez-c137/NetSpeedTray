@@ -114,7 +114,24 @@ that on its own.
   latest release. It looks for a due check 5 s after it starts, every 3 hours while it runs and 60 s
   after a wake from sleep (a PC that sleeps instead of rebooting can keep one instance for weeks);
   GitHub is contacted only when the last successful check is more than 24 hours old, so a failed
-  check (offline, say) is retried at the next of those. Prereleases are never offered.
+  check (offline, say) is retried at the next of those. Prereleases (betas) are never offered unless
+  the user turns on **Get beta versions** (below).
+- **Beta versions (2.3):** **Get beta versions** in Settings → General (`"beta_updates"` in the config,
+  off by default) makes the check list GitHub's releases instead of asking for the latest stable one,
+  and offer the highest version found, betas included - a stable release still outranks its own betas,
+  so a beta user moves on to the final. Downloads go through the same signature and checksum checks.
+  Turning it off never downgrades: the user keeps their beta until a newer stable release is out.
+  To keep a fleet on stable releases, set the policy value
+  `HKLM\SOFTWARE\Policies\NetSpeedTray DisableBetaUpdates` (a DWORD; any nonzero value forces the
+  switch off and greys it in Settings with "Managed by your organization"; the user's own setting is
+  kept, and the same value under HKCU is honored too, OR-ed). It is read again on every check, so a
+  policy pushed while the app runs applies at the next one. A PC already on a beta stays on it until
+  a newer stable release is out; `DisableUpdateCheck` and redeploying a stable version are the way to
+  move it back sooner.
+
+  ```
+  reg add "HKLM\SOFTWARE\Policies\NetSpeedTray" /v DisableBetaUpdates /t REG_DWORD /d 1 /f
+  ```
 - **Offering:** an automatic check offers a new version with a non-modal notice that opens the update
   dialog only when clicked - never a dialog the user did not ask for. The notice waits (retried every
   60 s) while a fullscreen app or a modal dialog is up, the session is locked or in a screen saver, or
@@ -230,7 +247,7 @@ open it.
 
 | What | Destination | When | Default | Turn off |
 |---|---|---|---|---|
-| Update check | HTTPS to `api.github.com` | At most once per 24 h (looked for at start, every 3 h and after a wake; a failed check is retried), and from the right-click menu | On | Settings → General → Check for updates automatically, or the policy above |
+| Update check | HTTPS to `api.github.com` (the latest release; the first page of the release list with **Get beta versions** on) | At most once per 24 h (looked for at start, every 3 h and after a wake; a failed check is retried), and from the right-click menu | On | Settings → General → Check for updates automatically, or the policy above |
 | Update download | HTTPS to `github.com` release assets (redirects to GitHub's download CDN), plus a certificate revocation check to the certificate authority | Only when a user clicks Download | - | The policy or the toggle above (no check, no offer) |
 | Latency check | ICMP echo to the default gateway (a connected physical adapter's, when there are several) | Four every 3 s (about 1.3/s), 12-byte payload `netspeedtray` | On | Settings → Network → Connection latency |
 | Internet latency | ICMP echo to `1.1.1.1` (or the host you set) | Same rate, in addition | **Off** | Same card |

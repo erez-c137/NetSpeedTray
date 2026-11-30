@@ -123,6 +123,23 @@ class GeneralPage(QWidget):
         layout.addWidget(self._updates_card)
         self._apply_update_policy_lock()
 
+        # "Get beta versions" (2.3 C9), off by default: the update check also offers prereleases.
+        # IT's DisableBetaUpdates policy locks it off the same way as above - the description is
+        # swapped for the "managed" line and the user's own choice is kept underneath.
+        self.beta_updates = Win11Toggle(label_text="")
+        self.beta_updates.toggled.connect(self.on_change)
+        self._beta_policy_locked = False
+        self._saved_beta_updates = False
+        self._beta_description = getattr(
+            self.i18n, "BETA_UPDATES_DESCRIPTION",
+            "Try new features early. Betas can have bugs. Turning this off keeps your current "
+            "version until a newer stable one is out.")
+        self._beta_card = SettingCard(
+            getattr(self.i18n, "BETA_UPDATES_LABEL", "Get beta versions"),
+            description=self._beta_description, control=self.beta_updates)
+        layout.addWidget(self._beta_card)
+        self._apply_beta_policy_lock()
+
         # (Preferred Monitor moved to the Widget page's Placement section, 2.2 IA pass: it decides which
         # taskbar the widget docks to, and its dependent "Float on a display without a taskbar" is there.)
 
@@ -251,6 +268,9 @@ class GeneralPage(QWidget):
         self._saved_check_for_updates = bool(config.get("check_for_updates", True))
         self.check_for_updates.setChecked(
             False if self._updates_policy_locked else self._saved_check_for_updates)
+        self._apply_beta_policy_lock()
+        self._saved_beta_updates = config.get("beta_updates", False) is True
+        self.beta_updates.setChecked(False if self._beta_policy_locked else self._saved_beta_updates)
         # free_move / keep_visible_fullscreen / tray_offset_x are loaded by the Widget page now.
         # preferred_monitor is loaded by the Widget page now (2.2 IA pass).
 
@@ -292,6 +312,25 @@ class GeneralPage(QWidget):
             self.check_for_updates.setGraphicsEffect(None)
         self._updates_card.setDescriptionVisible(locked)
 
+    def _apply_beta_policy_lock(self) -> None:
+        """Re-read the DisableBetaUpdates policy (2.3 C9) and lock or unlock "Get beta versions":
+        locked = off, greyed (opacity effect, as _apply_update_policy_lock) and the description
+        replaced by "Managed by your organization"."""
+        from netspeedtray.core.update_checker import beta_updates_disabled_by_policy
+        locked = beta_updates_disabled_by_policy()
+        self._beta_policy_locked = locked
+        self.beta_updates.setEnabled(not locked)
+        if locked:
+            from PyQt6.QtWidgets import QGraphicsOpacityEffect
+            dim = QGraphicsOpacityEffect(self.beta_updates)
+            dim.setOpacity(0.4)
+            self.beta_updates.setGraphicsEffect(dim)
+            self._beta_card.set_description(
+                getattr(self.i18n, "UPDATE_CHECK_POLICY_MANAGED", "Managed by your organization"))
+        else:
+            self.beta_updates.setGraphicsEffect(None)
+            self._beta_card.set_description(self._beta_description)
+
     def _select_click_action(self, combo: Win11ComboBox, value: str) -> None:
         idx = combo.findData(value)
         combo.setCurrentIndex(idx if idx >= 0 else 0)
@@ -308,6 +347,9 @@ class GeneralPage(QWidget):
             # Under the policy the toggle shows "off" but the user's own setting is written back as-is.
             "check_for_updates": (self._saved_check_for_updates if self._updates_policy_locked
                                   else self.check_for_updates.isChecked()),
+            # Same rule: under DisableBetaUpdates the switch shows "off", the user's choice is kept.
+            "beta_updates": (self._saved_beta_updates if self._beta_policy_locked
+                             else self.beta_updates.isChecked()),
             "double_click_action": self.double_click_action.currentData(),
             "middle_click_action": self.middle_click_action.currentData(),
             "pause_in_menu": self.pause_in_menu.isChecked(),
