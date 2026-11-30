@@ -305,9 +305,12 @@ def test_an_igpu_only_pc_never_constructs_or_imports_the_intel_library(q_app, mo
     import sys
     code = ("import sys; from netspeedtray.core.gpu_vendor import reader; reader._default_factories(); "
             "import netspeedtray.core.monitor_thread; print('pyzes' in sys.modules)")
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
-                         env=dict(__import__("os").environ))
-    assert out.stdout.strip().splitlines()[-1] == "False", out.stderr
+    import os
+    src_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))   # .../src
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in (src_dir, os.environ.get("PYTHONPATH")) if p))
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120, env=env)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip().splitlines()[-1:] == ["False"], (out.stdout, out.stderr)
 
 
 def test_a_failing_library_holds_its_value_briefly_then_the_widget_reads_pdh(q_app, monkeypatch, clock):
@@ -944,7 +947,7 @@ def test_a_worker_stuck_in_the_driver_never_blocks_the_tick_and_is_reaped_at_qui
 
 
 def test_hybrid_with_a_blind_pdh_keeps_nvidia_smis_fail_open_readings(q_app, monkeypatch, clock):
-    """No \GPU Engine counter on a hybrid: the gate cannot judge, NVML stays closed, and nvidia-smi
+    r"""No \GPU Engine counter on a hybrid: the gate cannot judge, NVML stays closed, and nvidia-smi
     fails open exactly as in 2.2.1 - the temperature does not go blank (C8 review)."""
     t = _thread([UHDd, RTXd, BRD], True, monkeypatch)
     nv, calls = _fake_pynvml()
@@ -968,7 +971,7 @@ def test_one_provider_module_that_cannot_import_leaves_the_others(monkeypatch):
 
 
 def test_hybrid_pdh_going_blind_after_nvml_matched_hands_back_to_nvidia_smi(q_app, monkeypatch, clock):
-    """NVML matched the dGPU earlier, then the \GPU Engine counter goes away: the gate cannot judge, NVML
+    r"""NVML matched the dGPU earlier, then the \GPU Engine counter goes away: the gate cannot judge, NVML
     closes, and nvidia-smi's 2.2.1 fail-open path brings the readings back."""
     t, calls = _hybrid_with_nvml(monkeypatch, clock)
     for _ in range(5):
