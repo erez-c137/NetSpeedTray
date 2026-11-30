@@ -161,7 +161,8 @@ def _pdh_returning(raw_by_poll):
     pdh.OpenQuery.return_value = 7
     pdh.EnumObjectItems.return_value = (None, [r"\_TZ.TZ00"])
     handles = itertools.count(100)
-    pdh.AddCounter.side_effect = lambda q, path: next(handles)   # 100 = HP, 101 = standard
+    # English paths go through AddEnglishCounter on every display language (F1, 2.2.3)
+    pdh.AddEnglishCounter.side_effect = lambda q, path: next(handles)   # 100 = HP, 101 = standard
     values = iter(raw_by_poll)
 
     def formatted(handle, fmt):

@@ -39,7 +39,7 @@ def _rebuild(t):
 
 def _tick_rebuilding(t, clock, util, **kw):
     with patch("win32pdh.OpenQuery", return_value=321), \
-         patch("win32pdh.AddCounter", side_effect=lambda q, path: {"GPU Engine": 1, "Dedicated": 2}.get(
+         patch("win32pdh.AddEnglishCounter", side_effect=lambda q, path: {"GPU Engine": 1, "Dedicated": 2}.get(
              next((k for k in ("GPU Engine", "Dedicated") if k in path), ""), 3)):
         return _tick(t, clock, util, **kw)
 
@@ -92,8 +92,8 @@ def test_no_engine_counter_means_nothing_to_hold(q_app, monkeypatch, clock):
         if "GPU Engine" in path:
             raise RuntimeError("PDH_CSTATUS_NO_OBJECT")
         return 2 if "Dedicated" in path else 3
-    with patch("win32pdh.OpenQuery", return_value=321), patch("win32pdh.AddCounter", side_effect=add_counter), \
-         patch("win32pdh.CollectQueryData"):
+    with patch("win32pdh.OpenQuery", return_value=321), patch("win32pdh.AddEnglishCounter", side_effect=add_counter), \
+         patch("win32pdh.AddCounter", side_effect=add_counter), patch("win32pdh.CollectQueryData"):
         assert t._init_gpu_query()
     assert t._gpu_util_counter is None and t._gpu_util_settling is False
     dedicated = {f"luid_0x00000000_0x{NV_LUID:08X}_phys_0": 100 * 1024.0 * 1024.0}
