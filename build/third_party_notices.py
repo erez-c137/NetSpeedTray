@@ -41,6 +41,7 @@ RUNTIME_PACKAGES = {
     "kiwisolver": ("BSD-3-Clause", "https://github.com/nucleic/kiwi"),
     "matplotlib": ("Matplotlib License (PSF-based); bundled fonts: see their section",
                    "https://matplotlib.org"),
+    "nvidia-ml-py": ("BSD-3-Clause", "https://pypi.org/project/nvidia-ml-py/"),
     "numpy": ("BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 (bundles OpenBLAS, BSD-3-Clause)",
               "https://numpy.org"),
     "packaging": ("Apache-2.0 OR BSD-2-Clause", "https://github.com/pypa/packaging"),
@@ -53,6 +54,7 @@ RUNTIME_PACKAGES = {
     "python-bidi": ("LGPL-3.0", "https://github.com/MeirKriheli/python-bidi"),
     "python-dateutil": ("Apache-2.0 AND BSD-3-Clause", "https://github.com/dateutil/dateutil"),
     "pywin32": ("PSF-2.0", "https://github.com/mhammond/pywin32"),
+    "pyzes": ("MIT", "https://github.com/oneapi-src/level-zero/tree/master/bindings/sysman/python"),
     "six": ("MIT", "https://github.com/benjaminp/six"),
     "truststore": ("MIT", "https://github.com/sethmlarson/truststore"),
     "typing-extensions": ("PSF-2.0", "https://github.com/python/typing_extensions"),
@@ -66,6 +68,7 @@ RUNTIME_PACKAGES = {
 VENDORED_DIR = os.path.join(ROOT, "build", "licences")
 # Packages whose wheels ship no licence file: the text is kept in build/licences/ instead.
 VENDORED_FOR_PACKAGE = {
+    "nvidia-ml-py": "nvidia-ml-py/LICENSE.txt",
     "winrt-runtime": "winrt/pywinrt-LICENSE.txt",
     "winrt-windows-foundation": "winrt/pywinrt-LICENSE.txt",
     "winrt-windows-foundation-collections": "winrt/pywinrt-LICENSE.txt",
@@ -229,6 +232,13 @@ def generate(requirements_path: str | None = None) -> str:
         "https://matplotlib.org", font_texts,
         "The DejaVu and STIX licences are reproduced below. The BaKoMa, Last Resort and STIX font "
         "licences are also reproduced in this file's matplotlib section."))
+    components.append((
+        "AMD Display Library (ADL) SDK headers - declarations in netspeedtray/core/gpu_vendor/amd_adl.py", "",
+        "MIT", "https://github.com/GPUOpen-LibrariesAndSDKs/display-library",
+        [("ADL SDK licence (include/adl_sdk.h header)", _vendored("amd-adl/LICENSE.txt"))],
+        "NetSpeedTray declares a few ADL functions, structures and constants from these headers to read AMD "
+        "GPU utilization, temperature and power through the driver's own atiadlxx.dll. No AMD binary is "
+        "shipped."))
     components.append((
         "Microsoft Visual C++ runtime (vcruntime140*.dll, msvcp140*.dll)", "",
         "Microsoft Visual Studio redistributable", "https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files",

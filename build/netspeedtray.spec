@@ -85,6 +85,13 @@ my_hidden_imports = [
     # chain engine with it, which fetches a missing root on demand. Without it a fresh Windows
     # install fails every update check with CERTIFICATE_VERIFY_FAILED (rc.2 VM session).
     'truststore',
+    # C8 (2.3): the GPU makers' own libraries, imported lazily (only with that maker's GPU present) by
+    # core/gpu_vendor. Both are pure Python and load the driver's signed DLLs - nothing new to sign.
+    'pynvml',            # nvidia-ml-py
+    'pyzes',
+    'netspeedtray.core.gpu_vendor.nvidia',
+    'netspeedtray.core.gpu_vendor.intel',
+    'netspeedtray.core.gpu_vendor.amd_adl',
 ]
 
 # Modules that get pulled in transitively but aren't used by NetSpeedTray.
@@ -373,6 +380,14 @@ for _need in ('winrt._winrt', 'winrt.windows.networking.connectivity'):
         raise SystemExit(f"[netspeedtray.spec] FATAL: '{_need}' is missing from the bundle "
                          "(pip install -r requirements.txt). The Wi-Fi name would never show.")
 print('[netspeedtray.spec] winrt bundled: the Wi-Fi name can be read.')
+# C8: without these the frozen app silently falls back to Task Manager's GPU counter (#638) and the
+# nvidia-smi subprocess - the vendor readings would never show.
+for _need in ('pynvml', 'pyzes', 'netspeedtray.core.gpu_vendor.reader', 'netspeedtray.core.gpu_vendor.nvidia',
+              'netspeedtray.core.gpu_vendor.intel', 'netspeedtray.core.gpu_vendor.amd_adl'):
+    if not any(name == _need for name, *_ in a.pure):
+        raise SystemExit(f"[netspeedtray.spec] FATAL: '{_need}' is missing from the bundle "
+                         "(pip install -r requirements.txt). GPU readings would fall back to Windows' counter.")
+print('[netspeedtray.spec] GPU vendor libraries bundled: nvidia-ml-py, pyzes, ADL layer.')
 # 2.2.1: the portable updater checks every file against the manifest signed into the new exe, and
 # fails closed: without this module every portable update would be refused. It is imported lazily
 # (inside functions), so make sure the analysis found it.
