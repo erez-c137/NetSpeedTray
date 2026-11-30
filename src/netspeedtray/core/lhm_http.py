@@ -42,6 +42,7 @@ _GPU_TEMP_PRIORITY = ("GPU Core", "Core", "GPU Hot Spot", "Hot Spot")
 _GPU_TEMP_NOT_THE_DIE = ("vr ", "vrm", "vddc", "memory", "junction", "liquid", "plx")
 _GPU_POWER_PRIORITY = ("GPU Package", "GPU Total", "Total Board Power", "Board Power", "GPU PPT",
                        "GPU Core")
+_GPU_LOAD_NAME = "gpu core"
 _CPU_TEMP_PRIORITY = (
     "Core (Tctl/Tdie)", "CPU Package", "Tctl/Tdie", "Tdie",
     "Tctl", "Package", "Core Max", "CCD1 (Tdie)", "CCD",
@@ -66,6 +67,9 @@ class LhmGpu:
     temperature_sensor: Optional[str] = None
     power: Optional[float] = None
     power_sensor: Optional[str] = None
+    # C8 (2.3): LHM's "GPU Core" load, % - its NvAPI / ADL reading on NVIDIA / AMD cards. The second
+    # utilization source after the maker's own library; None = no such sensor in this group.
+    load: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -305,6 +309,11 @@ def gpu_groups(sensors: list[LhmSensor]) -> Tuple[LhmGpu, ...]:
         temp = (_pick([s for s in temps if _is_gpu_die_temp(s)], _GPU_TEMP_PRIORITY)
                 or _pick(temps, _GPU_TEMP_PRIORITY))
         power = _pick(powers, _GPU_POWER_PRIORITY)
+        # Only the core load by name: an Intel iGPU's "D3D 3D" loads are PDH's own counters, and memory /
+        # video-engine loads are not the GPU's utilization.
+        loads = [s for s in gpu_sensors if s.sensor_type == "load" and 0.0 <= s.value <= 100.0
+                 and s.name.strip().casefold() == _GPU_LOAD_NAME]
+        load = min(loads, key=lambda s: s.sensor_id) if loads else None
         if temp is not None or power is not None:
             gpus.append(LhmGpu(
                 hardware_id=hardware_id,
@@ -313,6 +322,7 @@ def gpu_groups(sensors: list[LhmSensor]) -> Tuple[LhmGpu, ...]:
                 temperature_sensor=temp.name if temp else None,
                 power=power.value if power else None,
                 power_sensor=power.name if power else None,
+                load=load.value if load else None,
             ))
     return tuple(sorted(gpus, key=_gpu_rank))
 

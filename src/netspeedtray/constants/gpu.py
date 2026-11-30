@@ -112,6 +112,29 @@ class GpuConstants:
     NVIDIA_SMI_BACKOFF_MAX_SEC: Final[float] = 300.0
     NVIDIA_SMI_BACKOFF_LOG_AFTER: Final[int] = 3
 
+    # C8 (2.3): utilization / temperature / power as the GPU maker's own library reports them
+    # (core/gpu_vendor: NVML for NVIDIA, Level Zero Sysman for Intel, ADL PMLog for AMD), read on a
+    # worker thread per library, never on the monitor tick. Per GPU the source is: the maker's
+    # library -> LibreHardwareMonitor's "GPU Core" load (when its web server is read anyway) -> PDH.
+    # A vendor reading counts for VENDOR_READING_STALE_SEC, or VENDOR_READING_STALE_POLLS poll
+    # intervals at slow update rates (a read lags the tick by up to one poll); older = stale = the
+    # next source. A library call still running after VENDOR_CALL_DEADLINE_SEC makes that library's
+    # readings stale at once (Intel's driver can block ~0.4 s while the iGPU idles; a hung call never
+    # freezes a value on the taskbar).
+    VENDOR_READING_STALE_SEC: Final[float] = 3.0
+    VENDOR_READING_STALE_POLLS: Final[float] = 2.5
+    VENDOR_CALL_DEADLINE_SEC: Final[float] = 2.0
+    # A library whose reads fail this many times in a row is closed and re-opened after
+    # VENDOR_RETRY_SEC (a driver update or reset). One that cannot load at all (no DLL) is not retried.
+    VENDOR_FAIL_AFTER: Final[int] = 3
+    VENDOR_RETRY_SEC: Final[float] = 300.0
+    # Hybrid laptops: NVML only while the Optimus gate says the dGPU is awake (the 2.2.1 rule, now for
+    # NVML too). A PDH sample that spans one of our NVML calls cannot tell our call from real work,
+    # so while NVML is in use one tick is skipped whenever the last clean sample is this old - the gate
+    # always gets a clean sample well within HYBRID_DGPU_AWAKE_HOLD_SEC, and NVML can never keep the
+    # dGPU awake by itself.
+    NVML_HYBRID_PROBE_GAP_SEC: Final[float] = 5.0
+
     VENDOR_NVIDIA: Final[int] = 0x10DE
     VENDOR_AMD: Final[int] = 0x1002
     VENDOR_AMD_ALT: Final[int] = 0x1022
@@ -145,6 +168,12 @@ class GpuConstants:
             raise ValueError("HYBRID_DGPU_AWAKE_* must be non-negative / positive.")
         if not 0 < self.NVIDIA_SMI_BACKOFF_BASE_SEC <= self.NVIDIA_SMI_BACKOFF_MAX_SEC:
             raise ValueError("NVIDIA_SMI_BACKOFF_BASE_SEC must be in (0, NVIDIA_SMI_BACKOFF_MAX_SEC].")
+        if (self.VENDOR_READING_STALE_SEC <= 0 or self.VENDOR_READING_STALE_POLLS <= 1
+                or self.VENDOR_CALL_DEADLINE_SEC <= 0 or self.VENDOR_FAIL_AFTER < 1
+                or self.VENDOR_RETRY_SEC <= 0):
+            raise ValueError("VENDOR_* must be positive (VENDOR_READING_STALE_POLLS above 1).")
+        if not 0 < self.NVML_HYBRID_PROBE_GAP_SEC < self.HYBRID_DGPU_AWAKE_HOLD_SEC:
+            raise ValueError("NVML_HYBRID_PROBE_GAP_SEC must be in (0, HYBRID_DGPU_AWAKE_HOLD_SEC).")
         if self.HYBRID_BLIND_FAIL_OPEN_AFTER < 1:
             raise ValueError("HYBRID_BLIND_FAIL_OPEN_AFTER must be >= 1.")
         if self.NVIDIA_SMI_BACKOFF_LOG_AFTER < 1 or self.HYBRID_DGPU_AWAKE_HOLD_WINDOWS < 2:

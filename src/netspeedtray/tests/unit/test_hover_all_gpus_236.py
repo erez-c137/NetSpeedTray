@@ -62,8 +62,9 @@ def _poll(t, util=NVIDIA_BUSIER, shared=None, dedicated=None):
 
 def test_balciseri_machine_lists_each_card_with_its_own_readings(thread):
     """The #236 machine: RTX 3 % / 26 °C / 17.5 W / 1.17 of 12 GiB; APU 0 % / 38 °C (its own VR SoC,
-    its only sensor) / 6 W - each from its OWN sensor group, discrete first."""
-    thread._lhm_http.get_snapshot.return_value = parse_snapshot(balciseri_data_json())
+    its only sensor) / 6 W - each from its OWN sensor group, discrete first. (PDH utilization: LHM's
+    "GPU Core" loads, a C8 source, are left out here.)"""
+    thread._lhm_http.get_snapshot.return_value = parse_snapshot(balciseri_data_json(loads=False))
     shared = {f"luid_0x00000000_0x{APU_LUID:08X}_phys_0": 900 * MIB}
     r = _poll(thread, shared=shared)
     assert (r.util, r.temp, r.power) == (3.0, 26.0, 17.5)    # the taskbar's Automatic: unchanged
@@ -115,11 +116,12 @@ def test_one_gpu_lists_nothing(thread):
 def test_the_poll_reads_no_more_pdh_arrays_and_returns_the_same_tuple(thread):
     """Golden-test constraint: the list adds no GpuPollResult field and no PDH read (``_poll`` hands
     out exactly three arrays and would fail on a fourth). ``idle`` (2.2.1) is the picked card's
-    "Idle" verdict, not the list's - appended after the golden's fields, which it slices to."""
+    "Idle" verdict, not the list's, and ``util_source`` (C8) where the utilization came from - both
+    appended after the golden's fields, which it slices to."""
     thread._lhm_http.get_snapshot.return_value = parse_snapshot(balciseri_data_json())
     r = _poll(thread)
     assert type(r)._fields == ("util", "vram_used", "vram_total", "temp", "power", "vram_is_shared", "present",
-                              "idle")
+                              "idle", "util_source")
     with patch("win32pdh.GetFormattedCounterArray", side_effect=AssertionError("PDH read")):
         assert len(thread._gpu_cards(True, True)) == 2
 

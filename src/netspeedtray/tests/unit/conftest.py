@@ -96,6 +96,15 @@ def _no_shared_pdh_luids(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_vendor_gpu_libraries(monkeypatch):
+    """No StatsMonitorThread under test may load a real GPU vendor library (C8: NVML / Level Zero / ADL)
+    on the developer's PC - pyzes would read the real Intel iGPU and make every GPU test depend on the
+    machine. Tests of the vendor layer inject fake providers (VendorGpuReader(factories=...))."""
+    from netspeedtray.core.gpu_vendor import reader
+    monkeypatch.setattr(reader, "PROVIDER_FACTORIES", {})
+
+
+@pytest.fixture(autouse=True)
 def _isolate_update_marker(tmp_path, monkeypatch):
     """No test may read or write the real %APPDATA%/NetSpeedTray/staged_update.json or stage into
     the real %LOCALAPPDATA%/NetSpeedTray/updates (#260): ``apply_update`` records its outcome

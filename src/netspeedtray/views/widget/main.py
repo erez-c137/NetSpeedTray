@@ -2146,6 +2146,10 @@ class NetworkSpeedWidget(QWidget):
             for key in ("gpu", "vram", "vram_shared"):
                 hw.pop(key, None)
             hw["gpus"] = hover_gpu_rows(cfg, cards, bar_shows_gpu=taskbar_paints_gpu(cfg, fit))
+            # TODO(C8, 2.3 string batch): one quiet "Usage from: NVIDIA driver / Intel driver / AMD driver /
+            # LibreHardwareMonitor / Windows" line per GPU from GpuCard.util_source (and, for the single GPU
+            # row, GpuPollResult.util_source); for "pdh" with StatsMonitorThread.hags_mode == 2, say the
+            # Windows counter under-reads with hardware GPU scheduling (#638). No strings in this pass.
             if cfg.get("show_hardware_temps", False):
                 from netspeedtray.utils.helpers import temperature_unit
                 unit = temperature_unit(cfg)

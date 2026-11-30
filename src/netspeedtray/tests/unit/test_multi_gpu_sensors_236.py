@@ -38,8 +38,9 @@ def _group(text, *children):
     return {"Text": text, "Min": "", "Value": "", "Max": "", "Children": list(children)}
 
 
-def balciseri_data_json(nvidia_temps=True):
-    """The screenshot's LHM tree (Italian locale: decimal commas), AMD node listed first."""
+def balciseri_data_json(nvidia_temps=True, loads=True):
+    """The screenshot's LHM tree (Italian locale: decimal commas), AMD node listed first. ``loads=False``
+    drops the "GPU Core" load sensors - a test of PDH's utilization rules, not of C8's LHM load source."""
     nvidia_t = [
         _sensor("GPU Core", "/gpu-nvidia/0/temperature/0", "Temperature", "26,0 °C"),
         _sensor("GPU Hot Spot", "/gpu-nvidia/0/temperature/2", "Temperature", "27,0 °C"),
@@ -55,11 +56,11 @@ def balciseri_data_json(nvidia_temps=True):
                    _sensor("GPU SoC", "/gpu-amd/0/power/1", "Power", "14,0 W")),
             _group("Temperatures",
                    _sensor("GPU VR SoC", "/gpu-amd/0/temperature/4", "Temperature", "38,0 °C")),
-            _group("Load", _sensor("GPU Core", "/gpu-amd/0/load/0", "Load", "0,0 %"))]},
+            *([_group("Load", _sensor("GPU Core", "/gpu-amd/0/load/0", "Load", "0,0 %"))] if loads else [])]},
         {"Text": "NVIDIA GeForce RTX 5070", "HardwareId": "/gpu-nvidia/0", "Children": [
             _group("Powers", _sensor("GPU Package", "/gpu-nvidia/0/power/0", "Power", "17,5 W")),
             _group("Temperatures", *nvidia_t),
-            _group("Load", _sensor("GPU Core", "/gpu-nvidia/0/load/0", "Load", "2,0 %"))]},
+            *([_group("Load", _sensor("GPU Core", "/gpu-nvidia/0/load/0", "Load", "2,0 %"))] if loads else [])]},
     ]}]}
 
 
@@ -171,7 +172,7 @@ def test_apu_only_machine_whose_only_sensor_is_vr_soc_still_reads_it(thread):
 # --- Automatic on the hybrid machine: utilization exactly as rc.7, sensors from one card ----------
 
 def test_automatic_lhm_web_server_reads_the_nvidia(thread):
-    thread._lhm_http.get_snapshot.return_value = parse_snapshot(balciseri_data_json())
+    thread._lhm_http.get_snapshot.return_value = parse_snapshot(balciseri_data_json(loads=False))
     r = _poll(thread, NVIDIA_BUSIER)
     assert (r.util, r.temp, r.power) == (3.0, 26.0, 17.5)
 
@@ -207,7 +208,7 @@ def test_web_server_card_without_a_temp_is_not_completed_from_another_card(threa
 ])
 def test_automatic_utilization_is_still_the_max_across_adapters(thread, util, expected):
     """(c) #239: Automatic's utilization is the busiest engine on ANY adapter, unparsed ones included."""
-    thread._lhm_http.get_snapshot.return_value = parse_snapshot(balciseri_data_json())
+    thread._lhm_http.get_snapshot.return_value = parse_snapshot(balciseri_data_json(loads=False))
     r = _poll(thread, util)
     assert r.util == expected
     assert (r.temp, r.power) == (26.0, 17.5)   # sensors stay the preferred (discrete) card's
