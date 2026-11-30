@@ -1,5 +1,9 @@
 """
-Intel (iGPU and Arc) through Level Zero Sysman, via Intel's official binding ``pyzes`` (MIT, pure Python).
+Intel discrete GPUs (Arc) through Level Zero Sysman, via Intel's official binding ``pyzes`` (MIT, pure Python).
+
+Used only when DXGI lists a discrete Intel GPU (StatsMonitorThread._vendor_library_adapters, owner
+decision 2026-11-30): an integrated one reads within ~1 point of this counter through PDH, and Level Zero
+costs ~+10 MiB USS. Beside an Arc, the iGPU Level Zero also lists is never matched (PDH).
 
 Utilization = engine activity: the busy share of each engine group between two reads
 (Delta activeTime / Delta timestamp). The ALL group ("any engine busy") is what Intel's control library

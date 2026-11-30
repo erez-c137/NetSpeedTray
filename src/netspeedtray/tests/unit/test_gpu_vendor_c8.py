@@ -17,6 +17,7 @@ from netspeedtray.core import gpu_vendor
 from netspeedtray.core.gpu_vendor import amd_adl, base, intel, nvidia, reader
 from netspeedtray.core.gpu_vendor.base import DeviceInfo, ProviderUnavailable, Sample, match_devices
 from netspeedtray.core.gpu_vendor.reader import VendorGpuReader
+from netspeedtray.core.gpu_adapters import AdapterInfo
 from netspeedtray.core.lhm_http import LhmGpu, LhmSnapshot
 # The 2.2.1 Optimus harness: a StatsMonitorThread with faked PDH, battery facts and nvidia-smi.
 from netspeedtray.tests.unit.test_optimus_nvidia_smi_wake import (  # noqa: F401  (clock is a fixture)
@@ -259,22 +260,54 @@ def test_nvml_matched_without_a_utilization_reads_pdh_not_lhm(q_app, monkeypatch
     assert (r.util, r.util_source) == (34.0, "pdh")
 
 
+ARC = AdapterInfo("Intel(R) Arc(TM) A770 Graphics", 0x8086, (0, 0xA770), 16 * 2 ** 30, 8 * 2 ** 30, False,
+                  outputs=1, device_id=0x56A0, subsys_id=0x10208086)
+ARC_DEVICE = DeviceInfo(0x8086, 0x56A0, 0, "Intel(R) Arc(TM) A770 Graphics")
+
+
 def test_multi_gpu_routes_each_vendor_to_its_own_card(q_app, monkeypatch, clock):
-    t = _thread([UHDd._replace(outputs=1), RTXd._replace(outputs=1), BRD], False, monkeypatch)
+    """An Arc, an NVIDIA card and an Intel iGPU: each discrete card reads its own maker's library; the
+    iGPU stays on PDH although Level Zero lists it too (owner decision 2026-11-30)."""
+    t = _thread([UHDd._replace(outputs=1), RTXd._replace(outputs=1), ARC, BRD], False, monkeypatch)
     nv = FakeProvider("nvidia", [NV_DEVICE], {0: Sample(util=80.0, temp=60.0, power=120.0, vram_total_mib=8188.0)})
-    ig = FakeProvider("intel", [IG_DEVICE], {0: Sample(util=12.0, power=4.4)})
+    ig = FakeProvider("intel", [IG_DEVICE, ARC_DEVICE], {0: Sample(util=12.0, power=4.4),
+                                                         1: Sample(util=70.0, temp=55.0, power=150.0)})
     _with_vendor(t, clock, nvidia=nv, intel=ig)
-    t.config["hover_list_all_gpus"] = True
-    pdh = {_eng(IG_LUID, 10): 30.0, _eng(NV_LUID, 11): 20.0}
+    pdh = {_eng(IG_LUID, 10): 30.0, _eng(NV_LUID, 11): 20.0, _eng(0xA770, 12): 40.0}
     r = _tick(t, clock, pdh)
     assert (r.util, r.util_source, r.temp, r.power) == (80.0, "nvidia", 60.0, 120.0)   # Automatic
-    rtx, uhd = t._gpu_cards(True, True)
+    assert t.gpu_util_sources == {(0, NV_LUID): "nvidia", (0, 0xA770): "intel", (0, IG_LUID): "pdh"}
+    rtx, arc, uhd = t._gpu_cards(True, True)
     assert (rtx.util, rtx.util_source, rtx.temp, rtx.power, rtx.vram_total_gib) == (80.0, "nvidia", 60.0, 120.0,
                                                                                     8188.0 / 1024)
-    assert (uhd.util, uhd.util_source, uhd.temp, uhd.power) == (12.0, "intel", None, 4.4)
-    t.config["gpu_adapter"] = UHD.name   # the iGPU picked: its own vendor reading, never NVIDIA's
+    assert (arc.util, arc.util_source, arc.temp, arc.power) == (70.0, "intel", 55.0, 150.0)
+    assert (uhd.util, uhd.util_source, uhd.power) == (30.0, "pdh", None)
+    t.config["gpu_adapter"] = ARC.name   # the Arc picked: its own Level Zero reading, never NVIDIA's
     r = _tick(t, clock, pdh)
-    assert (r.util, r.util_source, r.temp, r.power) == (12.0, "intel", None, 4.4)
+    assert (r.util, r.util_source, r.temp, r.power) == (70.0, "intel", 55.0, 150.0)
+    t.config["gpu_adapter"] = UHD.name   # the iGPU picked: PDH, no Level Zero reading
+    r = _tick(t, clock, pdh)
+    assert (r.util, r.util_source) == (30.0, "pdh")
+
+
+def test_an_igpu_only_pc_never_constructs_or_imports_the_intel_library(q_app, monkeypatch, clock):
+    """Owner decision 2026-11-30: an integrated Intel GPU stays on PDH and Level Zero is not loaded."""
+    made = []
+    t = _thread([UHDd._replace(outputs=1), BRD], False, monkeypatch)
+    t._vendor_gpu = VendorGpuReader(factories={"intel": lambda: made.append(1) or FakeProvider("intel", [IG_DEVICE])},
+                                    threaded=False, clock=clock.monotonic)
+    for _ in range(3):
+        r = _tick(t, clock, {_eng(IG_LUID, 10): 30.0})
+    assert made == [] and not t._vendor_gpu.has("intel")
+    assert (r.util, r.util_source) == (30.0, "pdh")
+    # The real modules: building the provider table imports our intel.py, never pyzes itself.
+    import subprocess
+    import sys
+    code = ("import sys; from netspeedtray.core.gpu_vendor import reader; reader._default_factories(); "
+            "import netspeedtray.core.monitor_thread; print('pyzes' in sys.modules)")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
+                         env=dict(__import__("os").environ))
+    assert out.stdout.strip().splitlines()[-1] == "False", out.stderr
 
 
 def test_a_failing_library_holds_its_value_briefly_then_the_widget_reads_pdh(q_app, monkeypatch, clock):

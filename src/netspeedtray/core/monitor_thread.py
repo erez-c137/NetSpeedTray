@@ -1301,7 +1301,7 @@ class StatsMonitorThread(QThread):
             return
         self._vendor_adapters_key = key
         blocked = self._vendor_blocked(adapters)
-        self._vendor_gpu.sync_adapters(adapters, blocked=blocked)
+        self._vendor_gpu.sync_adapters(self._vendor_library_adapters(adapters), blocked=blocked)
         # NVML starts CLOSED wherever the PC may be a hybrid (an NVIDIA GPU without a display of its own
         # beside another GPU): it opens only once _vendor_nvidia_gate has judged a sample - on a hybrid
         # laptop, once the dGPU is awake (never at app start - owner decision 2026-11-11: zero wakes).
@@ -1313,6 +1313,18 @@ class StatsMonitorThread(QThread):
         """The monitor thread is ending: close every vendor library, waiting briefly for a call in
         flight; a worker stuck in the driver is handed to thread_reaper (the quit never waits on it)."""
         self._vendor_gpu.close(wait_sec=0.5)
+
+    @staticmethod
+    def _vendor_library_adapters(adapters: List[gpu_adapters.AdapterInfo]) -> List[gpu_adapters.AdapterInfo]:
+        """The adapters a vendor library may read. An INTEGRATED Intel GPU is left out (owner decision
+        2026-11-30): PDH reads it within ~1 point of Intel's own counter (measured on a UHD 770), and
+        Level Zero (pyzes) costs ~+10 MiB USS - so pyzes is neither imported nor started unless DXGI lists
+        a discrete Intel GPU (Arc), and then it is matched to the Arc only; an iGPU beside it stays on PDH.
+        Integrated = gpu_adapters.is_integrated: less DXGI dedicated video memory than
+        DEDICATED_VIDEO_MEMORY_MIN_MIB (512 MiB) - the same static fact the shared-VRAM readout and the
+        hover list use (an iGPU's BIOS carve-out is 32-256 MiB, an Arc has GiBs)."""
+        return [a for a in adapters
+                if not (a.vendor_id == constants.gpu.VENDOR_INTEL and gpu_adapters.is_integrated(a))]
 
     def _vendor_off(self) -> None:
         """GPU utilization not monitored (or VRAM alone): every vendor library is closed."""
