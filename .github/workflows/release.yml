@@ -28,6 +28,15 @@ jobs:
           $m = [regex]::Match($init, '(?m)^__version__\s*=\s*"([^"]+)"')
           if (-not $m.Success) { Write-Error "No __version__ in src/netspeedtray/__init__.py"; exit 1 }
           $expected = "v" + $m.Groups[1].Value
+          # The tag's SHAPE decides prerelease vs Latest below (contains '-'), and the app's updater reads
+          # it too, so only these shapes are allowed: vX.Y.Z (a final, Latest) and vX.Y.Z-alpha.N / -beta.N
+          # / -rc.N (prereleases). A tag like v2.3.0b1 has no '-' and would publish as Latest to everyone.
+          # Throwaway pipeline rehearsals use v0.0.N-test (a prerelease, never Latest).
+          $tagFormat = '^v\d+\.\d+\.\d+(-(alpha|beta|rc)\.\d+)?$|^v0\.0\.\d+-test$'
+          if ($env:GITHUB_REF_NAME -cnotmatch $tagFormat) {
+            Write-Error "Tag '$($env:GITHUB_REF_NAME)' is not vX.Y.Z or vX.Y.Z-alpha.N / -beta.N / -rc.N (or v0.0.N-test). Re-tag."
+            exit 1
+          }
           if ($env:GITHUB_REF_NAME -cne $expected) {
             Write-Error "Tag '$($env:GITHUB_REF_NAME)' does not match __version__ (expected '$expected'). Re-tag the right commit."
             exit 1
