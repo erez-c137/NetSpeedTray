@@ -3418,7 +3418,7 @@ class NetworkSpeedWidget(QWidget):
         user's config). A manual check still shows it."""
         try:
             from netspeedtray.core.update_applier import refused_update_versions
-            from netspeedtray.core.update_checker import format_snooze, snooze_suppresses
+            from netspeedtray.core.update_checker import format_snooze, merge_snooze, snooze_suppresses
             refused = refused_update_versions()
             if not refused:
                 return
@@ -3428,8 +3428,9 @@ class NetworkSpeedWidget(QWidget):
             current = self.config.get("update_snooze", "")
             if not snooze_suppresses(snooze, version, snooze_s) or snooze_suppresses(current, version, snooze_s):
                 return   # expired, or already held (this snooze, or a newer version's)
-            self.config["update_snooze"] = snooze
-            self.update_config({"update_snooze": snooze})
+            merged = merge_snooze(current, snooze, snooze_s)   # other "Not now" holds keep theirs
+            self.config["update_snooze"] = merged
+            self.update_config({"update_snooze": merged})
             self.logger.info("Update %s was refused at its file check; not re-offering it before %s.",
                              version, snooze.rpartition("@")[2])
         except Exception as e:
@@ -3598,8 +3599,11 @@ class NetworkSpeedWidget(QWidget):
 
         if dlg.action == UpdateDialog.ACTION_DISMISS:
             # Snoozes automatic offers of this version (UPDATE_NOT_NOW_SNOOZE_S), across restarts.
-            from netspeedtray.core.update_checker import format_snooze
-            snooze = format_snooze(latest, constants.app.UPDATE_NOT_NOW_SNOOZE_S)
+            # Added to the other "Not now" holds, never replacing them (each keeps its own window).
+            from netspeedtray.core.update_checker import format_snooze, merge_snooze
+            snooze = merge_snooze(getattr(self, "config", {}).get("update_snooze", ""),
+                                  format_snooze(latest, constants.app.UPDATE_NOT_NOW_SNOOZE_S),
+                                  constants.app.UPDATE_NOT_NOW_SNOOZE_S)
             try:
                 self.config["update_snooze"] = snooze
                 self.update_config({"update_snooze": snooze})

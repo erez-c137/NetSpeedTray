@@ -708,3 +708,107 @@ def test_the_flag_survives_from_the_result_into_the_waiting_offer(q_app, no_poli
         W._show_pending_update_offer(fake)
     flyout_cls.assert_not_called()
     assert fake._pending_update_offer is None
+
+
+# ----------------------------------------- review round 2 (skip holds what is below it, too)
+
+@pytest.mark.parametrize("skipped, listing", [
+    ("2.3.0-beta.2", ["v2.3.0-beta.2", "v2.3.0-beta.1"]),      # skipping the newest beta
+    ("2.3.0", ["v2.3.0", "v2.3.0-rc.1", "v2.3.0-beta.2"]),      # skipping a final holds its own betas
+])
+def test_skipping_the_highest_means_up_to_date(env, skipped, listing):
+    gh = _FakeGitHub(listing=[_rel(t) for t in listing])
+    checker, spies = env(version="2.2.2", gh=gh, beta=True, config={"skipped_version": skipped})
+    checker.check_now()
+    _nothing(spies)
+
+
+def test_skipping_a_beta_never_hides_a_newer_stable_below_it(env):
+    gh = _FakeGitHub(listing=[_rel("v2.3.0-beta.2"), _rel("v2.3.0-beta.1"), _rel("v2.2.3")])
+    checker, spies = env(version="2.2.2", gh=gh, beta=True, config={"skipped_version": "2.3.0-beta.2"})
+    checker.check_now()
+    assert _offered(spies)[0] == "v2.2.3"
+
+
+def test_a_release_newer_than_the_skipped_one_is_offered(env):
+    gh = _FakeGitHub(listing=[_rel("v2.3.0-beta.3"), _rel("v2.3.0-beta.2")])
+    checker, spies = env(version="2.2.2", gh=gh, beta=True, config={"skipped_version": "2.3.0-beta.2"})
+    checker.check_now()
+    assert _offered(spies)[0] == "v2.3.0-beta.3"
+
+
+@pytest.mark.parametrize("skipped, version, prerelease, held", [
+    (None, "2.3.0-beta.1", False, False),
+    ("2.3.0-beta.2", "2.3.0-beta.2", False, True),
+    ("2.3.0-beta.2", "v2.3.0-beta.1", False, True),
+    ("2.3.0-beta.2", "2.3.0-beta.3", False, False),
+    ("2.3.0-beta.2", "2.2.3", False, False),      # a stable release below a skipped beta
+    ("2.3.0-beta.2", "2.2.3", True, True),        # ...unless GitHub flags it a prerelease
+    ("2.3.0", "2.3.0-rc.1", False, True),
+    ("2.3.0", "2.2.9", False, True),
+])
+def test_skip_holds(skipped, version, prerelease, held):
+    assert uc.skip_holds(skipped, version, prerelease) is held
+
+
+# ------------------------------------------ review round 2 (each "Not now" keeps its own window)
+
+def _dismiss(fake, monkeypatch, version):
+    from netspeedtray.views import update_dialog
+
+    class _Dlg:
+        ACTION_DISMISS, ACTION_DOWNLOAD, ACTION_SKIP = "dismiss", "download", "skip"
+
+        def __init__(self, *a, **k):
+            self.action = self.ACTION_DISMISS
+
+        def exec(self):
+            pass
+    monkeypatch.setattr(update_dialog, "UpdateDialog", _Dlg)
+    W._show_update_dialog(fake, version, _GH, "", "https://dl/s", "")
+
+
+def test_not_now_to_a_stable_does_not_release_an_earlier_not_now_to_a_beta(no_policy, monkeypatch):
+    fake = _widget_fake({"update_snooze": "", "beta_updates": True})
+    _dismiss(fake, monkeypatch, "v2.3.0-beta.1")
+    _dismiss(fake, monkeypatch, "v2.2.3")
+    assert fake._update_recently_dismissed("2.3.0-beta.1") is True, "the beta's own window still holds"
+    assert fake._update_recently_dismissed("2.2.3") is True
+    assert fake._update_recently_dismissed("2.3.0-beta.2") is False, "a newer one is offered at once"
+    saved = fake.update_config.call_args[0][0]["update_snooze"]
+    assert saved == fake.config["update_snooze"] and saved.count(";") == 1
+
+
+def test_merge_snooze_keeps_live_entries_replaces_its_own_and_is_bounded():
+    from datetime import datetime, timedelta, timezone
+    import re
+    s = constants.app.UPDATE_NOT_NOW_SNOOZE_S
+    now = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
+    expired = uc.format_snooze("2.2.0", s, now - timedelta(seconds=s + 1))
+    value = uc.merge_snooze(expired, uc.format_snooze("2.2.1", s, now), s, now)
+    assert value == uc.format_snooze("2.2.1", s, now), "an expired entry is dropped"
+    value = uc.merge_snooze(value, uc.format_snooze("2.2.1", s, now - timedelta(hours=1)), s, now)
+    assert value.count("2.2.1@") == 1 and value.endswith(
+        (now - timedelta(hours=1) + timedelta(seconds=s)).strftime(uc.SNOOZE_TIME_FORMAT)), "its own entry is replaced"
+    for v in ("2.2.2", "2.2.3", "2.2.4", "2.2.5"):
+        value = uc.merge_snooze(value, uc.format_snooze(v, s, now), s, now)
+    assert value.split(";")[0].startswith("2.2.2@") and "2.2.1@" not in value and len(value.split(";")) == uc.SNOOZE_MAX_ENTRIES
+    assert re.fullmatch(uc.SNOOZE_REGEX, value)
+    assert constants.config.defaults.VALIDATION_SCHEMA["update_snooze"]["regex"] == uc.SNOOZE_REGEX
+
+
+def test_a_multi_entry_snooze_survives_the_config_and_the_old_format_still_loads(tmp_path):
+    from netspeedtray.utils.config import ConfigManager
+    cm = ConfigManager(tmp_path / "NetSpeedTray_Config.json")
+    cfg = cm.load()
+    two = "2.3.0-beta.1@2026-12-04T15:00:00Z;2.2.3@2026-12-04T16:00:00Z"
+    cfg["update_snooze"] = two
+    cm.save(cfg)
+    assert ConfigManager(tmp_path / "NetSpeedTray_Config.json").load()["update_snooze"] == two
+    cfg["update_snooze"] = "2.2.1@2026-11-14T15:00:00Z"                 # the 2.2 single-entry form
+    cm.save(cfg)
+    assert ConfigManager(tmp_path / "NetSpeedTray_Config.json").load()["update_snooze"] == \
+        "2.2.1@2026-11-14T15:00:00Z"
+    cfg["update_snooze"] = ";".join(["2.2.1@2026-11-14T15:00:00Z"] * 5)   # over the bound
+    cm.save(cfg)
+    assert ConfigManager(tmp_path / "NetSpeedTray_Config.json").load()["update_snooze"] == ""

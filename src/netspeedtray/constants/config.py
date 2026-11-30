@@ -667,8 +667,10 @@ class ConfigConstants:
         "skipped_version": {"type": (str, type(None)), "default": None},
         "last_update_check": {"type": (str, type(None)), "default": None},
         # Same shape as core/update_checker.SNOOZE_REGEX (pinned by test_update_recheck_while_running).
+        # Up to 4 "<version>@<until>" entries joined by ";" (2.3 C9); one entry is the 2.2 format.
         "update_snooze": {"type": str, "default": "",
-                          "regex": r"(|[0-9A-Za-z.+\-]{1,64}@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)"},
+                          "regex": (r"(|[0-9A-Za-z.+\-]{1,64}@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"
+                                    r"(;[0-9A-Za-z.+\-]{1,64}@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z){0,3})")},
         "first_run_v2_seen": {"type": bool, "default": False},
         "first_run_ever": {"type": bool, "default": True},
         "first_run_tip_shown": {"type": bool, "default": False},

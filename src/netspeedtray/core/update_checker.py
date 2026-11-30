@@ -201,11 +201,16 @@ def offer_is_prerelease(offer) -> bool:
         return True
 
 
-# "Not now" in the update dialog, persisted (config ``update_snooze``): "<version>@<until, UTC>", e.g.
-# "2.2.1@2026-11-14T15:00:00Z", or "" for none. The config schema validates the same shape
+# "Not now" in the update dialog, persisted (config ``update_snooze``): up to SNOOZE_MAX_ENTRIES
+# "<version>@<until, UTC>" entries joined by ";", e.g. "2.2.1@2026-11-14T15:00:00Z", or "" for none.
+# Each "Not now" keeps its own window (2.3 C9: with beta versions on, "Not now" to a beta and then to
+# the stable release below it must not hand the beta back early). A single entry - the 2.2 format -
+# is a valid value as it is, so nothing to migrate. The config schema validates the same shape
 # (SNOOZE_REGEX), so a hand-edited or truncated value resets to "" instead of reaching the parser.
 SNOOZE_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-SNOOZE_REGEX = r"(|[0-9A-Za-z.+\-]{1,64}@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)"
+SNOOZE_MAX_ENTRIES = 4
+SNOOZE_REGEX = (r"(|[0-9A-Za-z.+\-]{1,64}@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"
+                r"(;[0-9A-Za-z.+\-]{1,64}@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z){0,3})")
 
 
 def format_snooze(version: str, snooze_s: float, now: Optional[datetime] = None) -> str:
@@ -215,11 +220,46 @@ def format_snooze(version: str, snooze_s: float, now: Optional[datetime] = None)
     return f"{version.lstrip('vV').strip()}@{until.strftime(SNOOZE_TIME_FORMAT)}"
 
 
+def _snooze_entry_live(entry: str, snooze_s: float, now: Optional[datetime] = None) -> bool:
+    """The entry's until-time is still ahead, but never further than one snooze (a clock set back
+    must not extend it). Never raises."""
+    try:
+        snoozed, _, until_text = entry.rpartition("@")
+        if not snoozed:
+            return False
+        until = datetime.strptime(until_text, SNOOZE_TIME_FORMAT).replace(tzinfo=timezone.utc)
+        left = (until - (now or datetime.now(timezone.utc))).total_seconds()
+        return 0 < left <= snooze_s + 60
+    except (ValueError, TypeError, OverflowError):
+        return False
+
+
+def merge_snooze(current: Optional[str], entry: str, snooze_s: float,
+                 now: Optional[datetime] = None) -> str:
+    """``update_snooze`` after adding ``entry`` (format_snooze's output): the other entries still
+    live are kept (an older entry for the same version is replaced), newest last, at most
+    SNOOZE_MAX_ENTRIES. Never raises."""
+    version = entry.rpartition("@")[0]
+    kept = []
+    for old in str(current or "").split(";"):
+        if not old or "@" not in old or old.rpartition("@")[0] == version:
+            continue
+        if _snooze_entry_live(old, snooze_s, now):
+            kept.append(old)
+    return ";".join((kept + [entry])[-SNOOZE_MAX_ENTRIES:])
+
+
 def snooze_suppresses(snooze: Optional[str], version: str, snooze_s: float,
                       now: Optional[datetime] = None) -> bool:
-    """True while ``update_snooze`` holds an automatic offer of ``version`` back: the snoozed version
-    is the same or newer (a NEWER release is always offered) and its until-time is still ahead - but
-    never further ahead than one snooze (a clock set back must not extend it). Never raises."""
+    """True while ``update_snooze`` holds an automatic offer of ``version`` back: some entry's snoozed
+    version is the same or newer (a NEWER release is always offered; "Not now" to a beta never holds
+    a stable release) and its until-time is still ahead - but never further ahead than one snooze (a
+    clock set back must not extend it). Never raises."""
+    return any(_snooze_entry_suppresses(e, version, snooze_s, now) for e in str(snooze or "").split(";"))
+
+
+def _snooze_entry_suppresses(snooze: str, version: str, snooze_s: float,
+                             now: Optional[datetime] = None) -> bool:
     try:
         if not snooze or "@" not in snooze:
             return False
@@ -233,6 +273,18 @@ def snooze_suppresses(snooze: Optional[str], version: str, snooze_s: float,
         return 0 < left <= snooze_s + 60
     except (ValueError, TypeError, OverflowError):
         return False
+
+
+def skip_holds(skipped: Optional[str], version: str, prerelease: bool = False) -> bool:
+    """True when "Skip this version" (``skipped_version``) holds ``version`` back on the beta channel:
+    the skipped version and everything not newer than it - except a stable release when the skipped
+    one is a prerelease (skipping a beta must never hide a newer stable release)."""
+    skipped = str(skipped or "").strip()
+    if not skipped or is_newer(version, skipped):
+        return False
+    if not is_prerelease_release(version, prerelease) and not is_final_version(skipped):
+        return False
+    return True
 
 
 def select_release_assets(assets) -> Tuple[str, str]:
@@ -466,19 +518,22 @@ class UpdateChecker(QObject):
 
     def _on_beta_result(self, candidates) -> None:
         """A beta-channel (``/releases`` list) result: candidates highest first. Offered: the highest
-        one newer than this version that is not "Skip this version" and not held by "Not now" - so a
-        skipped or snoozed beta never hides a newer stable release below it. If only held ones are
-        newer, the highest of those goes on (the widget's snooze still holds an automatic offer; a
-        manual check shows it, as today). Prereleases are allowed only if the user is STILL opted in
-        and no policy forbids it - re-read now, as the check may have started before the switch was
-        turned off; if not, only final releases are considered."""
+        one newer than this version that is neither held by "Skip this version" (skip_holds: the
+        skipped version and everything below it, but never a stable release below a skipped beta)
+        nor by "Not now" (snooze_suppresses) - so a held beta never hides a newer stable release.
+        For manual and automatic checks alike, a release held by "Not now" is passed over when a
+        lower one is free; only when EVERY newer release is held by "Not now" does the highest of
+        them go on (then the widget's snooze holds an automatic offer and a manual check shows it).
+        Prereleases are allowed only if the user is STILL opted in and no policy forbids it -
+        re-read now, as the check may have started before the switch was turned off; if not, only
+        final releases are considered."""
         allow = beta_channel_enabled(self.config)
         current = constants.app.VERSION
-        skipped = str(self.config.get("skipped_version") or "").lstrip("vV")
+        skipped = self.config.get("skipped_version")
         snooze = self.config.get("update_snooze", "")
         newer = [c for c in (candidates or [])
                  if isinstance(c, tuple) and len(c) == 6 and is_newer(c[0], current)
-                 and (allow or not c[5]) and c[0].lstrip("vV") != skipped]
+                 and (allow or not c[5]) and not skip_holds(skipped, c[0], c[5])]
         free = [c for c in newer
                 if not snooze_suppresses(snooze, c[0], constants.app.UPDATE_NOT_NOW_SNOOZE_S)]
         pick = (free or newer or [None])[0]
