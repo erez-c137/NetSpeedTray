@@ -693,3 +693,18 @@ def test_stop_disconnects_the_beta_result_too(q_app, monkeypatch):
     checker.stop()
     worker.beta_finished.emit([])
     spy.assert_not_called()
+
+
+def test_the_flag_survives_from_the_result_into_the_waiting_offer(q_app, no_policy):
+    """Found while opted in (a final-looking tag GitHub flags as prerelease), shown later: the
+    switch went off meanwhile - the waiting offer must still know it is a prerelease."""
+    fake = _widget_fake({"update_snooze": "", "beta_updates": True, "check_for_updates": True},
+                        _update_offer_retry_timer=MagicMock(), _update_flyout=None,
+                        _update_offer_blocked=MagicMock(return_value=False), frameGeometry=MagicMock())
+    W._on_update_available(fake, "v2.3.0", _GH + "v2.3.0", "", "https://dl/s", "", True)
+    assert fake._pending_update_offer is not None
+    fake.config["beta_updates"] = False
+    with patch("netspeedtray.views.flyout.Flyout") as flyout_cls:
+        W._show_pending_update_offer(fake)
+    flyout_cls.assert_not_called()
+    assert fake._pending_update_offer is None
