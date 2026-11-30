@@ -11,7 +11,10 @@ reserved.", MIT licence, reproduced in THIRD-PARTY-NOTICES.txt. LibreHardwareMon
 same sensors the same way (Overdrive 8+); it was a cross-check only, no code is taken from it.
 
 Sensors (ADL_PMLOG_SENSORS): INFO_ACTIVITY_GFX (19) = GPU utilization %, TEMPERATURE_EDGE (8), falling
-back to TEMPERATURE_HOTSPOT (27), in deg C, ASIC_POWER (23) in W. Needs Overdrive version 8 or later
+back to TEMPERATURE_HOTSPOT (27), in deg C, ASIC_POWER (23) in W - on a discrete GPU only. On an APU
+(ADL2_Adapter_ASICFamilyType_Get says integrated / Fusion; the adapter name when that call is missing)
+ASIC_POWER can be the whole SoC, CPU cores included - the trap Intel's PACKAGE domain showed - so an APU
+reports GFX_POWER (30) when the driver supports it, else no power (LHM, or none, as today). Needs Overdrive version 8 or later
 (RDNA / Vega 20+); older GPUs - and anything this layer does not understand - fall back to LHM / PDH.
 
 WRITTEN WITHOUT AMD HARDWARE (C8). Unit tests cover it against a fake DLL; whether ACTIVITY_GFX equals
@@ -37,6 +40,10 @@ PMLOG_TEMPERATURE_EDGE = 8
 PMLOG_INFO_ACTIVITY_GFX = 19
 PMLOG_ASIC_POWER = 23
 PMLOG_TEMPERATURE_HOTSPOT = 27
+PMLOG_GFX_POWER = 30
+
+ADL_ASIC_INTEGRATED = 1 << 1
+ADL_ASIC_FUSION = 1 << 5
 
 MIN_OVERDRIVE_VERSION = 8      # ADL2_New_QueryPMLogData_Get is the Overdrive 8 interface
 
@@ -102,15 +109,6 @@ def _default_loader() -> Any:
         raise ProviderUnavailable(f"atiadlxx.dll: {e}", permanent=True)
 
 
-_MALLOCS: List[Any] = []   # buffers ADL asked us for: kept alive for the process (ADL owns them)
-
-
-def _adl_malloc(size: int) -> Optional[int]:
-    buf = ctypes.create_string_buffer(max(int(size), 1))
-    _MALLOCS.append(buf)
-    return ctypes.addressof(buf)
-
-
 class AdlProvider:
     source = SOURCE_AMD
     vendor_ids = frozenset({constants.gpu.VENDOR_AMD, constants.gpu.VENDOR_AMD_ALT})
@@ -119,8 +117,17 @@ class AdlProvider:
         self._loader = loader or _default_loader
         self._dll: Any = None
         self._ctx = ctypes.c_void_p()
-        self._malloc = ADL_MAIN_MALLOC_CALLBACK(_adl_malloc)   # kept alive while ADL may call it
+        # Buffers ADL asks for through its malloc callback - none of the calls below return ADL-allocated
+        # data, so normally none: kept alive while the context lives, dropped on close.
+        self._mallocs: List[Any] = []
+        self._malloc = ADL_MAIN_MALLOC_CALLBACK(self._adl_malloc)   # kept alive while ADL may call it
         self._indexes: List[int] = []      # ADL adapter index per device
+        self._integrated: List[bool] = []  # per device: an APU (its ASIC_POWER may be the whole SoC)
+
+    def _adl_malloc(self, size: int) -> Optional[int]:
+        buf = ctypes.create_string_buffer(max(int(size), 1))
+        self._mallocs.append(buf)
+        return ctypes.addressof(buf)
 
     def _fn(self, name: str, argtypes: list) -> Any:
         try:
@@ -141,7 +148,8 @@ class AdlProvider:
         rc = create(self._malloc, 1, ctypes.byref(self._ctx))
         if rc != ADL_OK or not self._ctx.value:
             self._ctx = ctypes.c_void_p()
-            raise ProviderUnavailable(f"ADL2_Main_Control_Create: {rc}", permanent=True)
+            # The DLL is there; the driver refused (mid-update, a reset): retried after the back-off.
+            raise ProviderUnavailable(f"ADL2_Main_Control_Create: {rc}")
         try:
             return self._list_adapters(c_int_p)
         except ProviderUnavailable:
@@ -165,6 +173,7 @@ class AdlProvider:
             raise ProviderUnavailable("ADL2_Adapter_AdapterInfo_Get failed")
         devices: List[DeviceInfo] = []
         self._indexes = []
+        self._integrated = []
         seen = set()
         for a in infos:
             # ADL lists one entry per display output of a GPU: one GPU = one PCI location.
@@ -179,9 +188,10 @@ class AdlProvider:
                        ctypes.byref(version)) != ADL_OK or version.value < MIN_OVERDRIVE_VERSION:
                 continue   # no PMLog on this GPU: it keeps LHM / PDH
             dev_id, subsys = parse_pnp(a.strPNPString.decode("ascii", "replace"))
+            name = a.strAdapterName.decode("utf-8", "replace")
             self._indexes.append(int(a.iAdapterIndex))
-            devices.append(DeviceInfo(constants.gpu.VENDOR_AMD, dev_id, subsys,
-                                      a.strAdapterName.decode("utf-8", "replace")))
+            self._integrated.append(self._is_apu(int(a.iAdapterIndex), name))
+            devices.append(DeviceInfo(constants.gpu.VENDOR_AMD, dev_id, subsys, name))
         if not devices:
             raise ProviderUnavailable("no AMD GPU with Overdrive 8+ (PMLog)", permanent=True)
         return devices
@@ -196,7 +206,7 @@ class AdlProvider:
             if query(self._ctx, index, ctypes.byref(data)) != ADL_OK:
                 failures += 1
                 continue
-            out[i] = pmlog_sample(data)
+            out[i] = pmlog_sample(data, apu=self._integrated[i])
         if self._indexes and failures == len(self._indexes):
             raise RuntimeError("ADL2_New_QueryPMLogData_Get failed on every GPU")
         return out
@@ -210,6 +220,25 @@ class AdlProvider:
                 pass
         self._ctx = ctypes.c_void_p()
         self._indexes = []
+        self._integrated = []
+        self._mallocs = []
+
+    def _is_apu(self, index: int, name: str) -> bool:
+        """ADL2_Adapter_ASICFamilyType_Get(context, index, int* types, int* valids): integrated or Fusion
+        = an APU. Without that call (or when it fails): the adapter name, by LHM's APU rule."""
+        fn = getattr(self._dll, "ADL2_Adapter_ASICFamilyType_Get", None)
+        if fn is not None:
+            try:
+                fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_int),
+                               ctypes.POINTER(ctypes.c_int)]
+                fn.restype = ctypes.c_int
+                types_, valids = ctypes.c_int(0), ctypes.c_int(0)
+                if fn(self._ctx, index, ctypes.byref(types_), ctypes.byref(valids)) == ADL_OK:
+                    return bool(types_.value & valids.value & (ADL_ASIC_INTEGRATED | ADL_ASIC_FUSION))
+            except Exception:
+                pass
+        from netspeedtray.core.lhm_http import _is_amd_igpu
+        return _is_amd_igpu(name.casefold())
 
 
 def _sensor(data: ADLPMLogDataOutput, index: int) -> Optional[int]:
@@ -217,12 +246,13 @@ def _sensor(data: ADLPMLogDataOutput, index: int) -> Optional[int]:
     return int(s.value) if s.supported else None
 
 
-def pmlog_sample(data: ADLPMLogDataOutput) -> Sample:
-    """One GPU's reading from a filled ADLPMLogDataOutput: unsupported sensors are None."""
+def pmlog_sample(data: ADLPMLogDataOutput, apu: bool = False) -> Sample:
+    """One GPU's reading from a filled ADLPMLogDataOutput: unsupported sensors are None. ``apu``: power
+    from GFX_POWER only (ASIC_POWER may be the whole SoC there)."""
     temp = _sensor(data, PMLOG_TEMPERATURE_EDGE)
     if finite(temp, 0.0, 150.0) is None:
         temp = _sensor(data, PMLOG_TEMPERATURE_HOTSPOT)
     util = _sensor(data, PMLOG_INFO_ACTIVITY_GFX)
     return Sample(util=clamp_pct(util) if util is not None else None,
                   temp=finite(temp, 0.0, 150.0),
-                  power=finite(_sensor(data, PMLOG_ASIC_POWER), 0.0, 1000.0))
+                  power=finite(_sensor(data, PMLOG_GFX_POWER if apu else PMLOG_ASIC_POWER), 0.0, 1000.0))

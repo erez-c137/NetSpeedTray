@@ -224,20 +224,38 @@ def test_nvml_missing_keeps_nvidia_smi_and_pdh_exactly_as_before(q_app, monkeypa
     assert nv.opens == 1
 
 
-def test_each_provider_unavailable_falls_through_to_lhm_then_pdh(q_app, monkeypatch, clock):
-    """NVIDIA: no NVML utilization (not supported) -> LHM's GPU Core load. Intel: no library -> PDH."""
+@pytest.mark.parametrize("nv_case", ["unavailable", "unmatched"])
+def test_each_provider_unavailable_falls_through_to_lhm_then_pdh(q_app, monkeypatch, clock, nv_case):
+    """NVIDIA without a usable NVML (no DLL, or a card it cannot match) -> LHM's GPU Core load (NvAPI =
+    NVML's number). Intel without its library -> PDH, even though LHM has an Intel load: LHM is ranked
+    above PDH for NVIDIA only (C8 review)."""
     t = _thread([UHDd._replace(outputs=1), RTXd._replace(outputs=1), BRD], False, monkeypatch)
-    nv = FakeProvider("nvidia", [NV_DEVICE], {0: Sample(util=None, temp=50.0)})
+    if nv_case == "unavailable":
+        nv = FakeProvider("nvidia", [], open_exc=ProviderUnavailable("no nvml.dll", permanent=True))
+    else:
+        nv = FakeProvider("nvidia", [NV_DEVICE._replace(subsys_id=0x1)], {0: Sample(util=99.0, temp=61.0)})
     ig = FakeProvider("intel", [], open_exc=ProviderUnavailable("no ze_loader.dll", permanent=True))
     _with_vendor(t, clock, nvidia=nv, intel=ig)
     t._lhm_http.get_snapshot.return_value = LhmSnapshot(gpus=(
-        LhmGpu("/gpu-nvidia/0", RTX.name, temperature=50.0, load=55.0),))
+        LhmGpu("/gpu-nvidia/0", RTX.name, temperature=50.0, load=55.0),
+        LhmGpu("/gpu-intel-integrated/0", UHD.name, power=3.0, load=60.0)))
     _tick(t, clock, FURMARK_PDH)
     r = _tick(t, clock, FURMARK_PDH)
     assert t.gpu_util_sources == {(0, NV_LUID): "lhm", (0, IG_LUID): "pdh"}
     assert (r.util, r.util_source) == (55.0, "lhm")
     # LHM off (temperatures / power off: its web server is not read) -> PDH for both.
     r = _tick(t, clock, FURMARK_PDH, temp=False, power=False)
+    assert (r.util, r.util_source) == (34.0, "pdh")
+
+
+def test_nvml_matched_without_a_utilization_reads_pdh_not_lhm(q_app, monkeypatch, clock):
+    """NVML serves the card but its utilization is "not supported": PDH, not LHM (LHM's load stands in
+    only where NVML is unavailable or unmatched)."""
+    t = _thread([RTXd, BRD], False, monkeypatch)
+    _with_vendor(t, clock, nvidia=FakeProvider("nvidia", [NV_DEVICE], {0: Sample(util=None, temp=50.0)}))
+    t._lhm_http.get_snapshot.return_value = LhmSnapshot(gpus=(
+        LhmGpu("/gpu-nvidia/0", RTX.name, temperature=50.0, load=55.0),))
+    r = _tick(t, clock, FURMARK_PDH)
     assert (r.util, r.util_source) == (34.0, "pdh")
 
 
@@ -342,7 +360,13 @@ def test_hybrid_nvml_opens_with_the_dgpu_awake_stays_open_and_shuts_down_when_th
     assert calls["shutdown"] == 1 and calls["init"] == 1
     assert calls["util"] - reads_at_idle <= constants.gpu.HYBRID_DGPU_AWAKE_HOLD_SEC + 1
     assert (idle[-1].util, idle[-1].util_source, idle[-1].temp) == (25.0, "pdh", None)
-    assert t._run_child.call_count == 0                     # NVML replaced nvidia-smi throughout
+    # nvidia-smi ran once: at the session's first wake, before NVML had ever listed its devices (an
+    # unknown NVML gets 2.2.1's path - C8 review #1). From then on NVML's match is known: a later wake
+    # never starts nvidia-smi, even while NVML itself is still closed.
+    assert t._run_child.call_count == 1
+    for util in [DGPU_BUSY] * 20 + [IGPU_BUSY] * 30:
+        _tick(t, clock, util)
+    assert t._run_child.call_count == 1 and calls["init"] == 2 and calls["shutdown"] == 2
 
 
 def test_hybrid_our_own_nvml_calls_never_keep_the_gate_open(q_app, monkeypatch, clock):
@@ -457,10 +481,11 @@ def test_nvml_provider_lost_gpu_raises_and_missing_dll_is_permanent():
 # --- Intel provider (pyzes) -------------------------------------------------------------------------
 
 class _ZeCore(ctypes.Structure):
-    _fields_ = [("vendorId", ctypes.c_uint32), ("deviceId", ctypes.c_uint32), ("name", ctypes.c_char * 64)]
+    _fields_ = [("type", ctypes.c_int32), ("vendorId", ctypes.c_uint32), ("deviceId", ctypes.c_uint32),
+                ("name", ctypes.c_char * 64)]
 
 
-def _fake_zes(engine_types=(0, 1, 2), temps=False, power_domain=5):
+def _fake_zes(engine_types=(0, 1, 2), temps=False, power_domain=5, device_type=1):
     """Level Zero Sysman at the pyzes boundary: one device; counters advanced by the test."""
     C = ctypes
 
@@ -511,6 +536,7 @@ def _fake_zes(engine_types=(0, 1, 2), temps=False, power_domain=5):
 
     def dev_props(h, pp):
         pp._obj.core.vendorId, pp._obj.core.deviceId, pp._obj.core.name = 0x8086, UHD_DEV, b"Intel(R) Graphics"
+        pp._obj.core.type = device_type
         return 0
 
     def get_power_props(h, pp):
@@ -534,7 +560,7 @@ def _fake_zes(engine_types=(0, 1, 2), temps=False, power_domain=5):
         ZES_STRUCTURE_TYPE_POWER_PROPERTIES=0xD, ZES_STRUCTURE_TYPE_TEMP_PROPERTIES=0x14,
         ZES_ENGINE_GROUP_ALL=0, ZES_ENGINE_GROUP_COMPUTE_ALL=1, ZES_ENGINE_GROUP_MEDIA_ALL=2,
         ZES_ENGINE_GROUP_COPY_ALL=3, ZES_ENGINE_GROUP_RENDER_ALL=12, ZES_ENGINE_GROUP_3D_ALL=13,
-        ZES_ENGINE_GROUP_3D_RENDER_COMPUTE_ALL=11, ZES_TEMP_SENSORS_GPU=1,
+        ZES_ENGINE_GROUP_3D_RENDER_COMPUTE_ALL=11, ZES_TEMP_SENSORS_GPU=1, ZE_DEVICE_TYPE_GPU=1,
         zesInit=lambda f: 0, zesDriverGet=enum(1, 10), zesDeviceGet=enum(1, 50),
         zesDeviceGetProperties=dev_props,
         zesDeviceEnumEngineGroups=enum(len(engine_types), 100), zesEngineGetProperties=get_engine_props,
@@ -584,6 +610,13 @@ def test_intel_igpu_package_power_domain_is_not_the_gpus_power():
     assert p.read()[0] == Sample(util=50.0, temp=None, power=None)
 
 
+def test_intel_provider_skips_a_core_ultra_npu():
+    """Level Zero lists a Core Ultra's NPU as an Intel device too (ZE_DEVICE_TYPE_VPU): never a GPU."""
+    z, _state = _fake_zes(device_type=5)
+    with pytest.raises(ProviderUnavailable):
+        intel.ZesProvider(zes=z).open()
+
+
 def test_intel_provider_without_the_loader_is_permanently_unavailable(monkeypatch, tmp_path):
     monkeypatch.setattr(intel, "_loader_path", lambda: str(tmp_path / "ze_loader.dll"))
     with pytest.raises(ProviderUnavailable) as e:
@@ -600,7 +633,7 @@ def test_adl_structs_match_the_sdk_header_sizes():
     assert amd_adl.AdapterInfo.strPNPString.offset == 1312 and amd_adl.AdapterInfo.iOSDisplayIndex.offset == 1568
 
 
-def _fake_adl(od_versions=(8, 7), sensors=None, query_rc=0, create_rc=0, missing=()):
+def _fake_adl(od_versions=(8, 7), sensors=None, query_rc=0, create_rc=0, missing=(), asic=None):
     """atiadlxx.dll: a Radeon dGPU listed twice (two outputs, bus 3) and an APU (bus 7)."""
     sensors = sensors or {19: 97, 8: 65, 27: 80, 23: 180}
     calls = {"destroy": 0, "query": []}
@@ -639,9 +672,16 @@ def _fake_adl(od_versions=(8, 7), sensors=None, query_rc=0, create_rc=0, missing
         calls["destroy"] += 1
         return 0
 
+    def asic_family(ctx, idx, ptypes, pvalids):
+        ptypes._obj.value = asic[idx]
+        pvalids._obj.value = 0xFFFF
+        return 0
+
     fns = {"ADL2_Main_Control_Create": create, "ADL2_Adapter_NumberOfAdapters_Get": count,
            "ADL2_Adapter_AdapterInfo_Get": info, "ADL2_Overdrive_Caps": caps,
            "ADL2_New_QueryPMLogData_Get": query, "ADL2_Main_Control_Destroy": destroy}
+    if asic is not None:
+        fns["ADL2_Adapter_ASICFamilyType_Get"] = asic_family
     dll = types.SimpleNamespace(**{k: v for k, v in fns.items() if k not in missing})
     return dll, calls
 
@@ -664,13 +704,39 @@ def test_adl_pmlog_unsupported_sensors_are_none_and_edge_falls_back_to_hotspot()
     assert p.read() == {0: Sample(util=12.0, temp=77.0, power=None), 1: Sample(util=12.0, temp=77.0, power=None)}
 
 
-@pytest.mark.parametrize("kwargs", [dict(create_rc=-1), dict(od_versions=(7, 7)),
-                                    dict(missing=("ADL2_New_QueryPMLogData_Get",))],
+@pytest.mark.parametrize("kwargs, permanent", [(dict(create_rc=-1), False), (dict(od_versions=(7, 7)), True),
+                                               (dict(missing=("ADL2_New_QueryPMLogData_Get",)), True)],
                          ids=["no_adl_context", "no_overdrive8", "old_dll"])
-def test_adl_fails_cleanly_as_unavailable(kwargs):
+def test_adl_fails_cleanly_as_unavailable(kwargs, permanent):
+    """A driver that refuses a context (mid-update, a reset) is retried later; a GPU or DLL that cannot
+    do PMLog is not."""
     dll, _ = _fake_adl(**kwargs)
-    with pytest.raises(ProviderUnavailable):
+    with pytest.raises(ProviderUnavailable) as e:
         amd_adl.AdlProvider(loader=lambda: dll).open()
+    assert e.value.permanent is permanent
+
+
+@pytest.mark.parametrize("asic", [{0: 1, 1: 1, 2: 2}, None], ids=["asic_family_call", "name_fallback"])
+def test_adl_apu_power_is_gfx_power_never_the_whole_soc(asic):
+    """ASIC_POWER can be the whole SoC on an APU (CPU cores included): an APU reports GFX_POWER when the
+    driver has it, else nothing - a discrete GPU keeps ASIC_POWER."""
+    dll, _ = _fake_adl(od_versions=(8, 8), sensors={19: 30, 8: 60, 23: 45}, asic=asic)
+    p = amd_adl.AdlProvider(loader=lambda: dll)
+    p.open()
+    assert [smp.power for smp in p.read().values()] == [45.0, None]      # dGPU ASIC, APU: no GFX sensor
+    dll, _ = _fake_adl(od_versions=(8, 8), sensors={19: 30, 8: 60, 23: 45, 30: 9}, asic=asic)
+    p = amd_adl.AdlProvider(loader=lambda: dll)
+    p.open()
+    assert [smp.power for smp in p.read().values()] == [45.0, 9.0]       # APU: its GFX power
+
+
+def test_adl_malloc_buffers_are_dropped_on_close():
+    dll, _ = _fake_adl()
+    p = amd_adl.AdlProvider(loader=lambda: dll)
+    p.open()
+    assert p._adl_malloc(64) and len(p._mallocs) == 1   # what ADL's callback would get
+    p.close()
+    assert p._mallocs == []
 
 
 def test_adl_query_failing_on_every_gpu_is_a_failed_read():
@@ -706,3 +772,202 @@ def test_lhm_gpu_core_load_is_parsed_and_no_other_load_counts():
             sensor("D3D 3D", "/gpu-intel-integrated/0/load/0", "Load", "35,0 %")]}]}
     nv, ig = parse_snapshot(tree).gpus
     assert (nv.load, ig.load) == (99.0, None)   # Intel's D3D loads are PDH's own counters
+
+
+# --- C8 review fixes ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("case", ["twins", "subsys_mismatch"])
+def test_an_nvidia_card_nvml_cannot_match_keeps_nvidia_smi(q_app, monkeypatch, clock, case):
+    """Review #1: NVML present but not matching the card (identical twins, a different subsystem id):
+    the card keeps 2.2.1's nvidia-smi temperature / power / total instead of going blank."""
+    if case == "twins":
+        adapters = [RTXd._replace(outputs=1), RTXd._replace(luid=(0, 0xAB02), outputs=1), BRD]
+        nv = FakeProvider("nvidia", [NV_DEVICE, NV_DEVICE], {0: Sample(util=99.0, temp=61.0),
+                                                              1: Sample(util=10.0, temp=40.0)})
+        pdh = {_eng(NV_LUID, 11): 34.0, _eng(0xAB02, 12): 1.0}
+    else:
+        adapters = [RTXd, BRD]
+        nv = FakeProvider("nvidia", [NV_DEVICE._replace(subsys_id=0x12345678)], {0: Sample(util=99.0, temp=61.0)})
+        pdh = {_eng(NV_LUID, 11): 34.0}
+    t = _thread(adapters, False, monkeypatch)
+    _with_vendor(t, clock, nvidia=nv)
+    spawns = []
+    for i in range(12):
+        before = t._run_child.call_count
+        r = _tick(t, clock, pdh)
+        if t._run_child.call_count > before:
+            spawns.append(i)
+    assert spawns == [0, 5, 10]
+    assert (r.temp, r.power, r.vram_total, r.util_source) == (52.0, 21.5, 8188.0, "pdh")
+    # An NVML that matched none of the NVIDIA cards is closed, not read every poll for nothing.
+    assert nv.opens == 1 and nv.closes == 1 and nv.reads <= 1
+
+
+def test_hybrid_with_unknown_battery_facts_keeps_nvml_closed(q_app, monkeypatch, clock):
+    """Review #2: Windows cannot say yet whether this is a laptop with a battery (battery_presence None)
+    on a hybrid-shaped PC: NVML stays closed (nvidia-smi's 2.2.1 behaviour, nothing more)."""
+    t = _thread([UHDd, RTXd, BRD], None, monkeypatch)
+    nv, calls = _fake_pynvml()
+    _with_vendor(t, clock, nvidia=nvidia.NvmlProvider(nvml=nv))
+    for _ in range(10):
+        _tick(t, clock, IGPU_BUSY)
+    assert calls["init"] == 0
+
+
+def test_resume_with_the_old_hold_never_reopens_nvml_on_idle_samples(q_app, monkeypatch, clock):
+    """Review #3: a query rebuild (resume, Apply, a display change) closes NVML. It reopens only on a
+    CLEAN sample showing the dGPU's own activity - never on the old 15 s hold, which across a sleep is
+    still "recent" (monotonic time does not advance while the PC sleeps)."""
+    t, calls = _hybrid_with_nvml(monkeypatch, clock)
+    for _ in range(5):
+        _tick(t, clock, DGPU_BUSY)
+    assert calls["init"] == 1
+    # Sleep: the clock does not move. Resume rebuilds the query.
+    t._cleanup_gpu_query()
+    assert calls["shutdown"] == 1
+    t._gpu_query, t._gpu_util_counter, t._gpu_vram_counter, t._gpu_shared_counter = 123, 1, 2, 3
+    t._gpu_util_settling = True
+    for _ in range(5):
+        r = _tick(t, clock, IGPU_BUSY)          # the dGPU stays idle after the wake
+    assert calls["init"] == 1 and (r.temp, r.util_source) == (None, "pdh")
+    for _ in range(2):
+        r = _tick(t, clock, DGPU_BUSY)          # real work on the dGPU: NVML opens again
+    assert calls["init"] == 2 and r.util_source == "nvidia"
+
+
+def test_hybrid_slow_update_rate_threaded_never_flickers_to_pdh(q_app, monkeypatch, clock):
+    """Review #4, with the REAL worker thread and a library that takes a few ms: at a 5 s update rate a
+    hybrid's NVML skips ticks for the Optimus probe gap (HOLD), and a READ usually lands after that
+    poll's choice. A held tick must not age the reading out - no NVIDIA -> PDH -> NVIDIA flicker and no
+    temperature dropping to "-"."""
+    t = _thread([UHDd, RTXd, BRD], True, monkeypatch)
+    t.interval = 5.0
+    nv, calls = _fake_pynvml()
+    slow = nv.nvmlDeviceGetUtilizationRates
+
+    def util_with_latency(h):
+        time.sleep(0.01)
+        return slow(h)
+    nv.nvmlDeviceGetUtilizationRates = util_with_latency
+    t._vendor_gpu = VendorGpuReader(factories={"nvidia": lambda: nvidia.NvmlProvider(nvml=nv)},
+                                    threaded=True, clock=clock.monotonic)
+    seen = []
+    try:
+        for _ in range(30):
+            r = _tick(t, clock, DGPU_BUSY)
+            seen.append((r.util_source, r.temp is not None))
+            time.sleep(0.05)                   # the worker finishes its call (real time)
+            clock.t += 4.0                     # 5 s per poll in all
+        assert calls["init"] == 1 and calls["shutdown"] == 0
+        assert seen[5:] == [("nvidia", True)] * 25
+    finally:
+        t._vendor_gpu.close(wait_sec=1.0)
+
+
+def test_close_wins_over_a_queued_read():
+    """A CLOSE (the Optimus gate closed) queued behind a running call is never replaced by a later READ:
+    the library is shut down, not read again."""
+    p = FakeProvider("nvidia", [NV_DEVICE], {0: Sample(util=50.0)})
+    r = VendorGpuReader(factories={"nvidia": lambda: p}, threaded=True)
+    try:
+        r.sync_adapters([RTXd])
+        r.tick()
+        _wait(lambda: p.reads == 1)
+        p.block = threading.Event()
+        r.tick()                                  # a READ, now stuck in the driver
+        _wait(lambda: p.reads == 2)
+        r.tick({"nvidia": gpu_vendor.CLOSE})
+        r.tick({"nvidia": gpu_vendor.READ})       # must not override the queued CLOSE
+        p.block.set()
+        _wait(lambda: p.closes == 1)
+        time.sleep(0.05)
+        assert p.reads == 2 and p.opens == 1
+    finally:
+        p.block = None
+        r.close(wait_sec=1.0)
+
+
+def test_a_worker_stuck_in_the_driver_never_blocks_the_tick_and_is_reaped_at_quit(q_app, monkeypatch, clock):
+    from netspeedtray.core import thread_reaper
+    monkeypatch.setattr(thread_reaper, "_OUTLIVED", [])
+    t = _thread([RTXd, BRD], False, monkeypatch)
+    p = FakeProvider("nvidia", [NV_DEVICE], {0: Sample(util=99.0)})
+    t._vendor_gpu = VendorGpuReader(factories={"nvidia": lambda: p}, threaded=True, clock=clock.monotonic)
+    _tick(t, clock, FURMARK_PDH)
+    _wait(lambda: p.reads == 1)
+    p.block = threading.Event()
+    _tick(t, clock, FURMARK_PDH)
+    _wait(lambda: p.reads == 2)
+    try:
+        t0 = time.perf_counter()
+        t._vendor_off()                            # GPU monitoring switched off mid-call
+        assert time.perf_counter() - t0 < 0.1     # never waits on the driver
+        t._close_vendor_libraries()                # the monitor thread ends (quit)
+        assert thread_reaper.any_running()         # handed over: the quit ends with os._exit
+    finally:
+        p.block.set()
+    _wait(lambda: p.closes == 1)
+    _wait(lambda: not thread_reaper.any_running())
+
+
+def test_hybrid_with_a_blind_pdh_keeps_nvidia_smis_fail_open_readings(q_app, monkeypatch, clock):
+    """No \GPU Engine counter on a hybrid: the gate cannot judge, NVML stays closed, and nvidia-smi
+    fails open exactly as in 2.2.1 - the temperature does not go blank (C8 review)."""
+    t = _thread([UHDd, RTXd, BRD], True, monkeypatch)
+    nv, calls = _fake_pynvml()
+    _with_vendor(t, clock, nvidia=nvidia.NvmlProvider(nvml=nv))
+    t._gpu_util_counter = None
+    rs = [_tick(t, clock, {}) for _ in range(12)]
+    assert calls["init"] == 0 and t._run_child.call_count == 3
+    assert all(r.temp == 52.0 for r in rs)
+
+
+def test_one_provider_module_that_cannot_import_leaves_the_others(monkeypatch):
+    import importlib
+    real = importlib.import_module
+
+    def broken(name, *a, **k):
+        if name.endswith(".intel"):
+            raise ImportError("broken bundle")
+        return real(name, *a, **k)
+    monkeypatch.setattr(importlib, "import_module", broken)
+    assert sorted(reader._default_factories()) == ["amd", "nvidia"]
+
+
+def test_hybrid_pdh_going_blind_after_nvml_matched_hands_back_to_nvidia_smi(q_app, monkeypatch, clock):
+    """NVML matched the dGPU earlier, then the \GPU Engine counter goes away: the gate cannot judge, NVML
+    closes, and nvidia-smi's 2.2.1 fail-open path brings the readings back."""
+    t, calls = _hybrid_with_nvml(monkeypatch, clock)
+    for _ in range(5):
+        _tick(t, clock, DGPU_BUSY)
+    assert calls["init"] == 1
+    t._gpu_util_counter = None
+    rs = [_tick(t, clock, {}) for _ in range(8)]
+    assert calls["shutdown"] == 1 and rs[-1].temp == 52.0 and t._run_child.call_count >= 1
+
+
+def test_nvml_matching_only_one_of_two_nvidia_cards_keeps_nvidia_smi_for_the_other(q_app, monkeypatch, clock):
+    """Two different NVIDIA cards; NVML matches one, not the other (a subsystem id it disagrees on).
+    Automatic (nvidia-smi's first line could be either card) and the unmatched card picked keep
+    nvidia-smi; the matched card picked reads NVML and starts no nvidia-smi."""
+    other = RTXd._replace(name="NVIDIA RTX A2000", luid=(0, 0xAB02), device_id=0x2531, subsys_id=0x151D10DE,
+                          outputs=1)
+    t = _thread([RTXd._replace(outputs=1), other, BRD], False, monkeypatch)
+    nv = FakeProvider("nvidia", [NV_DEVICE, DeviceInfo(0x10DE, 0x2531, 0x1)],
+                      {0: Sample(util=99.0, temp=61.0, power=95.0), 1: Sample(util=10.0, temp=40.0)})
+    _with_vendor(t, clock, nvidia=nv)
+    pdh = {_eng(NV_LUID, 11): 34.0, _eng(0xAB02, 12): 1.0}
+
+    def spawns(n):
+        before = t._run_child.call_count
+        for _ in range(n):
+            _tick(t, clock, pdh)
+        return t._run_child.call_count - before
+
+    assert spawns(6) == 2                      # Automatic: nvidia-smi's 5 s cadence, as in 2.2.1
+    t.config["gpu_adapter"] = other.name
+    assert spawns(6) >= 1                      # the card NVML cannot match: nvidia-smi
+    t.config["gpu_adapter"] = RTX.name
+    assert spawns(12) == 0                     # the matched card: NVML only
+    r = _tick(t, clock, pdh)
+    assert (r.util, r.util_source, r.temp, r.power) == (99.0, "nvidia", 61.0, 95.0)

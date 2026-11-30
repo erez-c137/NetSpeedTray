@@ -9,8 +9,10 @@ Power = the GPU (or Arc card) power domain's Delta energy / Delta time - never t
 domain, which on an iGPU is the whole CPU package. Temperature = a GPU sensor when the
 device has one (Arc); an iGPU has none in any Intel API, so it stays "-" as today.
 
-pyzes loads ze_loader.dll AT IMPORT and its last fallback is the bare DLL name, so it is imported only
-when an Intel adapter exists and System32\\ze_loader.dll is there. Calls can block 0.1-0.4 s while the
+pyzes loads ze_loader.dll AT IMPORT. Its search order: its own package folder (inside our signed bundle -
+we ship no ze_loader.dll there), System32, the Intel driver's DriverStore folders, and last the bare DLL
+name. It is imported only when an Intel adapter exists and System32\\ze_loader.dll is there, so the
+System32 copy is always found before that bare-name fallback. Calls can block 0.1-0.4 s while the
 iGPU idles (driver telemetry wait) - the reader runs them on a worker, never on the monitor tick.
 """
 from __future__ import annotations
@@ -87,7 +89,9 @@ class ZesProvider:
                 props.stype = z.ZES_STRUCTURE_TYPE_DEVICE_PROPERTIES
                 if z.zesDeviceGetProperties(h, C.byref(props)) != 0:
                     continue
-                if int(props.core.vendorId) != constants.gpu.VENDOR_INTEL:
+                # GPUs only: Level Zero also lists a Core Ultra's NPU (ZE_DEVICE_TYPE_VPU), same maker.
+                if (int(props.core.vendorId) != constants.gpu.VENDOR_INTEL
+                        or int(props.core.type) != getattr(z, "ZE_DEVICE_TYPE_GPU", 1)):
                     continue
                 dev = _Device(h)
                 self._enum_engines(dev)

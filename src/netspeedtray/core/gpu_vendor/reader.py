@@ -33,10 +33,18 @@ CLOSE = "close"
 
 
 def _default_factories() -> Dict[str, Callable[[], object]]:
-    from netspeedtray.core.gpu_vendor.amd_adl import AdlProvider
-    from netspeedtray.core.gpu_vendor.intel import ZesProvider
-    from netspeedtray.core.gpu_vendor.nvidia import NvmlProvider
-    return {NvmlProvider.source: NvmlProvider, ZesProvider.source: ZesProvider, AdlProvider.source: AdlProvider}
+    """The providers whose module imports - one that cannot (a broken bundle) just leaves that maker on
+    LibreHardwareMonitor / PDH, never the whole GPU poll."""
+    import importlib
+    out: Dict[str, Callable[[], object]] = {}
+    for module, cls in (("nvidia", "NvmlProvider"), ("intel", "ZesProvider"), ("amd_adl", "AdlProvider")):
+        try:
+            provider = getattr(importlib.import_module(f"netspeedtray.core.gpu_vendor.{module}"), cls)
+        except Exception as e:   # pragma: no cover - the modules are ours and bundled
+            logger.warning("GPU vendor provider %s unavailable: %s", cls, e)
+            continue
+        out[provider.source] = provider
+    return out
 
 
 # vendor id -> source of the provider that reads it (the factories' classes say which ids they read).
@@ -46,6 +54,8 @@ _VENDOR_SOURCE = {
     constants.gpu.VENDOR_AMD: "amd",
     constants.gpu.VENDOR_AMD_ALT: "amd",
 }
+
+_MAX_HOLD_REFRESH = 3
 
 # The test suite replaces this (conftest) so no test loads a real vendor DLL on the developer's PC.
 PROVIDER_FACTORIES: Optional[Dict[str, Callable[[], object]]] = None
@@ -73,6 +83,8 @@ class _Worker:
         self.last_end: Optional[float] = None
         self.generation = 0                # bumped on every open (device list may differ)
         self._stall_logged = False
+        # HOLD ticks in a row: each keeps the last readings fresh (below), at most _MAX_HOLD_REFRESH.
+        self._holds = 0
         self._threaded = threaded
         self._policy: Optional[str] = None
         self._event = threading.Event()
@@ -85,6 +97,19 @@ class _Worker:
     # --- monitor thread side ---------------------------------------------------------------------
 
     def request(self, policy: str) -> None:
+        with self._lock:
+            # HOLD = "no call this tick, on purpose" (the Optimus probe gap): the readings were not given
+            # up on, so their age restarts here - otherwise on a hybrid at slow update rates a reading
+            # would expire in the gap the gate itself made, flicking the GPU between NVML and PDH and its
+            # temperature to "-" (C8 review). Bounded: a run of HOLDs longer than _MAX_HOLD_REFRESH (a
+            # blind PDH, say) lets them age out as usual.
+            if policy == HOLD:
+                self._holds += 1
+                if self.opened and self._holds <= _MAX_HOLD_REFRESH:
+                    now = self._clock()
+                    self.readings = {i: (smp, now) for i, (smp, _at) in self.readings.items()}
+            else:
+                self._holds = 0
         if not self._threaded:
             self._run_once(policy)
             return
@@ -94,16 +119,21 @@ class _Worker:
                 self._policy = policy
         self._event.set()
 
-    def stop(self, join_sec: float = 0.5) -> None:
+    def stop(self, join_sec: float = 0.0) -> None:
+        """Ask the worker to close its library and end. ``join_sec`` 0 (GPU monitoring switched off,
+        a query rebuild): no wait on the monitor thread - the worker closes the library on its own
+        thread when its current call returns. See VendorGpuReader.close for the quit path."""
         if not self._threaded:
             self._close()
             return
         with self._lock:
             self._stop = True
         self._event.set()
-        if self._thread is not None:
-            # Daemon thread: a driver call that never returns cannot hold up the app's exit.
+        if self._thread is not None and join_sec > 0:
             self._thread.join(join_sec)
+
+    def alive(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
 
     def available(self) -> bool:
         """Not given up on: the library loaded (or is still to be tried) and is not backing off."""
@@ -240,6 +270,9 @@ class VendorGpuReader:
         self._adapters: List[object] = []
         self._luid_map: Dict[Tuple[int, int], Tuple[str, int]] = {}
         self._map_key: Optional[tuple] = None
+        self._stopping: List[_Worker] = []   # asked to stop, maybe still inside a driver call
+        # Per library: the LUIDs it matched the last time it listed its devices (kept across close()).
+        self._remembered: Dict[str, frozenset] = {}
 
     def _factory_table(self) -> Dict[str, Callable[[], object]]:
         if self._factories is not None:
@@ -256,7 +289,9 @@ class VendorGpuReader:
         table = self._factory_table()
         for source in list(self._workers):
             if source not in wanted:
-                self._workers.pop(source).stop()
+                w = self._workers.pop(source)
+                w.stop()
+                self._stopping.append(w)
         for source in sorted(wanted):
             if source in self._workers or source not in table:
                 continue
@@ -267,6 +302,31 @@ class VendorGpuReader:
                 continue
             self._workers[source] = _Worker(source, provider, self._clock, self._threaded)
         self._map_key = None
+
+    def serves(self, source: str, luids: Iterable[Tuple[int, int]]) -> bool:
+        """The library ``source`` stands in for nvidia-smi for every adapter in ``luids``: it has not
+        been given up on, and - once it has listed its devices - each of them is one of its devices for
+        sure (match_devices). Before this worker's first open: what an earlier worker of this session
+        matched (the library is closed and reopened across a query rebuild or an Optimus gate cycle, and
+        LUIDs only change with a reboot or a driver reset); never listed at all = unknown = False. An
+        adapter it cannot match (identical twin cards, an unexpected subsystem id) keeps nvidia-smi."""
+        w = self._workers.get(source)
+        if w is None or not w.available():
+            return False
+        luids = [tuple(x) for x in luids]
+        if not luids:
+            return False
+        _devices, _readings, generation = w.snapshot()
+        if generation == 0:
+            known = self._remembered.get(source)
+            return known is not None and all(x in known for x in luids)
+        matched = self.matched_luids()
+        return all(matched.get(x) == source for x in luids)
+
+    def listed(self, source: str) -> bool:
+        """The library has listed its devices at least once (opened once)."""
+        w = self._workers.get(source)
+        return w is not None and w.snapshot()[2] > 0
 
     def has(self, source: str) -> bool:
         return source in self._workers
@@ -317,14 +377,30 @@ class VendorGpuReader:
         for source, w in self._workers.items():
             devices, _readings, _gen = w.snapshot()
             mine = [a for a in self._adapters if source_for_vendor(a.vendor_id) == source]
-            for index, luid in match_devices(mine, devices).items():
+            found = match_devices(mine, devices)
+            for index, luid in found.items():
                 out[luid] = (source, index)
+            if _gen > 0:
+                self._remembered[source] = frozenset(found.values())
         self._luid_map = out
 
-    def close(self) -> None:
-        """Stop every worker (GPU monitoring off, or the monitor thread ending)."""
+    def close(self, wait_sec: float = 0.0) -> None:
+        """Stop every worker. ``wait_sec`` 0 (GPU monitoring off, a query rebuild): no wait - the monitor
+        tick never blocks on a driver call. The monitor thread's end passes a short wait; a worker still
+        inside a driver call after it (Intel's telemetry wait, a hung driver) is handed to thread_reaper,
+        so a quit never waits on it and the process ends with os._exit instead."""
         for w in self._workers.values():
             w.stop()
+            self._stopping.append(w)
         self._workers = {}
         self._luid_map = {}
         self._map_key = None
+        if wait_sec > 0:
+            end = time.monotonic() + wait_sec
+            for w in self._stopping:
+                if w._thread is not None:
+                    w._thread.join(max(0.0, end - time.monotonic()))
+                if w.alive():
+                    from netspeedtray.core import thread_reaper
+                    thread_reaper.outlived(w._thread, f"The {w.source} GPU library worker")
+        self._stopping = [w for w in self._stopping if w.alive()]
