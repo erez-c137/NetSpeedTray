@@ -168,7 +168,7 @@ def test_worker_emits_finished_with_body_and_assets():
         worker.run()
     finished.assert_called_once_with(
         "v2.0.0", "http://example/rel", "## What's new\n- stuff",
-        "http://dl/setup.exe", "http://dl/portable.zip",
+        "http://dl/setup.exe", "http://dl/portable.zip", False,   # GitHub's prerelease flag (2.3 C9)
     )
     failed.assert_not_called()
 
@@ -239,7 +239,7 @@ def test_check_now_deletes_the_finished_worker_after_delivering_its_result(q_app
 
     def fake_run(self):
         if outcome == "result":
-            self.finished.emit("v0.0.1", "http://example/rel", "", "", "")
+            self.finished.emit("v0.0.1", "http://example/rel", "", "", "", False)
         else:
             self.failed.emit("boom")
 

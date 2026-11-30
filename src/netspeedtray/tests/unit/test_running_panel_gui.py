@@ -569,3 +569,26 @@ def test_the_native_panel_has_no_min_or_max_box(tmp_path, high_contrast):
     WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_CAPTION = 0x10000, 0x20000, 0x80000, 0xC00000
     assert not style & WS_MAXIMIZEBOX and not style & WS_MINIMIZEBOX, hex(style)
     assert style & WS_SYSMENU and (style & WS_CAPTION) == WS_CAPTION, hex(style)   # title + Close stay
+
+
+# --- 2.3 C9 "Get beta versions" -----------------------------------------------------------------
+
+def test_a_stale_beta_offer_resets_once_beta_versions_are_off(panel, qtbot, i18n):
+    """Offered while opted in; the switch went off before the click: back to "Check for updates",
+    and no dialog (which would refuse it silently)."""
+    p, mw = panel()
+    p.show()
+    p.update_link.click()
+    offer = ("2.3.0-beta.1", "url", "", "", "", True)
+    mw.check_for_updates.call_args.kwargs["reply_to"]("available", "2.3.0-beta.1", offer)
+    mw.config["beta_updates"] = False
+    p.update_now_link.click()
+    assert p.update_now_link.isHidden() and not p.update_link.isHidden()
+    assert p._offer is None and p.isVisible()
+    mw._open_update_dialog_from_offer.assert_not_called()
+
+
+@pytest.mark.parametrize("version", ["2.3.0b1", "2.3.0-", "2.3.0rc1"])
+def test_the_beta_badge_uses_the_same_rule_as_the_updater(panel, version):
+    p, _mw = panel(version=version)
+    assert not p.beta_badge.isHidden()

@@ -155,7 +155,8 @@ def test_on_offers_the_highest_release(env, current, listing, expected):
     gh = _FakeGitHub(listing=[_rel(t) for t in listing])
     checker, spies = env(version=current, gh=gh, beta=True)
     checker.check_now()
-    version, url, body, installer, portable = _offered(spies)
+    version, url, body, installer, portable, prerelease = _offered(spies)
+    assert prerelease is ("-" in expected)
     assert version == expected
     assert url == _GH + expected and body == f"notes {expected}"
     v = expected.lstrip("v")
@@ -192,7 +193,7 @@ def test_switch_turned_off_while_the_check_ran_refuses_the_beta(env):
     """The channel is re-read when the result arrives: a check started opted-in, the user turned the
     switch off before it returned - the beta found is not offered."""
     checker, spies = env(version="2.2.2", gh=_FakeGitHub(), beta=False)
-    checker._on_beta_result("v2.3.0-beta.1", _GH + "v2.3.0-beta.1")
+    checker._on_beta_result([("v2.3.0-beta.1", _GH + "v2.3.0-beta.1", "", "https://dl/s", "", True)])
     _nothing(spies)
 
 
@@ -225,7 +226,7 @@ def test_policy_wins_over_the_switch(env):
     checker.check_now()
     _nothing(spies)
     assert gh.urls == [uc.RELEASES_URL], "under the policy the check is the stable path"
-    checker._on_beta_result("v2.3.0-beta.1", _GH)          # a late beta result: refused as well
+    checker._on_beta_result([("v2.3.0-beta.1", _GH, "", "https://dl/s", "", True)])   # a late one: refused
     spies.avail.assert_not_called()
 
 
@@ -505,3 +506,190 @@ def test_settings_cancel_keeps_the_switch_off(qtbot, settings_dialog):
     last = parent.handle_settings_changed.call_args
     assert last.kwargs.get("save_to_disk", last.args[1] if len(last.args) > 1 else None) is False
     assert last.args[0].get("beta_updates", False) is False
+
+
+# ------------------------------------------------- review round 1 (prerelease = tag OR API flag)
+
+_TAGS_WITHOUT_A_SEMVER_DASH = ["v2.3.0b1", "v2.3.0rc1", "v2.3.0.beta1", "2.3.0-"]
+
+
+@pytest.mark.parametrize("tag", _TAGS_WITHOUT_A_SEMVER_DASH)
+def test_prerelease_shaped_tags_are_never_final(tag):
+    assert uc.is_final_version(tag) is False
+    assert uc.offer_allowed({"beta_updates": False}, tag) is False
+
+
+@pytest.mark.parametrize("tag", ["2.2.2", "v2.2.1.0", "99.0.0+build7", "V3.0"])
+def test_plain_tags_are_final(tag):
+    assert uc.is_final_version(tag) is True
+
+
+@pytest.mark.parametrize("tag", _TAGS_WITHOUT_A_SEMVER_DASH)
+def test_off_refuses_prerelease_shaped_tags_from_latest(env, tag):
+    latest = _rel(tag, prerelease=False)
+    checker, spies = env(version="2.2.2", gh=_FakeGitHub(latest=latest), beta=False)
+    checker.check_now()
+    _nothing(spies)
+
+
+@pytest.mark.parametrize("tag", _TAGS_WITHOUT_A_SEMVER_DASH)
+def test_on_skips_tags_the_ordering_cannot_place(env, tag):
+    gh = _FakeGitHub(listing=[_rel(tag, prerelease=True), _rel("v2.2.3")])
+    checker, spies = env(version="2.2.2", gh=gh, beta=True)
+    checker.check_now()
+    assert _offered(spies)[0] == "v2.2.3"
+
+
+def test_off_refuses_a_final_looking_tag_flagged_prerelease_on_latest(env):
+    gh = _FakeGitHub(latest=_rel("v2.3.0", prerelease=True))
+    checker, spies = env(version="2.2.2", gh=gh, beta=False)
+    checker.check_now()
+    _nothing(spies)
+
+
+def test_on_offers_a_flagged_release_as_a_prerelease(env):
+    gh = _FakeGitHub(listing=[_rel("v2.3.0", prerelease=True), _rel("v2.2.3")])
+    checker, spies = env(version="2.2.2", gh=gh, beta=True)
+    checker.check_now()
+    offer = _offered(spies)
+    assert offer[0] == "v2.3.0" and offer[5] is True, "the flag travels with the offer"
+
+
+def test_a_flag_only_prerelease_offer_dies_when_the_switch_goes_off(q_app, no_policy, monkeypatch):
+    offer = ("v2.3.0", _GH + "v2.3.0", "", "https://dl/s", "", True)
+    assert uc.offer_allowed({"beta_updates": True}, "v2.3.0", True) is True
+    assert uc.offer_allowed({"beta_updates": False}, "v2.3.0", True) is False
+    assert uc.offer_is_prerelease(offer) is True
+    # entry
+    fake = _widget_fake({"update_snooze": "", "beta_updates": False})
+    W._on_update_available(fake, *offer)
+    fake._show_pending_update_offer.assert_not_called()
+    # a waiting offer
+    fake = _widget_fake({"update_snooze": "", "beta_updates": False, "check_for_updates": True},
+                        _update_offer_retry_timer=MagicMock(), _update_flyout=None,
+                        _pending_update_offer=offer, _update_offer_blocked=MagicMock(return_value=False),
+                        frameGeometry=MagicMock())
+    with patch("netspeedtray.views.flyout.Flyout") as flyout_cls:
+        W._show_pending_update_offer(fake)
+    flyout_cls.assert_not_called()
+    # the dialog
+    from netspeedtray.views import update_dialog
+    dlg_cls = MagicMock()
+    monkeypatch.setattr(update_dialog, "UpdateDialog", dlg_cls)
+    fake = _widget_fake({"update_snooze": "", "beta_updates": False})
+    W._show_update_dialog(fake, *offer)
+    dlg_cls.assert_not_called()
+
+
+def test_a_flag_only_prerelease_is_labelled_beta(q_app, no_policy, monkeypatch):
+    offer = ("v2.3.0", _GH + "v2.3.0", "", "https://dl/s", "", True)
+    from netspeedtray.constants.i18n import I18nStrings
+    i18n = I18nStrings("en_US")
+    fake = _widget_fake({"update_snooze": "", "beta_updates": True, "check_for_updates": True},
+                        i18n=i18n, _update_offer_retry_timer=MagicMock(), _update_flyout=None,
+                        _pending_update_offer=offer, _update_offer_blocked=MagicMock(return_value=False),
+                        frameGeometry=MagicMock())
+    with patch("netspeedtray.views.flyout.Flyout") as flyout_cls:
+        W._show_pending_update_offer(fake)
+    assert flyout_cls.call_args[0][0].endswith(i18n.RUNNING_PANEL_BETA)
+    from netspeedtray.views import update_dialog
+    dlg_cls = MagicMock()
+    dlg_cls.return_value.action = "dismiss"
+    monkeypatch.setattr(update_dialog, "UpdateDialog", dlg_cls)
+    W._show_update_dialog(_widget_fake({"update_snooze": "", "beta_updates": True}), *offer)
+    assert dlg_cls.call_args.kwargs["prerelease"] is True
+
+
+# ------------------------------------- review round 1 (a held beta must not hide a newer stable)
+
+def test_a_skipped_beta_does_not_hide_a_newer_stable(env):
+    gh = _FakeGitHub(listing=[_rel("v2.3.0-beta.1"), _rel("v2.2.3")])
+    checker, spies = env(version="2.2.2", gh=gh, beta=True, config={"skipped_version": "2.3.0-beta.1"})
+    checker.check_now()
+    assert _offered(spies)[0] == "v2.2.3"
+
+
+def test_a_snoozed_beta_does_not_hide_a_newer_stable(env):
+    snooze = uc.format_snooze("2.3.0-beta.1", constants.app.UPDATE_NOT_NOW_SNOOZE_S)
+    gh = _FakeGitHub(listing=[_rel("v2.3.0-beta.1"), _rel("v2.2.3")])
+    checker, spies = env(version="2.2.2", gh=gh, beta=True, config={"update_snooze": snooze})
+    checker.check_now()
+    assert _offered(spies)[0] == "v2.2.3"
+    # ...and the widget's own snooze does not hold the stable back either
+    fake = _widget_fake({"update_snooze": snooze, "beta_updates": True})
+    assert fake._update_recently_dismissed("2.2.3") is False
+    assert fake._update_recently_dismissed("2.3.0-beta.1") is True
+
+
+def test_a_snoozed_beta_is_still_the_result_when_nothing_else_is_newer(env):
+    """The widget's snooze holds it from an automatic offer; a manual check shows it, as today."""
+    snooze = uc.format_snooze("2.3.0-beta.1", constants.app.UPDATE_NOT_NOW_SNOOZE_S)
+    gh = _FakeGitHub(listing=[_rel("v2.3.0-beta.1"), _rel("v2.2.2")])
+    checker, spies = env(version="2.2.2", gh=gh, beta=True, config={"update_snooze": snooze})
+    checker.check_now()
+    assert _offered(spies)[0] == "v2.3.0-beta.1"
+
+
+def test_a_snoozed_final_still_holds_older_finals():
+    snooze = uc.format_snooze("2.2.4", constants.app.UPDATE_NOT_NOW_SNOOZE_S)
+    assert uc.snooze_suppresses(snooze, "2.2.3", constants.app.UPDATE_NOT_NOW_SNOOZE_S) is True
+
+
+# ------------------------------------------------- review round 1 (only alpha / beta / rc stages)
+
+def test_on_never_offers_an_unknown_stage(env):
+    gh = _FakeGitHub(listing=[_rel("v2.3.0-test.1"), _rel("v2.3.0-beta.1")])
+    checker, spies = env(version="2.2.2", gh=gh, beta=True)
+    checker.check_now()
+    assert _offered(spies)[0] == "v2.3.0-beta.1"
+
+
+def test_on_with_only_a_throwaway_test_tag_offers_nothing(env):
+    gh = _FakeGitHub(listing=[_rel("v0.0.1-test"), _rel("v9.0.0-dev")])
+    checker, spies = env(version="0.0.0", gh=gh, beta=True)
+    checker.check_now()
+    spies.avail.assert_not_called()
+
+
+# --------------------------------------------------------------------- review round 1 (nits)
+
+def test_settings_load_treats_a_non_bool_as_off(general_page):
+    build, _ = general_page
+    page = build()
+    page.load_settings({"beta_updates": "true"}, is_startup_enabled=False)
+    assert not page.beta_updates.isChecked()
+    assert page.get_settings()["beta_updates"] is False
+
+
+@pytest.mark.parametrize("beta_now, downloads", [(False, False), (True, True)])
+def test_download_rechecks_the_switch_after_the_dialog(no_policy, monkeypatch, beta_now, downloads):
+    """The switch went off (or the policy landed) while the dialog was open: no download."""
+    from netspeedtray.views import update_dialog
+    fake = _widget_fake({"update_snooze": "", "beta_updates": True}, _start_secure_update=MagicMock())
+
+    class _Dlg:
+        ACTION_DISMISS, ACTION_DOWNLOAD, ACTION_SKIP = "dismiss", "download", "skip"
+
+        def __init__(self, *a, **k):
+            self.action = self.ACTION_DOWNLOAD
+
+        def exec(self):
+            fake.config["beta_updates"] = beta_now
+    monkeypatch.setattr(update_dialog, "UpdateDialog", _Dlg)
+    W._show_update_dialog(fake, "v2.3.0-beta.1", _GH, "", "https://dl/setup", "")
+    assert fake._start_secure_update.called is downloads
+
+
+def test_stop_disconnects_the_beta_result_too(q_app, monkeypatch):
+    """At quit a beta check in flight must not deliver its result to a widget being torn down."""
+    checker = uc.UpdateChecker({})
+    worker = uc._CheckWorker(checker, beta=True)
+    spy = MagicMock()
+    worker.beta_finished.connect(spy)
+    checker._worker = worker
+    monkeypatch.setattr(worker, "isRunning", lambda: True)
+    monkeypatch.setattr(worker, "wait", lambda ms: True)
+    monkeypatch.setattr("netspeedtray.core.thread_reaper.outlived", MagicMock())
+    checker.stop()
+    worker.beta_finished.emit([])
+    spy.assert_not_called()
