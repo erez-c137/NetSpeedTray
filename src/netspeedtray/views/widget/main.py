@@ -765,7 +765,9 @@ class NetworkSpeedWidget(QWidget):
             # #188: is the preferred monitor a taskbar-less display we should free-float on?
             free_float_active = self.position_manager.refresh_float_state() is not None
             # #135: hook the bar's slide only while it auto-hides and the widget is docked to it.
-            self._sync_autohide_hook(taskbar_info, docked=not free_float_active)
+            autohide_state = self._sync_autohide_hook(taskbar_info, docked=not free_float_active)
+            if not isinstance(autohide_state, bool):
+                autohide_state = None
 
             # No taskbar at all (Explorer restarting, rc.2 W5): hide and keep the last position until
             # the new taskbar exists, rather than float at the screen-fallback spot. Bounded - past
@@ -791,7 +793,7 @@ class NetworkSpeedWidget(QWidget):
                 # checks are judged against the (irrelevant) primary taskbar - so just keep it shown.
                 should_be_visible = True
             else:
-                taskbar_shown = is_taskbar_visible(taskbar_info)
+                taskbar_shown = is_taskbar_visible(taskbar_info, autohide=autohide_state)
                 # Through the latch (#503): one stray foreground reading can neither show the widget
                 # over a fullscreen app nor hide it on the desktop.
                 fs_covered = (taskbar_shown and not keep_visible
@@ -879,25 +881,29 @@ class NetworkSpeedWidget(QWidget):
     # on the bar reports the slide as it happens; core/autohide_ride.py turns each report into a ride
     # along with the bar, a hide, or one full refresh once the bar is back out.
 
-    def _sync_autohide_hook(self, taskbar_info, docked: bool = True) -> None:
+    def _sync_autohide_hook(self, taskbar_info, docked: bool = True) -> Optional[bool]:
         """Once per refresh tick: attach the bar-move hook while ``taskbar_info``'s bar auto-hides and
         the widget is docked to it (not free-float), detach it otherwise, and re-attach it to a new
-        bar (Explorer restart, monitor switch). Any slide in progress is cancelled on a change."""
+        bar (Explorer restart, monitor switch). Any slide in progress is cancelled on a change.
+
+        Returns the auto-hide state it read (None when it didn't read one), so the visibility gate
+        reuses it instead of asking SHAppBarMessage again this tick."""
         hwnd = int(getattr(taskbar_info, "hwnd", 0) or 0)
-        want = False
+        autohide: Optional[bool] = None
         if hwnd and docked:
             try:
-                want = is_autohide_enabled(hwnd)
+                autohide = bool(is_autohide_enabled(hwnd))
             except Exception as e:
                 self.logger.debug("Auto-hide state read failed: %s", e)
+        want = autohide is True
         self._autohide_taskbar_info = taskbar_info if want else None
         current = getattr(self, "_autohide_hook_hwnd", 0)
         if (hwnd if want else 0) == current:
-            return
+            return autohide
         self._stop_autohide_hook()
         self._cancel_autohide_ride()
         if not want:
-            return
+            return autohide
         try:
             from netspeedtray.utils.win_event_hook import (
                 EVENT_OBJECT_LOCATIONCHANGE, OBJID_WINDOW, WinEventHook,
@@ -911,6 +917,7 @@ class NetworkSpeedWidget(QWidget):
             self._autohide_hook_hwnd = hwnd
         except Exception as e:
             self.logger.warning("Auto-hide taskbar hook unavailable: %s", e)
+        return autohide
 
     def _stop_autohide_hook(self) -> None:
         hook = getattr(self, "_autohide_hook", None)
@@ -935,7 +942,19 @@ class NetworkSpeedWidget(QWidget):
             self.setVisible(True)
             self._ensure_win32_topmost()
         if action.refresh:
-            self._execute_refresh()
+            self._schedule_autohide_refresh()
+
+    def _schedule_autohide_refresh(self) -> None:
+        """The full refresh a ride asks for once the bar is out, run from the event loop and
+        coalesced: a burst of bar events (a hidden widget sees one per frame) costs one refresh."""
+        if getattr(self, "_autohide_refresh_pending", False) is True:
+            return
+        self._autohide_refresh_pending = True
+        QTimer.singleShot(0, self._run_autohide_refresh)
+
+    def _run_autohide_refresh(self) -> None:
+        self._autohide_refresh_pending = False
+        self._execute_refresh()
 
     def _autohide_ride_in_allowed(self, taskbar_info) -> bool:
         """May a widget hidden by its bar's slide ride back in with it? Not while the #24 yield holds

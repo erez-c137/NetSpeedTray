@@ -1,6 +1,8 @@
-"""Auto-hide taskbar ride-along (#135): the state machine in core/autohide_ride.py, and the widget's
-wiring of it (_on_taskbar_moved, the hook's attach / detach, the refresh tick's stuck-slide way out,
-the fullscreen hide). Fake bar rects throughout: a 48 px bottom bar on a 1920x1080 monitor."""
+"""Auto-hide taskbar ride-along (#135): the bar geometry helpers, the state machine in
+core/autohide_ride.py, the visibility gate's auto-hide check, and the widget's wiring of it all
+(_on_taskbar_moved, the hook's attach / detach, the refresh tick, the fullscreen hide, the #24 yield,
+shutdown). Fake bar rects throughout: a 48 px bottom bar on a 1920x1080 monitor unless said otherwise."""
+import logging
 import types
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -11,6 +13,8 @@ from netspeedtray import constants
 from netspeedtray.core.autohide_ride import (
     MODE_HIDE_ONLY, MODE_OFF, MODE_RIDE, NOTHING, AutohideRide, RideAction,
 )
+from netspeedtray.utils import taskbar_utils
+from netspeedtray.utils.taskbar_utils import autohide_bar_hidden, autohide_bar_offset
 from netspeedtray.views.widget import main as widget_main
 
 E = constants.taskbar.edge
@@ -39,6 +43,62 @@ def _ride():
 def _ev(ride, slid, *, visible, pos=DOCK, mode=MODE_RIDE, allowed=True, dpi=1.0):
     return ride.bar_moved(bar(slid), MON, E.BOTTOM, dpi, visible=visible, pos=pos, mode=mode,
                           ride_in_allowed=lambda: allowed)
+
+
+# --- the bar geometry helpers -----------------------------------------------------------------------
+
+# (edge, fully out, 18 px into the slide, hidden with 2 px peeking)
+EDGE_CASES = [
+    (E.BOTTOM, (0, 1032, 1920, 1080), (0, 1050, 1920, 1098), (0, 1078, 1920, 1126)),
+    (E.TOP, (0, 0, 1920, 48), (0, -18, 1920, 30), (0, -46, 1920, 2)),
+    (E.LEFT, (0, 0, 48, 1080), (-18, 0, 30, 1080), (-46, 0, 2, 1080)),
+    (E.RIGHT, (1872, 0, 1920, 1080), (1890, 0, 1938, 1080), (1918, 0, 1966, 1080)),
+]
+
+
+@pytest.mark.parametrize("edge, shown, sliding, hidden", EDGE_CASES)
+def test_offset_and_hidden_tell_out_sliding_and_hidden_apart(edge, shown, sliding, hidden):
+    assert [autohide_bar_offset(r, MON, edge) for r in (shown, sliding, hidden)] == [0, 18, 46]
+    assert [autohide_bar_hidden(r, MON, edge) for r in (shown, sliding, hidden)] == [False, False, True]
+
+
+# --- the visibility gate's auto-hide check (review round 2, point 1) ------------------------------------
+
+# A 4K monitor at 150 % stacked under a 1080p primary at 100 %: physical top 1080, but Qt's logical
+# geometry keeps the native origin (top 1080 too), so logical * dpi puts it at 1620..3779.
+MON_150 = (0, 1080, 3840, 3240)
+
+
+def _tb(rect, monitor_rect=MON_150):
+    return SimpleNamespace(hwnd=4242, rect=rect, monitor_rect=monitor_rect, dpi_scale=1.5,
+                           get_edge_position=lambda: E.BOTTOM,
+                           get_screen=lambda: pytest.fail("the logical fallback was used"))
+
+
+@pytest.fixture
+def real_bar_window(monkeypatch):
+    monkeypatch.setattr(taskbar_utils.win32gui, "IsWindow", lambda h: True)
+    monkeypatch.setattr(taskbar_utils.win32gui, "IsWindowVisible", lambda h: True)
+    monkeypatch.setattr(taskbar_utils, "is_autohide_enabled",
+                        lambda h: pytest.fail("auto-hide state re-read although the caller passed it"))
+
+
+def test_visibility_gate_judges_a_mixed_dpi_bar_on_its_physical_monitor(real_bar_window):
+    """The same test as the ride, so the ride's hide is never undone by the next tick."""
+    hidden = (0, 3237, 3840, 3309)          # slid off, 3 px peeking
+    shown = (0, 3168, 3840, 3240)
+    assert taskbar_utils.is_taskbar_visible(_tb(hidden), autohide=True) is False
+    assert taskbar_utils.is_taskbar_visible(_tb(shown), autohide=True) is True
+    assert taskbar_utils.is_taskbar_visible(_tb(hidden), autohide=False) is True
+
+
+def test_visibility_gate_falls_back_to_the_logical_screen_without_a_monitor_rect(monkeypatch,
+                                                                                real_bar_window):
+    from PyQt6.QtCore import QRect
+    tb = _tb((0, 1078, 1920, 1126), monitor_rect=None)
+    tb.dpi_scale = 1.0
+    tb.get_screen = lambda: SimpleNamespace(geometry=lambda: QRect(0, 0, 1920, 1080))
+    assert taskbar_utils.is_taskbar_visible(tb, autohide=True) is False
 
 
 # --- the state machine ------------------------------------------------------------------------------
@@ -247,7 +307,7 @@ def test_missing_monitor_rect_cancels_a_slide(monkeypatch):
 def _refresh_world(monkeypatch):
     monkeypatch.setattr(widget_main, "get_taskbar_info",
                         lambda preferred_screen_name=None: SimpleNamespace(hwnd=4242))
-    monkeypatch.setattr(widget_main, "is_taskbar_visible", lambda tb: True)
+    monkeypatch.setattr(widget_main, "is_taskbar_visible", lambda tb, **_: True)
     monkeypatch.setattr(widget_main, "_judge_fullscreen", lambda *a, **k: False)
     monkeypatch.setattr(widget_main.win32gui, "GetForegroundWindow", lambda: 0)
 
@@ -279,6 +339,74 @@ def test_refresh_tick_recovers_a_stuck_slide(monkeypatch):
     last = w.move.call_args.args[0]
     assert (last.x(), last.y()) == DOCK
     w.position_manager.update_position.assert_called_once()
+
+
+def test_refresh_tick_drops_the_ride_in_claim_once_the_bar_is_back(monkeypatch):
+    """Review round 2, point 2: the tick's `taskbar_shown` branch."""
+    _refresh_world(monkeypatch)
+    w = _refresh_self(_widget(visible=False))
+    w._autohide_ride_state.hid_widget = True
+    widget_main.NetworkSpeedWidget._execute_refresh(w)
+    assert w._autohide_ride_state.hid_widget is False
+
+
+def test_refresh_tick_claims_ride_in_for_a_widget_its_hidden_bar_hides(monkeypatch):
+    _refresh_world(monkeypatch)
+    monkeypatch.setattr(widget_main, "is_taskbar_visible", lambda tb, **_: False)
+    w = _refresh_self(_widget(visible=True))
+    widget_main.NetworkSpeedWidget._execute_refresh(w)
+    assert w._autohide_ride_state.hid_widget is True and w._visible is False
+
+
+def test_refresh_tick_passes_the_auto_hide_state_it_already_read(monkeypatch):
+    """Review round 2, point 3: one SHAppBarMessage per tick, not two."""
+    _refresh_world(monkeypatch)
+    seen = []
+    monkeypatch.setattr(widget_main, "is_taskbar_visible", lambda tb, **k: seen.append(k) or True)
+    w = _refresh_self(_widget())
+    w._sync_autohide_hook.return_value = True
+    widget_main.NetworkSpeedWidget._execute_refresh(w)
+    w._sync_autohide_hook.return_value = MagicMock()    # anything but a bool: the gate reads it itself
+    widget_main.NetworkSpeedWidget._execute_refresh(w)
+    assert seen == [{"autohide": True}, {"autohide": None}]
+
+
+def test_app_yield_drops_the_ride_in_claim_and_ends_a_slide(monkeypatch):
+    """Review round 2, point 2: the cancel in _on_app_yield_changed."""
+    monkeypatch.setattr(widget_main.QTimer, "singleShot", lambda ms, fn: None)
+    w = _widget()
+    _slide(monkeypatch, w, 10)
+    w._autohide_ride_state.hid_widget = True
+    w.position_manager.is_yielding_to_apps.return_value = True
+    widget_main.NetworkSpeedWidget._on_app_yield_changed(w)
+    ride = w._autohide_ride_state
+    assert not ride.sliding and not ride.hid_widget
+    assert (w.move.call_args.args[0].x(), w.move.call_args.args[0].y()) == DOCK
+
+
+def test_fully_out_refreshes_are_coalesced(monkeypatch):
+    """Review round 2, point 3: a burst of bar events while hidden costs one refresh."""
+    queued = []
+    monkeypatch.setattr(widget_main.QTimer, "singleShot", lambda ms, fn: queued.append((ms, fn)))
+    w = _widget(visible=False)
+    for name in ("_schedule_autohide_refresh", "_run_autohide_refresh"):
+        setattr(w, name, types.MethodType(getattr(widget_main.NetworkSpeedWidget, name), w))
+    w._autohide_refresh_pending = False
+    _slide(monkeypatch, w, 0, 0, 0)
+    assert [ms for ms, _ in queued] == [0]
+    w._execute_refresh.assert_not_called()          # never from inside the hook's event
+    queued[0][1]()
+    w._execute_refresh.assert_called_once_with()
+    _slide(monkeypatch, w, 0)                       # the next burst gets its own
+    assert len(queued) == 2
+
+
+def test_shutdown_stops_the_hook():
+    """Review round 2, point 2: cleanup() unhooks (a WinEvent hook thread must never outlive the app)."""
+    fake = SimpleNamespace(logger=logging.getLogger("test.autohide.cleanup"),
+                           _stop_autohide_hook=MagicMock())
+    widget_main.NetworkSpeedWidget.cleanup(fake, save_config=False)   # every other step fails harmlessly
+    fake._stop_autohide_hook.assert_called_once_with()
 
 
 # --- the hook only while auto-hide is on (point 5) -----------------------------------------------------

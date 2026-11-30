@@ -1869,17 +1869,16 @@ def autohide_bar_hidden(bar_rect: Tuple[int, int, int, int],
     return False
 
 
-def autohide_bar_fully_shown(bar_rect: Tuple[int, int, int, int],
-                             monitor_rect: Tuple[int, int, int, int],
-                             edge: constants.TaskbarEdge,
-                             tolerance: int = constants.taskbar.taskbar.AUTOHIDE_TOLERANCE) -> bool:
-    """True when an auto-hide bar sits flush on its edge of ``monitor_rect`` (neither hidden nor sliding)."""
-    return autohide_bar_offset(bar_rect, monitor_rect, edge) <= tolerance
+def _valid_monitor_rect(rect: Any) -> bool:
+    return bool(rect) and len(rect) == 4 and rect[2] - rect[0] > 0 and rect[3] - rect[1] > 0
 
 
-def is_taskbar_visible(taskbar_info: Optional[TaskbarInfo]) -> bool:
+def is_taskbar_visible(taskbar_info: Optional[TaskbarInfo], autohide: Optional[bool] = None) -> bool:
     """
     Checks if the taskbar is in a visible state based on its own properties.
+
+    ``autohide``: the bar's auto-hide state when the caller already read it this tick (#135, the
+    widget's hook sync); None reads it here.
     """
     if not taskbar_info:
         return False
@@ -1899,7 +1898,15 @@ def is_taskbar_visible(taskbar_info: Optional[TaskbarInfo]) -> bool:
             return False
 
         # CHECK 2: Is it an auto-hiding taskbar that is currently hidden?
-        if is_autohide_enabled(taskbar_info.hwnd):
+        if autohide is None:
+            autohide = is_autohide_enabled(taskbar_info.hwnd)
+        if autohide:
+            # Physical px against the bar's own monitor (GetMonitorInfo) when known - the same test the
+            # auto-hide ride uses (#135), so the two never disagree. Qt's logical geometry * dpi below
+            # misplaces a scaled monitor that doesn't start at 0 (a 150% screen under a 100% primary).
+            if _valid_monitor_rect(taskbar_info.monitor_rect):
+                return not autohide_bar_hidden(taskbar_info.rect, taskbar_info.monitor_rect,
+                                               taskbar_info.get_edge_position())
             screen = taskbar_info.get_screen()
             if not screen: return False
 

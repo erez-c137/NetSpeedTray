@@ -97,7 +97,7 @@ class AutohideRide:
             self.sliding = True
             self.dock = pos
         self._last_event_at = self._clock()
-        step = int(round(offset / max(dpi_scale, 0.1)))
+        step = int(round(offset / dpi_scale))   # TaskbarInfo guarantees dpi_scale > 0
         e = constants.taskbar.edge
         dx, dy = {e.BOTTOM: (0, step), e.TOP: (0, -step),
                   e.LEFT: (-step, 0), e.RIGHT: (step, 0)}.get(edge, (0, 0))
