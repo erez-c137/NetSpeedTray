@@ -96,18 +96,21 @@ class _Worker:
 
     # --- monitor thread side ---------------------------------------------------------------------
 
-    def request(self, policy: str) -> None:
+    def request(self, policy: str, max_age: Optional[float] = None) -> None:
         with self._lock:
             # HOLD = "no call this tick, on purpose" (the Optimus probe gap): the readings were not given
             # up on, so their age restarts here - otherwise on a hybrid at slow update rates a reading
             # would expire in the gap the gate itself made, flicking the GPU between NVML and PDH and its
             # temperature to "-" (C8 review). Bounded: a run of HOLDs longer than _MAX_HOLD_REFRESH (a
-            # blind PDH, say) lets them age out as usual.
+            # blind PDH, say) lets them age out as usual. Only a healthy library's still-fresh readings
+            # (younger than ``max_age``, last read succeeded): a failing library's old value is never
+            # shown as live on a held tick (C8 re-check).
             if policy == HOLD:
                 self._holds += 1
-                if self.opened and self._holds <= _MAX_HOLD_REFRESH:
+                if self.opened and self.fails == 0 and self._holds <= _MAX_HOLD_REFRESH:
                     now = self._clock()
-                    self.readings = {i: (smp, now) for i, (smp, _at) in self.readings.items()}
+                    self.readings = {i: ((smp, now) if max_age is None or now - at <= max_age else (smp, at))
+                                     for i, (smp, at) in self.readings.items()}
             else:
                 self._holds = 0
         if not self._threaded:
@@ -339,10 +342,11 @@ class VendorGpuReader:
         w = self._workers.get(source)
         return w.last_activity_at() if w is not None else None
 
-    def tick(self, policies: Optional[Dict[str, str]] = None) -> None:
-        """One request per library: ``policies[source]`` (READ when not given)."""
+    def tick(self, policies: Optional[Dict[str, str]] = None, max_age: Optional[float] = None) -> None:
+        """One request per library: ``policies[source]`` (READ when not given). ``max_age``: the
+        freshness the readings are used with (a HOLD keeps only readings younger than it)."""
         for source, w in self._workers.items():
-            w.request((policies or {}).get(source, READ))
+            w.request((policies or {}).get(source, READ), max_age)
 
     def reading(self, luid: Tuple[int, int], max_age: float) -> Optional[Tuple[Sample, str]]:
         """(sample, source) for the adapter ``luid`` from its maker's library, or None: no library, not

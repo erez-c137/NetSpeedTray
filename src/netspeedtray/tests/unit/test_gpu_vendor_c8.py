@@ -1004,3 +1004,52 @@ def test_nvml_matching_only_one_of_two_nvidia_cards_keeps_nvidia_smi_for_the_oth
     assert spawns(12) == 0                     # the matched card: NVML only
     r = _tick(t, clock, pdh)
     assert (r.util, r.util_source, r.temp, r.power) == (99.0, "nvidia", 61.0, 95.0)
+
+
+@pytest.mark.parametrize("maker", ["amd", "intel"])
+@pytest.mark.parametrize("known_as", ["laptop", "desktop"])
+def test_unknown_battery_blocks_a_hybrids_adl_or_level_zero_until_known(q_app, monkeypatch, clock, maker, known_as):
+    """C8 re-check #1: a hybrid shape (a discrete AMD / Intel GPU with no display beside another GPU)
+    while Windows cannot say yet whether this is a laptop: ADL / Level Zero stay unstarted. Once the
+    battery facts arrive, a laptop keeps them blocked and a desktop starts them."""
+    from netspeedtray.utils import power_utils
+    if maker == "amd":
+        dgpu = RTXd._replace(name="AMD Radeon RX 7600S", vendor_id=0x1002, outputs=0)
+        device = DeviceInfo(0x1002, RTX_DEV, RTX_SUB)
+    else:
+        dgpu = ARC._replace(outputs=0)
+        device = ARC_DEVICE
+    made = []
+    provider = FakeProvider(maker, [device], {0: Sample(util=60.0)})
+    t = _thread([UHDd._replace(outputs=1), dgpu, BRD], None, monkeypatch)
+    t._vendor_gpu = VendorGpuReader(factories={maker: lambda: made.append(1) or provider},
+                                    threaded=False, clock=clock.monotonic)
+    for _ in range(3):
+        _tick(t, clock, IGPU_BUSY)
+    assert made == [] and provider.opens == 0
+    monkeypatch.setattr(power_utils, "battery_presence", lambda: known_as == "laptop")
+    for _ in range(3):
+        _tick(t, clock, IGPU_BUSY)
+    if known_as == "laptop":
+        assert made == [] and provider.opens == 0
+    else:
+        assert made == [1] and provider.opens == 1 and t.gpu_util_sources[dgpu.luid] == maker
+
+
+def test_hold_never_refreshes_a_failing_or_already_stale_reading(clock):
+    """C8 re-check #2: a HOLD restarts the age only of a healthy library's still-fresh readings."""
+    p = FakeProvider("nvidia", [NV_DEVICE], {0: Sample(util=50.0)})
+    r = VendorGpuReader(factories={"nvidia": lambda: p}, threaded=False, clock=clock.monotonic)
+    r.sync_adapters([RTXd])
+    r.tick({"nvidia": gpu_vendor.READ}, max_age=4.0)
+    clock.t += 5.0                                            # older than max_age
+    r.tick({"nvidia": gpu_vendor.HOLD}, max_age=4.0)
+    assert r.reading((0, NV_LUID), 4.0) is None               # stale stays stale
+    r.tick({"nvidia": gpu_vendor.READ}, max_age=4.0)          # fresh again
+    p.read_exc = RuntimeError("driver gone")
+    clock.t += 2.0
+    r.tick({"nvidia": gpu_vendor.READ}, max_age=4.0)          # fails; the 2 s old value is kept...
+    clock.t += 1.0
+    r.tick({"nvidia": gpu_vendor.HOLD}, max_age=4.0)          # ...but a HOLD never makes it look live
+    clock.t += 1.5
+    assert r.reading((0, NV_LUID), 4.0) is None

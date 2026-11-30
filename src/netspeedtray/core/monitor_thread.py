@@ -836,7 +836,7 @@ class StatsMonitorThread(QThread):
         vendor_on = not memory_only and self._gpu_util_wanted
         if vendor_on:
             self._vendor_sync()
-            self._vendor_gpu.tick(self._vendor_policy)
+            self._vendor_gpu.tick(self._vendor_policy, self._vendor_max_age())
         else:
             self._vendor_off()
 
@@ -932,8 +932,7 @@ class StatsMonitorThread(QThread):
         # NVML on a hybrid laptop: only while the Optimus gate says the dGPU is awake (C8).
         self._vendor_nv_ok = self._vendor_nvidia_gate(engine_util, window_start,
                                                       settling) if vendor_on else False
-        vendor_max_age = max(constants.gpu.VENDOR_READING_STALE_SEC,
-                             constants.gpu.VENDOR_READING_STALE_POLLS * self.interval)
+        vendor_max_age = self._vendor_max_age()
         if selected is not None and dedicated_read_ok:
             mine = [v for inst, v in dedicated_mib.items()
                     if gpu_adapters.pdh_instance_luid(inst) == selected.luid]
@@ -1292,11 +1291,21 @@ class StatsMonitorThread(QThread):
         nvidia = [a for a in adapters if a.vendor_id == constants.gpu.VENDOR_NVIDIA]
         return bool(nvidia) and len(nvidia) < len(adapters) and not any(a.outputs > 0 for a in nvidia)
 
+    def _vendor_max_age(self) -> float:
+        """How old a vendor reading may be: VENDOR_READING_STALE_SEC, or VENDOR_READING_STALE_POLLS poll
+        intervals at slow update rates."""
+        return max(constants.gpu.VENDOR_READING_STALE_SEC, constants.gpu.VENDOR_READING_STALE_POLLS * self.interval)
+
     def _vendor_sync(self) -> None:
-        """Start / stop the vendor libraries for the makers in the DXGI list (once per list change)."""
+        """Start / stop the vendor libraries for the makers in the DXGI list - once per change of that list
+        or of the laptop-with-battery verdict: unknown battery facts keep a hybrid's AMD / Intel library
+        blocked (_vendor_blocked), and the verdict arriving later (early boot) re-decides - a laptop keeps
+        it blocked, a desktop lets it start."""
         adapters = gpu_adapters.hardware_adapters(self._gpu_adapters or [])
+        if len(adapters) >= 2 and self._mobile_battery is None:
+            self._mobile_battery_pc()   # caches the verdict once Windows can say (cheap otherwise)
         key = tuple((a.vendor_id, a.device_id, a.subsys_id, a.luid, a.outputs, a.dedicated_video_bytes)
-                    for a in adapters)
+                    for a in adapters) + (self._mobile_battery,)
         if key == self._vendor_adapters_key:
             return
         self._vendor_adapters_key = key
@@ -1341,8 +1350,10 @@ class StatsMonitorThread(QThread):
         """Vendor libraries not started on this PC: Intel's / AMD's on a laptop where that maker has a
         discrete GPU with no display of its own beside another GPU - a hybrid whose dGPU may sleep. The
         Optimus gate is NVIDIA's (2.2.1) and nobody has measured whether Level Zero / ADL wake such a dGPU,
-        so those keep LHM / PDH until a tester has (C8). Desktops and single-GPU laptops are unaffected."""
-        if len(adapters) < 2 or not self._mobile_battery_pc():
+        so those keep LHM / PDH until a tester has (C8). Desktops and single-GPU laptops are unaffected.
+        Battery facts Windows cannot give yet (early in a boot) count as a laptop: blocked until known
+        (_vendor_sync re-decides then) - the AMD / Intel twin of NVML's unknown-battery rule."""
+        if len(adapters) < 2 or not (self._mobile_battery_pc() or self._mobile_battery is None):
             return ()
         out = []
         for source in (gpu_vendor.SOURCE_AMD, gpu_vendor.SOURCE_INTEL):
