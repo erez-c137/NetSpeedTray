@@ -135,6 +135,26 @@ def test_release_checks_the_tag_against_version_before_building():
     assert re.search(pattern, init).group(1) == netspeedtray.__version__
 
 
+def test_release_refuses_a_tag_whose_shape_would_mislabel_it():
+    """CI decides prerelease vs Latest by a '-' in the tag, so a tag like v2.3.0b1 (no '-') would
+    publish as LATEST to every install. The tag check refuses any shape except vX.Y.Z and
+    vX.Y.Z-alpha/beta/rc.N (plus the throwaway v0.0.N-test rehearsal tags), before anything is built."""
+    yml = _read(".github", "workflows", "release.yml")
+    check = yml.index("Check the tag matches __version__")
+    step = yml[check:yml.index("- name:", check)]
+    fmt = re.search(r"\$tagFormat = '([^']+)'", step)
+    assert fmt, "the tag check must carry the tag-format pattern"
+    assert "-cnotmatch $tagFormat" in step and step.index("-cnotmatch") < step.index("-cne"), (
+        "the format check must run, case-sensitively, before the version comparison")
+    pattern = fmt.group(1)  # PowerShell and Python regex agree on this subset
+    for good in ("v2.2.2", "v2.2.3-alpha.1", "v2.3.0-beta.12", "v10.0.0-rc.2", "v0.0.1-test"):
+        assert re.search(pattern, good), good
+    for bad in ("v2.3.0b1", "v2.3.0rc1", "v2.3.0.beta1", "v2.3.0-", "2.3.0", "v2.3.0-test",
+                "v2.3.0-dev.1", "v2.3", "v2.3.0.1", "V2.3.0", "v2.3.0-beta", "v2.3.0-Beta.1",
+                "v2.3.0-beta.1-x", "v0.0.1-test.1"):
+        assert not re.search(pattern, bad), bad
+
+
 def test_release_publishes_tracked_notes_with_the_release():
     """The release went public (and Latest) with an empty body; notes came by hand later."""
     yml = _read(".github", "workflows", "release.yml")
