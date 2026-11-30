@@ -12,6 +12,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+# C8 review #5: each test runs without a vendor library AND with a fake NVML present (conftest).
+pytestmark = pytest.mark.usefixtures("vendor_nvml_present")
+
 from netspeedtray.core import gpu_adapters
 from netspeedtray.core.gpu_adapters import AdapterInfo
 from netspeedtray.core.lhm_http import LhmGpu, LhmSnapshot, parse_snapshot
@@ -172,9 +175,10 @@ def test_apu_only_machine_whose_only_sensor_is_vr_soc_still_reads_it(thread):
 # --- Automatic on the hybrid machine: utilization exactly as rc.7, sensors from one card ----------
 
 def test_automatic_lhm_web_server_reads_the_nvidia(thread):
-    thread._lhm_http.get_snapshot.return_value = parse_snapshot(balciseri_data_json(loads=False))
+    """C8: the RTX's utilization is LHM's "GPU Core" load (2 %) - no NVML here - its sensors unchanged."""
+    thread._lhm_http.get_snapshot.return_value = parse_snapshot(balciseri_data_json())
     r = _poll(thread, NVIDIA_BUSIER)
-    assert (r.util, r.temp, r.power) == (3.0, 26.0, 17.5)
+    assert (r.util, r.util_source, r.temp, r.power) == (2.0, "lhm", 26.0, 17.5)
 
 
 def test_balciseri_wmi_case_reads_one_card_not_the_first_row_of_each_type(thread):
@@ -207,7 +211,8 @@ def test_web_server_card_without_a_temp_is_not_completed_from_another_card(threa
     ({_eng(APU_LUID, 20): 45.0, _eng(RTX_LUID, 10): 50.0, "unparseable_instance": 70.0}, 70.0),
 ])
 def test_automatic_utilization_is_still_the_max_across_adapters(thread, util, expected):
-    """(c) #239: Automatic's utilization is the busiest engine on ANY adapter, unparsed ones included."""
+    """(c) #239: Automatic's utilization is the busiest engine on ANY adapter, unparsed ones included.
+    A test of PDH's rule: LHM's loads (C8's source for the NVIDIA card) are left out of the tree."""
     thread._lhm_http.get_snapshot.return_value = parse_snapshot(balciseri_data_json(loads=False))
     r = _poll(thread, util)
     assert r.util == expected
