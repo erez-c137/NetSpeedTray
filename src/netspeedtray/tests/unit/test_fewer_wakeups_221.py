@@ -295,11 +295,15 @@ def test_db_worker_does_not_wake_while_idle_and_stops_promptly(tmp_path, q_app):
     gets = []
     real_get = w._queue.get
 
+    returned = []                                    # monotonic time each get() came back
+
     def counting_get(*args, **kwargs):
         gets.append(kwargs.get("timeout", args[1] if len(args) > 1 else None))
         if len(gets) > _MAX_GETS:                    # a get() that never blocks: end the worker, fail below
             raise RuntimeError("DatabaseWorker get() spinning")
-        return real_get(*args, **kwargs)
+        item = real_get(*args, **kwargs)
+        returned.append(time.monotonic())
+        return item
 
     w._queue.get = counting_get
     w.start()
@@ -310,10 +314,15 @@ def test_db_worker_does_not_wake_while_idle_and_stops_promptly(tmp_path, q_app):
         time.sleep(1.3)                              # the old 0.5 s timeout woke it 2-3 times here
         assert len(gets) == before                   # still the same blocking call: no wake-ups
         assert gets[-1] is None
+        woken_before = len(returned)
         t0 = time.monotonic()
         w.stop()
         assert w.wait(5000)
-        assert time.monotonic() - t0 < 1.0           # the sentinel ends the block at once
+        # The sentinel ends the idle block at once. Time only that wake-up, not the whole shutdown: closing the
+        # DB took 2.9 s on a slow CI runner (#644) and says nothing about polling. A worker that slept through the
+        # stop until a timeout (the pre-2.2.1 0.5 s poll, or any longer one) or never woke fails here or above.
+        assert len(returned) > woken_before, "the idle get() never returned after stop()"
+        assert returned[woken_before] - t0 < 0.4
     finally:
         _reap(w)
 
