@@ -18,6 +18,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+# C8 review #5: each test runs without a vendor library AND with a fake NVML present (conftest).
+pytestmark = pytest.mark.usefixtures("vendor_nvml_present")
+
 from netspeedtray.constants.i18n import I18nStrings
 from netspeedtray.core import monitor_thread as mt
 from netspeedtray.core.lhm_http import LhmGpu, LhmSnapshot
