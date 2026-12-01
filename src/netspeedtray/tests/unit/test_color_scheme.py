@@ -724,8 +724,10 @@ def test_start_catches_up_a_flip_made_during_startup(q_app, monkeypatch, cached_
     seen = MagicMock()
     h.theme_changed.connect(seen)
     try:
+        # WinEventHook stays faked through start(): that is where the real, system-wide hooks start.
         with patch("netspeedtray.core.system_events.read_system_uses_light_theme", return_value=now), \
-                patch("netspeedtray.core.system_events.get_taskbar_info"):
+                patch("netspeedtray.core.system_events.get_taskbar_info"), \
+                patch("netspeedtray.core.system_events.WinEventHook"):
             h.start()
         assert seen.call_count == (1 if now is not None and (now == 1) != cached_light else 0)
     finally:

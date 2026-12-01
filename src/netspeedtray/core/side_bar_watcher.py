@@ -169,6 +169,10 @@ class SideBarWatcher(QObject):
         if watched:
             try:
                 self._hook = self._hook_factory(taskbar_hwnd, watched, self._on_location_event)
+                # The hook stops with its QObject (WinEventHook): parented here, it can never
+                # outlive this watcher, even when the widget is destroyed without cleanup().
+                if isinstance(self._hook, QObject) and self._hook.parent() is None:
+                    self._hook.setParent(self)
             except Exception as e:
                 self._hook = None
                 logger.warning("Side-bar location hook unavailable (%s); relying on the 1 s check.", e)
@@ -184,6 +188,11 @@ class SideBarWatcher(QObject):
                 hook.stop()
             except Exception:
                 pass
+            if isinstance(hook, QObject):
+                try:
+                    hook.deleteLater()   # this watcher's child: do not keep one per attach until exit
+                except RuntimeError:
+                    pass                 # already destroyed
         for timer in (self._burst_timer, self._probe_timer, self._poll_timer, self._followup_timer):
             timer.stop()
         self._hwnd = 0
