@@ -433,7 +433,9 @@ class RunningPanel(QDialog):
         line.addWidget(self.version_label)
         self.beta_badge = self._label(self._tr("RUNNING_PANEL_BETA", "Beta"), tokens.TYPE_CAPTION)
         self.beta_badge.setObjectName("Badge")
-        self.beta_badge.setVisible("-" in self._version)   # a prerelease: 2.2.2-beta.1, -rc.2
+        # A prerelease: 2.2.2-beta.1, -rc.2 - the updater's own rule (update_checker.is_final_version).
+        from netspeedtray.core.update_checker import is_final_version
+        self.beta_badge.setVisible(not is_final_version(self._version))
         line.addWidget(self.beta_badge)
         self.update_sep = self._label("·", tokens.TYPE_CAPTION, secondary=True)
         line.addWidget(self.update_sep)
@@ -647,6 +649,17 @@ class RunningPanel(QDialog):
         if offer is None:
             return
         mw = self._mw
+        try:
+            from netspeedtray.core.update_checker import offer_allowed, offer_is_prerelease
+            allowed = offer_allowed(getattr(mw, "config", None) or {}, offer[0], offer_is_prerelease(offer))
+        except Exception:
+            allowed = False
+        if not allowed:
+            # A beta offered while "Get beta versions" was on, then turned off (or IT pushed
+            # DisableBetaUpdates): drop it and go back to "Check for updates", never a dead link.
+            self._offer = None
+            self._set_update_state("idle")
+            return
         self._run(lambda: mw._open_update_dialog_from_offer(offer))
 
     def _set_update_state(self, state: str, version: str = "") -> None:

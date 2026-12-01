@@ -39,6 +39,10 @@ class AppConstants:
     # switches unprompted notices and offers OFF; the features stay in Settings, nothing else changes.
     # Documented in DEPLOYING.md - keep the two in sync.
     POLICY_DISABLE_TIPS_VALUE: Final[str] = "DisableTips"
+    # Same key (2.3 C9): nonzero = the "Get beta versions" switch is forced off and greyed, so the
+    # update check only ever offers stable releases (the `/releases/latest` path). Re-read on every
+    # check and every Settings load. Documented in DEPLOYING.md - keep the two in sync.
+    POLICY_DISABLE_BETA_UPDATES_VALUE: Final[str] = "DisableBetaUpdates"
     # Graceful-shutdown channel (core/shutdown_channel.py). The running app registers this window
     # message and quits through the same clean path as tray Exit when it arrives; the installer and
     # uninstaller post it from setup.iss's own [Code] before any taskkill (and `--shutdown` can, by

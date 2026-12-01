@@ -3418,7 +3418,7 @@ class NetworkSpeedWidget(QWidget):
         user's config). A manual check still shows it."""
         try:
             from netspeedtray.core.update_applier import refused_update_versions
-            from netspeedtray.core.update_checker import format_snooze, snooze_suppresses
+            from netspeedtray.core.update_checker import format_snooze, merge_snooze, snooze_suppresses
             refused = refused_update_versions()
             if not refused:
                 return
@@ -3428,8 +3428,9 @@ class NetworkSpeedWidget(QWidget):
             current = self.config.get("update_snooze", "")
             if not snooze_suppresses(snooze, version, snooze_s) or snooze_suppresses(current, version, snooze_s):
                 return   # expired, or already held (this snooze, or a newer version's)
-            self.config["update_snooze"] = snooze
-            self.update_config({"update_snooze": snooze})
+            merged = merge_snooze(current, snooze, snooze_s)   # other "Not now" holds keep theirs
+            self.config["update_snooze"] = merged
+            self.update_config({"update_snooze": merged})
             self.logger.info("Update %s was refused at its file check; not re-offering it before %s.",
                              version, snooze.rpartition("@")[2])
         except Exception as e:
@@ -3444,7 +3445,8 @@ class NetworkSpeedWidget(QWidget):
                                  constants.app.UPDATE_NOT_NOW_SNOOZE_S)
 
     def _on_update_available(self, latest_version: str, release_url: str, body: str = "",
-                             installer_url: str = "", portable_url: str = "") -> None:
+                             installer_url: str = "", portable_url: str = "",
+                             prerelease: bool = False) -> None:
         """Handle update available - from a manual menu check (the dialog) or an automatic one (the
         5 s startup check, the periodic tick, after a resume: a non-modal flyout that opens the
         dialog only when clicked). One persistent handler for all; see check_for_updates."""
@@ -3456,7 +3458,17 @@ class NetworkSpeedWidget(QWidget):
                 self.logger.info("Update %s found while an update prompt is open; not stacking another.",
                                  latest_version)
             return
-        offer = (latest_version, release_url, body, installer_url, portable_url)
+        from netspeedtray.core.update_checker import offer_allowed
+        if not offer_allowed(getattr(self, "config", None) or {}, latest_version, prerelease):
+            # Backstop (2.3 C9): the checker already refuses a prerelease to anyone not opted in to
+            # beta versions; nothing may reach the flyout, the panel or the dialog around it.
+            self.logger.info("Update %s is a prerelease and beta versions are off; not offering it.",
+                             latest_version)
+            if manual and not _deliver_update_reply(self, "up_to_date"):
+                self._on_up_to_date_manual()
+            return
+        # The 6th field is GitHub's prerelease flag: every later gate and the "Beta" label use it.
+        offer = (latest_version, release_url, body, installer_url, portable_url, bool(prerelease))
         if manual:
             if not _deliver_update_reply(self, "available", latest_version, offer):
                 self._show_update_dialog(*offer)
@@ -3496,10 +3508,17 @@ class NetworkSpeedWidget(QWidget):
         try:
             # The offer may have waited (fullscreen, idle) past the user turning automatic checks
             # off, or IT pushing the policy: then it is dropped, not shown. The checker's own gate.
-            from netspeedtray.core.update_checker import automatic_update_checks_allowed
+            from netspeedtray.core.update_checker import (automatic_update_checks_allowed, offer_allowed,
+                                                          offer_is_prerelease)
             if not automatic_update_checks_allowed(getattr(self, "config", None) or {}):
                 self._pending_update_offer = None
                 self.logger.info("Update %s not offered: automatic update checks are now off.", offer[0])
+                return
+            if not offer_allowed(getattr(self, "config", None) or {}, offer[0], offer_is_prerelease(offer)):
+                # A beta found while opted in, then "Get beta versions" was turned off (or IT pushed
+                # DisableBetaUpdates) while the offer waited: dropped, never shown.
+                self._pending_update_offer = None
+                self.logger.info("Update %s not offered: beta versions are now off.", offer[0])
                 return
             if self._update_offer_blocked():
                 timer = getattr(self, "_update_offer_retry_timer", None)
@@ -3515,8 +3534,12 @@ class NetworkSpeedWidget(QWidget):
             if previous is not None and not sip.isdeleted(previous):
                 previous.close()   # Qt-owned and self-deleting: replace it, never stack two
             latest = offer[0].lstrip("vV")
-            # Existing, already-translated strings: no new locale keys.
-            flyout = Flyout(self.i18n.UPDATE_AVAILABLE_TITLE,
+            # Existing, already-translated strings: no new locale keys. A prerelease offer (only ever
+            # reached with "Get beta versions" on) says "Beta" in the title, the running panel's badge.
+            title = self.i18n.UPDATE_AVAILABLE_TITLE
+            if offer_is_prerelease(offer):
+                title = f"{title} · {getattr(self.i18n, 'RUNNING_PANEL_BETA', 'Beta')}"
+            flyout = Flyout(title,
                             self.i18n.UPDATE_AVAILABLE_TEXT.format(current=constants.app.VERSION,
                                                                    latest=latest),
                             action_text=self.i18n.WELCOME_2_0_WHATS_NEW_BUTTON,
@@ -3551,12 +3574,19 @@ class NetworkSpeedWidget(QWidget):
         QMessageBox.warning(self, self.i18n.UPDATE_CHECK_TITLE, self.i18n.UPDATE_CHECK_FAILED_TEXT)
 
     def _show_update_dialog(self, latest_version: str, release_url: str, body: str = "",
-                            installer_url: str = "", portable_url: str = "") -> None:
+                            installer_url: str = "", portable_url: str = "",
+                            prerelease: bool = False) -> None:
         """Show the update-available dialog: version delta + inert release notes,
-        with Download / Skip / Not Now."""
+        with Download / Skip / Not Now. A prerelease (beta channel, 2.3 C9) is marked "Beta" with a
+        link to its release page - and is never shown at all unless beta versions are on NOW."""
+        from netspeedtray.core.update_checker import is_prerelease_release, offer_allowed
+        if not offer_allowed(getattr(self, "config", None) or {}, latest_version, prerelease):
+            self.logger.info("Update %s not shown: a prerelease, and beta versions are off.", latest_version)
+            return
         from netspeedtray.views.update_dialog import UpdateDialog
         latest = latest_version.lstrip("vV")
-        dlg = UpdateDialog(self.i18n, constants.app.VERSION, latest, body, parent=self)
+        dlg = UpdateDialog(self.i18n, constants.app.VERSION, latest, body, parent=self,
+                           prerelease=is_prerelease_release(latest, prerelease), release_url=release_url)
         # This dialog answers any automatic offer still waiting out a fullscreen app / an idle
         # desk (#508 review): left queued, its retry re-offered the release a minute after the user
         # chose "Not now" here, or while the download they just started was running.
@@ -3569,14 +3599,22 @@ class NetworkSpeedWidget(QWidget):
 
         if dlg.action == UpdateDialog.ACTION_DISMISS:
             # Snoozes automatic offers of this version (UPDATE_NOT_NOW_SNOOZE_S), across restarts.
-            from netspeedtray.core.update_checker import format_snooze
-            snooze = format_snooze(latest, constants.app.UPDATE_NOT_NOW_SNOOZE_S)
+            # Added to the other "Not now" holds, never replacing them (each keeps its own window).
+            from netspeedtray.core.update_checker import format_snooze, merge_snooze
+            snooze = merge_snooze(getattr(self, "config", {}).get("update_snooze", ""),
+                                  format_snooze(latest, constants.app.UPDATE_NOT_NOW_SNOOZE_S),
+                                  constants.app.UPDATE_NOT_NOW_SNOOZE_S)
             try:
                 self.config["update_snooze"] = snooze
                 self.update_config({"update_snooze": snooze})
             except Exception as e:
                 self.logger.warning("Could not save the update snooze: %s", e)
-        if dlg.action == UpdateDialog.ACTION_DOWNLOAD:
+        if dlg.action == UpdateDialog.ACTION_DOWNLOAD and not offer_allowed(
+                getattr(self, "config", None) or {}, latest_version, prerelease):
+            # The switch went off (or IT pushed DisableBetaUpdates) while the dialog was open.
+            self.logger.info("Update %s not downloaded: a prerelease, and beta versions are now off.",
+                             latest_version)
+        elif dlg.action == UpdateDialog.ACTION_DOWNLOAD:
             self._start_secure_update(installer_url, release_url,
                                       portable_url=portable_url, latest_version=latest)
         elif dlg.action == UpdateDialog.ACTION_SKIP:
