@@ -24,21 +24,30 @@ T0 = 1_780_000_000
 
 
 class _Net:
-    """Fake network: the default gateway (None = no route), who answers, a monotonic + wall clock."""
+    """Fake network that behaves like Windows: the default gateway (None = no route - Windows removes
+    the route the moment the adapter disconnects, and then NOTHING answers, not even a cached
+    router), who answers, a monotonic + wall clock."""
 
-    def __init__(self, monkeypatch, gateway=GW, answering=(GW, ANCHOR)):
+    def __init__(self, monkeypatch, gateway=GW, answering=(GW, ANCHOR), onlink=False):
         self.gateway = gateway
+        self.onlink = onlink     # an on-link default route (PPP / some VPNs): routed, but no gateway
         self.answering = set(answering)
         self.t = 1000.0          # monotonic
         self.wall = float(T0)    # time.time()
         monkeypatch.setattr(LP, "default_gateway_ip", lambda: self.gateway)
-        monkeypatch.setattr(LP, "icmp_ping_ms", lambda ip, timeout_ms=1000: 3.0 if ip in self.answering else None)
+        monkeypatch.setattr(LP, "icmp_ping_ms",
+                            lambda ip, timeout_ms=1000: 3.0 if ((self.gateway or self.onlink) and ip in self.answering) else None)
         monkeypatch.setattr(LP, "link_state", lambda gw: LP.LINK_UNKNOWN)
         monkeypatch.setattr(LP.time, "monotonic", lambda: self.t)
         monkeypatch.setattr(LP.time, "time", lambda: self.wall)
         monkeypatch.setattr(LP.LatencyProbe, "_pause", lambda p, s: p._active)
 
     def advance(self, seconds):
+        self.t += seconds
+        self.wall += seconds
+
+    def sleep(self, seconds):
+        """The PC sleeps: wall time and (on Windows) the monotonic tick move, the awake clock does not."""
         self.t += seconds
         self.wall += seconds
 
@@ -82,31 +91,25 @@ def test_f5_no_route_writes_no_gateway_row(monkeypatch):
     assert w.widget_state.series(LAT.STAT_GW_TIMEOUT) == [], "nothing was sent: no '0 % loss' row"
 
 
-def test_f5_router_outage_is_a_gap_not_a_healthy_stretch(monkeypatch):
-    """Router answers; the cable is pulled: 3 lost bursts against the cached route, then the route is
-    gone for 5 minutes; then it is back. History must hold the drop, then NOTHING - never 0.0 rows
-    that read as "steady" through the outage."""
+def test_f5_router_outage_is_recorded_down_never_healthy(monkeypatch):
+    """Router answers; the cable is pulled - Windows removes the route at once - for 5 minutes; then
+    it is back. The router's route vanished under it while awake: that is the outage, recorded as
+    lost for its whole length (2.2.2 wrote 0.0 rows = "steady" through it; the first F5 cut wrote
+    nothing at all, hiding the drop)."""
     net = _Net(monkeypatch)
     w = _widget(net)
     p = LP.LatencyProbe({})
     _run(p, net, w, 10)
-    net.answering = set()                     # link dies; the route is still cached for a moment
-    _run(p, net, w, 3)
-    outage_start = net.wall
-    net.gateway = None                        # Windows drops the default route
-    p.invalidate_gateway()
+    net.gateway = None                        # cable pulled: Windows drops the default route
     _run(p, net, w, 100)                      # 5 minutes without a route
-    net.gateway, net.answering = GW, {GW}
-    p.invalidate_gateway()
+    net.gateway = GW
     _run(p, net, w, 10)
 
     rows = w.widget_state.series(LAT.STAT_GW_TIMEOUT)
-    during = [v for ts, v in rows if outage_start <= ts.timestamp() < outage_start + 300]
-    assert during == [], f"{len(during)} row(s) written while no route existed"
+    assert 0.0 not in [v for ts, v in rows[10:-10]], "a healthy row was written during the outage"
     out = S.monitor_outages(rows)
     assert out["count"] == 1
-    # The drop ends at its last measured lost cycle: the 5-minute gap is "not checked", not downtime.
-    assert out["total_down_seconds"] <= 3 * LAT.OUTAGE_CYCLE_SEC + 1e-6
+    assert 280 <= out["total_down_seconds"] <= 310
 
 
 def test_f5_gap_slack_still_splits_runs_across_an_unmeasured_stretch():
@@ -149,7 +152,7 @@ def test_f4_waking_up_while_wifi_reconnects_counts_no_drop(monkeypatch, reconnec
     w = _widget(net)
     p = LP.LatencyProbe(_INTERNET_ON)
     _settle(p, net, w)
-    net.advance(3600)                                # asleep for an hour
+    net.sleep(3600)                                  # asleep for an hour
     net.answering = set()
     net.gateway = GW if route_during_reconnect else None
     if resume_message:
@@ -174,7 +177,7 @@ def test_f4_no_route_writes_no_internet_row(monkeypatch):
 def test_f4_a_route_without_a_gateway_still_measures_the_internet(monkeypatch):
     """An on-link default route (PPP / some VPNs) has no gateway to find: once the anchor has
     answered, its loss is real internet loss and is recorded."""
-    net = _Net(monkeypatch, gateway=None, answering=(ANCHOR,))
+    net = _Net(monkeypatch, gateway=None, answering=(ANCHOR,), onlink=True)
     w = _widget(net)
     p = LP.LatencyProbe(_INTERNET_ON)
     _run(p, net, w, 5)
@@ -192,7 +195,7 @@ def test_f4_a_real_outage_that_outlasts_the_quiet_window_is_recorded(monkeypatch
     w = _widget(net)
     p = LP.LatencyProbe(_INTERNET_ON)
     _settle(p, net, w)
-    net.advance(3600)
+    net.sleep(3600)
     p.note_resume()
     net.answering = {GW}
     _run(p, net, w, 20)                               # 60 s
@@ -224,7 +227,7 @@ def test_f4_a_long_reconnect_without_a_route_counts_no_drop(monkeypatch):
     w = _widget(net)
     p = LP.LatencyProbe(_INTERNET_ON)
     _settle(p, net, w)
-    net.advance(3600)
+    net.sleep(3600)
     net.gateway, net.answering = None, set()
     p.note_resume()
     _run(p, net, w, 15)
@@ -428,3 +431,90 @@ def test_f7_the_stats_sheet_counts_the_same(tmp_path):
         assert out is not None and out["count"] == 1
     finally:
         _close(conns)
+
+
+# --- review of F4-F7 (2026-12-01): outages 2.2.2 counts must still count -----------------------------
+# The reviewer's scenarios (D:\Scratch\review-f47\test_hidden_outages.py), against the Windows-like
+# fake: 2.2.2 counts one drop in each; the first F4-F6 cut counted none in the first two.
+
+def _both_hops(w):
+    return S.monitor_outages(w.widget_state.series(LAT.STAT_GW_TIMEOUT),
+                             w.widget_state.series(LAT.STAT_ANCHOR_TIMEOUT))
+
+
+def test_review_wifi_drop_route_vanishes_immediately(monkeypatch):
+    net = _Net(monkeypatch)
+    w = _widget(net)
+    p = LP.LatencyProbe(_INTERNET_ON)
+    _run(p, net, w, 30)
+    net.gateway = None                       # media disconnect: route gone, nothing answers
+    _run(p, net, w, 40)
+    net.gateway = GW
+    _run(p, net, w, 20)
+    out = _both_hops(w)
+    assert out["count"] == 1 and 110 <= out["total_down_seconds"] <= 130
+    for stat in (LAT.STAT_GW_TIMEOUT, LAT.STAT_ANCHOR_TIMEOUT):
+        assert sum(v >= 0.5 for _, v in w.widget_state.series(stat)) >= 38, stat
+
+
+def test_review_router_reboot_then_wan_resync(monkeypatch):
+    """Router reboots: no route for 60 s, the SAME router comes back and answers, its WAN resyncs for
+    2 minutes. One 3-minute internet drop - getting the same router back is not a new network."""
+    net = _Net(monkeypatch)
+    w = _widget(net)
+    p = LP.LatencyProbe(_INTERNET_ON)
+    _run(p, net, w, 30)
+    net.gateway = None
+    p.invalidate_gateway()
+    _run(p, net, w, 20)
+    net.gateway, net.answering = GW, {GW}
+    p.invalidate_gateway()
+    _run(p, net, w, 40)
+    net.answering = {GW, ANCHOR}
+    _run(p, net, w, 20)
+    out = S.monitor_outages(w.widget_state.series(LAT.STAT_ANCHOR_TIMEOUT))
+    assert out["count"] == 1 and 170 <= out["total_down_seconds"] <= 190
+    assert _both_hops(w)["count"] == 1
+
+
+def test_review_wan_dies_lan_up(monkeypatch):
+    net = _Net(monkeypatch)
+    w = _widget(net)
+    p = LP.LatencyProbe(_INTERNET_ON)
+    _run(p, net, w, 30)
+    net.answering = {GW}
+    _run(p, net, w, 40)
+    net.answering = {GW, ANCHOR}
+    _run(p, net, w, 10)
+    assert _both_hops(w)["count"] == 1
+
+
+def test_review_wake_into_a_dead_wan_counts_after_the_quiet_window(monkeypatch):
+    net = _Net(monkeypatch)
+    w = _widget(net)
+    p = LP.LatencyProbe(_INTERNET_ON)
+    _run(p, net, w, 30)
+    net.sleep(3600)
+    net.answering = {GW}
+    _run(p, net, w, 40)
+    net.answering = {GW, ANCHOR}
+    _run(p, net, w, 10)
+    assert _both_hops(w)["count"] == 1
+
+
+def test_review_a_new_router_whose_internet_is_down_is_not_checkable(monkeypatch):
+    """Failover to a DIFFERENT gateway whose WAN is down. The internet host has not answered on this
+    network yet, and this is indistinguishable from a network that blocks outbound ping (a hotel, an
+    office) - F6's "can't check": nothing stored. (2.2.2 counted a drop here, and also counted the
+    blocked network as one endless drop.) The router hop is recorded as usual."""
+    net = _Net(monkeypatch)
+    w = _widget(net)
+    p = LP.LatencyProbe(_INTERNET_ON)
+    _run(p, net, w, 30)
+    net.gateway, net.answering = "192.168.1.254", {"192.168.1.254"}
+    p.invalidate_gateway()
+    _run(p, net, w, 40)
+    net.answering = {"192.168.1.254", ANCHOR}
+    _run(p, net, w, 10)
+    assert not [v for _, v in w.widget_state.series(LAT.STAT_ANCHOR_TIMEOUT) if v > 0]
+    assert len(w.widget_state.series(LAT.STAT_GW_TIMEOUT)) == 80
