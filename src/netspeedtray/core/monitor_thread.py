@@ -31,6 +31,8 @@ except ImportError:
 # win32com.client (and wmi) load on first use, not here: see utils/com_utils.py (memory plan 2.5).
 # _com_client() is the one seam - the LHM/OHM WMI namespace and the ACPI fallback call it.
 from netspeedtray.utils.com_utils import import_wmi, win32com_client as _com_client
+# Every PDH counter is added by its ENGLISH path (F1): AddCounter wants the display-language names.
+from netspeedtray.utils import pdh_counters
 
 import subprocess
 import shutil
@@ -719,23 +721,23 @@ class StatsMonitorThread(QThread):
             self._gpu_query_has_util = bool(self._gpu_util_wanted)
             if self._gpu_query_has_util:
                 try:
-                    self._gpu_util_counter = win32pdh.AddCounter(
-                        self._gpu_query, r"\GPU Engine(*)\Utilization Percentage")
+                    self._gpu_util_counter = pdh_counters.add_counter(
+                        win32pdh, self._gpu_query, r"\GPU Engine(*)\Utilization Percentage")
                 except Exception as e:
                     self.logger.debug("Failed to add GPU Engine wildcard counter: %s", e)
 
             # 2. VRAM (\GPU Adapter Memory(*)\Dedicated Usage)
             try:
-                self._gpu_vram_counter = win32pdh.AddCounter(
-                    self._gpu_query, r"\GPU Adapter Memory(*)\Dedicated Usage")
+                self._gpu_vram_counter = pdh_counters.add_counter(
+                    win32pdh, self._gpu_query, r"\GPU Adapter Memory(*)\Dedicated Usage")
             except Exception as e:
                 self.logger.debug("Failed to add GPU Adapter Memory wildcard counter: %s", e)
 
             # 3. Shared GPU memory (\\GPU Adapter Memory(*)\\Shared Usage) - what an integrated GPU
             # actually uses, since it has no dedicated memory. Only consulted when no adapter has any.
             try:
-                self._gpu_shared_counter = win32pdh.AddCounter(
-                    self._gpu_query, r"\GPU Adapter Memory(*)\Shared Usage")
+                self._gpu_shared_counter = pdh_counters.add_counter(
+                    win32pdh, self._gpu_query, r"\GPU Adapter Memory(*)\Shared Usage")
             except Exception as e:
                 self.logger.debug("Failed to add GPU Adapter Memory Shared Usage counter: %s", e)
 
@@ -1684,18 +1686,20 @@ class StatsMonitorThread(QThread):
             self._thermal_hp_counters = []
 
             try:
-                _, instances = win32pdh.EnumObjectItems(None, None, "Thermal Zone Information", win32pdh.PERF_DETAIL_WIZARD)
+                # English object name on any display language (F1): EnumObjectItems alone wants the
+                # localized one ("Thermozoneninformationen"), so on German Windows it found no zone at all.
+                instances = pdh_counters.object_instances(win32pdh, "Thermal Zone Information", "Temperature")
                 for instance in instances:
                     # High Precision Temperature (preferred - higher resolution)
                     try:
                         hp_path = f"\\Thermal Zone Information({instance})\\High Precision Temperature"
-                        handle = win32pdh.AddCounter(self._thermal_query, hp_path)
+                        handle = pdh_counters.add_counter(win32pdh, self._thermal_query, hp_path)
                         self._thermal_hp_counters.append(handle)
                     except: pass
                     # Standard Temperature (fallback)
                     try:
                         counter_path = f"\\Thermal Zone Information({instance})\\Temperature"
-                        handle = win32pdh.AddCounter(self._thermal_query, counter_path)
+                        handle = pdh_counters.add_counter(win32pdh, self._thermal_query, counter_path)
                         self._thermal_counters.append(handle)
                     except: continue
             except Exception as e:
@@ -1741,12 +1745,13 @@ class StatsMonitorThread(QThread):
             self._power_pp1_counter = None
 
             try:
-                _, instances = win32pdh.EnumObjectItems(None, None, "Energy Meter", win32pdh.PERF_DETAIL_WIZARD)
+                # F1, as above. Discovered via "Energy" (a raw total): "Power" is a rate and needs two samples.
+                instances = pdh_counters.object_instances(win32pdh, "Energy Meter", "Energy")
                 for instance in instances:
                     instance_lower = instance.lower()
                     try:
                         path = f"\\Energy Meter({instance})\\Power"
-                        handle = win32pdh.AddCounter(self._power_query, path)
+                        handle = pdh_counters.add_counter(win32pdh, self._power_query, path)
                         if 'pkg' in instance_lower and self._power_pkg_counter is None:
                             self._power_pkg_counter = handle
                         elif 'pp1' in instance_lower and self._power_pp1_counter is None:

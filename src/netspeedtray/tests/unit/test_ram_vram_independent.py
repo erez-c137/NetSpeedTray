@@ -395,7 +395,7 @@ def test_amd_vram_alone_shows_a_percent_on_a_side_bar(thread, thickness):
 def test_gpu_query_carries_the_engine_wildcard_only_for_gpu_usage(thread, want_util):
     thread._gpu_util_wanted = want_util
     with patch("win32pdh.OpenQuery", return_value=77), \
-            patch("win32pdh.AddCounter", side_effect=lambda q, path: hash(path)) as add, \
+            patch("win32pdh.AddEnglishCounter", side_effect=lambda q, path: hash(path)) as add, \
             patch("win32pdh.CollectQueryData"):
         assert thread._init_gpu_query()
     paths = [c.args[1] for c in add.call_args_list]
@@ -428,7 +428,7 @@ class _Pdh:
             if "GPU Engine" in path:
                 return {}
             return {DGPU_I: (3000 if "Dedicated" in path else 5) * MIB}
-        return [patch("win32pdh.OpenQuery", open_query), patch("win32pdh.AddCounter", add_counter),
+        return [patch("win32pdh.OpenQuery", open_query), patch("win32pdh.AddEnglishCounter", add_counter),
                 patch("win32pdh.CloseQuery", close_query), patch("win32pdh.CollectQueryData"),
                 patch("win32pdh.GetFormattedCounterArray", arrays)]
 
