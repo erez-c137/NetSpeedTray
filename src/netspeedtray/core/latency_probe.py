@@ -100,6 +100,14 @@ class LatencySample:
     # (rc.2 VM session: a pulled cable left "Router: Good" up for ~2 min, then blank). A router that
     # has never answered ICMP proves nothing, so its silence never sets this.
     gw_link_lost: bool = False
+    # The hop has answered at least once since the network last changed (the gateway: since it
+    # became the gateway; the anchor: since the gateway last changed, for this host). A hop that has
+    # not proves nothing by its silence - an ICMP-silent router, a network that blocks outbound
+    # ping - so its loss is not persisted: "can't check", never a drop (2.2.3 F6). The live window
+    # still sees it (attribute_loss reads LOSS_UNKNOWN for a silent gateway). Default True: the
+    # single-echo / hand-built shape of older callers.
+    gw_answered: bool = True
+    anchor_answered: bool = True
 
     def __post_init__(self) -> None:
         if self.gw_sent is None:
@@ -120,6 +128,24 @@ class LatencySample:
     @property
     def anchor_loss_fraction(self) -> float:
         return self.anchor_lost / self.anchor_sent if self.anchor_sent else 0.0
+
+    @property
+    def gw_loss_to_record(self) -> Optional[float]:
+        """The gateway loss fraction to PERSIST for this cycle, or None = the gateway was not measured
+        and no row may be written. Nothing sent (no route / no gateway known) is not "0 % loss":
+        a router outage that removes the default route used to persist 0.0 every 3 s, so history
+        read healthy while the live pill said "No connection" (2.2.3 F5)."""
+        if self.gw_excluded or not self.gw_sent or not self.gw_answered:
+            return None
+        return self.gw_loss_fraction
+
+    @property
+    def anchor_loss_to_record(self) -> Optional[float]:
+        """The anchor's loss fraction to persist, or None (not part of this cycle / nothing sent /
+        never answered since the network changed - F6)."""
+        if not self.anchor_enabled or not self.anchor_sent or not self.anchor_answered:
+            return None
+        return self.anchor_loss_fraction
 
 
 def headline_hop(anchor_enabled: bool) -> str:
@@ -192,7 +218,7 @@ class LatencyLossWindows:
             return None
         sent = sum(s for s, _, _ in window)
         if sent <= 0:
-            return 0.0   # no gateway known for the whole window: nothing was lost (as before bursts)
+            return None   # nothing sent for the whole window (no route): unknown, never "0 % loss"
         return round(sum(lost for _, lost, _ in window) / sent * 100.0, 1)
 
     @staticmethod
@@ -724,6 +750,33 @@ def network_details() -> Optional[NetworkDetails]:
         return None
 
 
+_unbiased_clock = None
+
+
+def _awake_seconds() -> float:
+    """Seconds the PC has been AWAKE (QueryUnbiasedInterruptTime: excludes sleep and hibernation),
+    for the probe's sleep detector. Falls back to time.monotonic() where that call is unavailable -
+    the detector then sees no sleep, and the resume message alone opens the quiet window."""
+    global _unbiased_clock
+    if _unbiased_clock is False:
+        return time.monotonic()
+    try:
+        if _unbiased_clock is None:
+            fn = ctypes.WinDLL("kernel32").QueryUnbiasedInterruptTime
+            fn.restype = wintypes.BOOL
+            fn.argtypes = [ctypes.POINTER(ctypes.c_ulonglong)]
+            _unbiased_clock = fn
+        ticks = ctypes.c_ulonglong()
+        if _unbiased_clock(ctypes.byref(ticks)):
+            return ticks.value / 1e7   # 100 ns units
+    except Exception:
+        pass
+    # Failed (raised, or returned FALSE): latch the fallback for good, so the detector never
+    # compares readings of two different clocks.
+    _unbiased_clock = False
+    return time.monotonic()
+
+
 class LatencyProbe(QThread):
     """Background latency sampler. Emits one `LatencySample` per cycle."""
 
@@ -753,6 +806,32 @@ class LatencyProbe(QThread):
         # Set from the GUI thread on resume / a primary-route change: re-resolve before the next burst.
         self._gateway_stale = threading.Event()
         self._gateway_changed = False         # the gateway changed (or was re-resolved) this cycle
+        # The anchor host that has answered since the gateway last changed to a DIFFERENT router (None
+        # = none has) - the F6 gate. Losing the route, or getting the same router back (a router
+        # reboot), is not a new network: the gate stays, so the outage around it is still recorded.
+        self._anchor_answered_host: Optional[str] = None
+        self._last_known_gateway: Optional[str] = None   # the last non-empty gateway
+        # The anchor host that has answered while there was NO gateway (an on-link PPP default has no
+        # router to find): only then is its silence without a route internet loss (F4). Cleared as
+        # soon as a gateway is found.
+        self._anchor_answered_no_route: Optional[str] = None
+        # The route vanished while awake under a router that had been answering: Windows removes the
+        # default route the moment the adapter disconnects, so this IS the outage (a pulled cable, a
+        # Wi-Fi drop, a router reboot). Set only if that router had answered since the last resume
+        # (a route missing after sleep is the reconnect); cleared by a resume and when a gateway is
+        # found. Each cycle decides: outside the quiet window, the hops are recorded fully lost.
+        self._route_lost_answered = False
+        # The router answered since the last resume (or since start): a route that vanishes before
+        # it has is the post-wake reconnect, not an outage.
+        self._gw_answered_since_resume = False
+        # The last known router's "cycles since reply" when its route vanished: restored when the
+        # route comes back to that same router (None = it had not answered).
+        self._gw_credit: Optional[int] = None
+        # Monotonic time until which a lossy burst is not measured: the wake-up quiet window
+        # (RESUME_QUIET_SEC). Written from any thread by note_resume (one float store).
+        self._quiet_until = 0.0
+        # (time.time(), _awake_seconds()) at the end of the last cycle - the sleep detector's mark.
+        self._last_cycle_mark: Optional[Tuple[float, float]] = None
         self._errors_logged = 0
         self._last_error_log = 0.0
 
@@ -809,6 +888,31 @@ class LatencyProbe(QThread):
         which recorded the old router's silence as 100% loss."""
         self._gateway_stale.set()
 
+    def note_resume(self) -> None:
+        """Any thread: the PC just woke up. Re-resolve the gateway (invalidate_gateway) AND open the
+        quiet window: for RESUME_QUIET_SEC a hop whose burst lost echoes is not measured - the Wi-Fi
+        is still reconnecting, and that is not an outage (2.2.3 F4). The cycle already in flight is
+        covered too: the window is judged when its sample is built."""
+        self._quiet_until = time.monotonic() + float(constants.network.latency.RESUME_QUIET_SEC)
+        # A route lost across the sleep is the reconnect, not an outage - until the router has
+        # answered again after the wake.
+        self._route_lost_answered = False
+        self._gw_answered_since_resume = False
+        self.invalidate_gateway()
+
+    def _check_sleep_gap(self) -> None:
+        """Probe thread: the resume message can come after the first post-wake cycles (or never).
+        The PC slept when wall time moved on by more than RESUME_GAP_SEC that the AWAKE clock did not
+        (sleep advances the one, not the other) - same as note_resume. A merely SLOW cycle (a DNS
+        lookup timing out during the outage, a stalled WMI fallback) advances both, so it never
+        opens the quiet window inside a real outage (review S5)."""
+        last = self._last_cycle_mark
+        if last is None:
+            return
+        unaccounted = (time.time() - last[0]) - (_awake_seconds() - last[1])
+        if unaccounted > constants.network.latency.RESUME_GAP_SEC:
+            self.note_resume()
+
     def _gateway_ip(self, force: bool = False) -> Optional[str]:
         now = time.monotonic()
         if self._gateway_stale.is_set():
@@ -816,17 +920,39 @@ class LatencyProbe(QThread):
             force = True
         if force or self._gateway is None or (now - self._gateway_ts) > self._GATEWAY_REFRESH_SEC:
             gw = default_gateway_ip()
+            # The route coming back to the router it last pointed at (a dropped link, a router reboot)
+            # is not a new network: that router keeps what it had proven (review re-check item 2).
+            same_router_back = self._gateway is None and gw is not None and gw == self._last_known_gateway
             if gw != self._gateway:
                 if gw is None:
                     # The route is gone. Was the router it pointed at answering? Then the link died.
                     self._vanished_gateway_answered = (self._gw_cycles_since_reply is not None
                                                        or self._vanished_gateway_answered)
+                    # An outage only if it answered since the last resume (a route lost across a
+                    # sleep is the reconnect); whether a sample counts it is decided per cycle,
+                    # after the quiet window (_probe_cycle_inner).
+                    self._route_lost_answered = (self._vanished_gateway_answered
+                                                 and self._gw_answered_since_resume)
+                    if self._gw_cycles_since_reply is not None:
+                        self._gw_credit = self._gw_cycles_since_reply
+                    self._gw_cycles_since_reply = None
                 else:
                     self._vanished_gateway_answered = False
-                self._gw_cycles_since_reply = None   # a new router has proven nothing yet
-            # "Changing" = a DIFFERENT gateway than the one in use (not the probe's very first lookup).
-            # A re-resolve that finds the same router changes nothing: its loss is real loss.
-            if self._gateway_ts > 0 and gw != self._gateway:
+                    self._route_lost_answered = False
+                    self._anchor_answered_no_route = None
+                    if same_router_back:
+                        self._gw_cycles_since_reply = self._gw_credit
+                    else:
+                        self._gw_cycles_since_reply = None   # a new router has proven nothing yet
+                        self._gw_credit = None
+                    if gw != self._last_known_gateway:
+                        # A different router = a new network: the anchor has proven nothing on it yet.
+                        self._anchor_answered_host = None
+                    self._last_known_gateway = gw
+            # "Changing" = a DIFFERENT gateway than the one in use (not the probe's very first lookup,
+            # nor the same router coming back). A re-resolve that finds the same router changes
+            # nothing: its loss is real loss.
+            if self._gateway_ts > 0 and gw != self._gateway and not same_router_back:
                 self._gateway_changed = True
             self._gateway = gw
             self._gateway_ts = now
@@ -857,6 +983,13 @@ class LatencyProbe(QThread):
         """One cycle: the gateway burst, then - when opted in - the anchor burst. None if stop() cut a
         burst short (a partial burst is not a sample)."""
         lat = constants.network.latency
+        self._check_sleep_gap()
+        try:
+            return self._probe_cycle_inner(lat)
+        finally:
+            self._last_cycle_mark = (time.time(), _awake_seconds())
+
+    def _probe_cycle_inner(self, lat) -> Optional[LatencySample]:
         self._gateway_changed = False
         gw_excluded = False
         gw_ip = self._gateway_ip()
@@ -875,9 +1008,16 @@ class LatencyProbe(QThread):
                 gw = BurstResult((), 0)
         else:
             gw = BurstResult((), 0)   # no gateway known: nothing sent, nothing lost (as before bursts)
+        route_outage = (self._gateway is None and self._route_lost_answered
+                        and time.monotonic() >= self._quiet_until)
+        if route_outage:
+            # The answering router's route vanished: the hop is down, not unmeasured (F5 review).
+            gw_excluded = False
+            gw = BurstResult((), lat.BURST_SIZE)
         gw_timed_out = gw.sent > 0 and not gw.rtts
         if gw.rtts:
             self._gw_cycles_since_reply = 0
+            self._gw_answered_since_resume = True
         elif self._gw_cycles_since_reply is not None:
             self._gw_cycles_since_reply += 1
         gw_recently_answered = (
@@ -895,6 +1035,7 @@ class LatencyProbe(QThread):
         anchor: Optional[BurstResult] = None
         anchor_enabled = bool(self._config.get("latency_public_enabled", False))
         anchor_skipped = False
+        host = str(self._config.get("latency_public_host", "1.1.1.1") or "1.1.1.1")
         if anchor_enabled:
             if gw_timed_out and gw_recently_answered:
                 # The link is down at the first hop: the anchor cannot answer either. Skip it (probing
@@ -906,7 +1047,6 @@ class LatencyProbe(QThread):
             else:
                 if not self._active:
                     return None   # stopped / switched off after the gateway burst: never start the public one
-                host = str(self._config.get("latency_public_host", "1.1.1.1") or "1.1.1.1")
                 anchor = icmp_burst(host, lat.BURST_SIZE, lat.BURST_SPACING_MS, self._TIMEOUT_MS,
                                     self._pause)
                 if anchor is None:
@@ -914,13 +1054,36 @@ class LatencyProbe(QThread):
 
         if anchor is not None and anchor.rtts:
             gw_link_lost = False   # the internet answered: the connection works, whatever the router does
+            self._anchor_answered_host = host
+            if self._gateway is None:
+                self._anchor_answered_no_route = host
+        if (anchor is not None and anchor.lost and self._gateway is None and not anchor_skipped
+                and not route_outage and self._anchor_answered_no_route != host):
+            # No route, and no outage seen while awake: the anchor's silence is "no route yet"
+            # (waking up, reconnecting, a startup without a network), not internet loss - unless it
+            # has answered without a route (an on-link PPP default, which has no gateway to find).
+            # Not measured: nothing persisted, nothing windowed (F4).
+            anchor = BurstResult((), 0)
+        self._check_sleep_gap()   # a cycle that spanned a sleep is a wake-up cycle too
+        if time.monotonic() < self._quiet_until:
+            # The wake-up quiet window: a lossy burst is not measured (a clean one counts as usual).
+            # Storage and the live loss window only: gw_link_lost (computed above) is untouched, so
+            # the pill may say "No connection" while the Wi-Fi reconnects - true right then - while
+            # nothing of it is stored as a drop.
+            if gw.lost:
+                gw_excluded = True
+                gw = BurstResult((), 0)
+            if anchor is not None and anchor.lost:
+                anchor = BurstResult((), 0)
         return LatencySample(
             gw_ms=gw.ms, anchor_ms=anchor.ms if anchor else None, gw_timed_out=gw_timed_out,
-            anchor_timed_out=anchor is not None and not anchor.rtts,
+            anchor_timed_out=anchor is not None and anchor.sent > 0 and not anchor.rtts,
             anchor_enabled=anchor_enabled, anchor_skipped=anchor_skipped,
             gw_sent=gw.sent, gw_lost=gw.lost,
             anchor_sent=anchor.sent if anchor else 0, anchor_lost=anchor.lost if anchor else 0,
-            gw_excluded=gw_excluded, gw_link_lost=gw_link_lost)
+            gw_excluded=gw_excluded, gw_link_lost=gw_link_lost,
+            gw_answered=self._gw_cycles_since_reply is not None or route_outage,
+            anchor_answered=self._anchor_answered_host == host)
 
     def _log_cycle_error(self, e: BaseException) -> None:
         """A failing cycle is never silent: WARNING (with the traceback) the first time, then DEBUG at

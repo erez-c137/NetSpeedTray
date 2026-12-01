@@ -192,6 +192,17 @@ class LatencyConstants:
     # answers ICMP (firewalled CPE, some mesh systems, a full-tunnel VPN's virtual gateway) or has been
     # silent a whole window tells us nothing about the link, so the anchor is probed normally.
     GATEWAY_REPLY_RECENT_CYCLES: Final[int] = LIVE_LOSS_WINDOW
+    # After a resume from sleep the adapter re-associates and the route comes back over several
+    # seconds; echoes sent meanwhile are lost to the wake-up, not to an outage. For this long after
+    # a resume, a hop's burst that lost echoes is NOT measured (no loss row, not in the live window);
+    # clean bursts count as usual. Long enough to cover a typical Wi-Fi reconnect (6-10 s seen) with
+    # slack; short enough that a real outage which survives the wake is recorded within ~7 cycles.
+    RESUME_QUIET_SEC: Final[float] = 20.0
+    # The probe's own resume detector (the resume message can arrive after the first post-wake
+    # cycles, or not at all): this much WALL time between two cycle ends that the AWAKE clock
+    # (QueryUnbiasedInterruptTime, which excludes sleep) did not see means the PC slept. A slow
+    # cycle advances both clocks, so it never reads as a sleep.
+    RESUME_GAP_SEC: Final[float] = 30.0
     # Each cycle sends a burst of this many echoes per hop (gateway; and the anchor when opted in), so a
     # 40-cycle window holds 160 probes and resolves 0.6% loss steps. ~1.3 packets/s per hop at 3 s.
     BURST_SIZE: Final[int] = 4
@@ -204,6 +215,19 @@ class LatencyConstants:
     # before 2.2 are 0/1 for a single echo). The rollups average either shape into a 0-1 rate.
     STAT_GW_TIMEOUT: Final[str] = "latency_gw_timeout"
     STAT_ANCHOR_TIMEOUT: Final[str] = "latency_anchor_timeout"
+    # Per hop, "lost checks in a row" (2.2.3 F7): written beside a loss row only while > 0 - the
+    # length of the current run of lost cycles (a cycle counts as lost from OUTAGE_LOST_FRACTION, the
+    # same bar as outage_summary's bad row). The rollups keep MAX(value), so a minute / hour row holds
+    # the longest run that ended in it: the raw tier's "2 in a row" rule then works at every tier.
+    # A new metrics row - no schema change (DATABASE.md: a new metric needs none).
+    STAT_GW_LOST_RUN: Final[str] = "latency_gw_lost_run"
+    STAT_ANCHOR_LOST_RUN: Final[str] = "latency_anchor_lost_run"
+    OUTAGE_LOST_FRACTION: Final[float] = 0.5
+    # Loss series -> its run series.
+    LOST_RUN_FOR: Final[Dict[str, str]] = {
+        STAT_GW_TIMEOUT: STAT_GW_LOST_RUN,
+        STAT_ANCHOR_TIMEOUT: STAT_ANCHOR_LOST_RUN,
+    }
     # Drops in a history window (Overview connection health, Stats sheet): two loss rows further
     # apart than one bin plus this slack have nothing measured between them (app off, PC asleep), so
     # they are never one outage. Covers the 3 s cadence stretched by a burst of timed-out echoes.
@@ -213,9 +237,11 @@ class LatencyConstants:
     # A drop needs at least this many lost raw cycles in a row. One lost 3 s cycle is a blip, not an
     # outage. Drop count + downtime only (Overview, Stats sheet); loss %, graphs, exports unchanged.
     OUTAGE_MIN_CYCLES: Final[int] = 2
-    # A minute-rollup row counts as a drop from this many estimated lost cycles (avg x samples, >= 12 s
-    # of the minute): a rollup cannot tell if its cycles were consecutive, and from 4 the raw 2-in-a-row
-    # rule more likely than not would have counted it too. Hour rows never count (see loss_history).
+    # A minute-rollup row WITHOUT a lost-run value (recorded before 2.2.3) counts as a drop from this
+    # many estimated lost cycles (avg x samples, >= 12 s of the minute): such a row cannot tell if its
+    # cycles were consecutive, and from 4 the raw 2-in-a-row rule more likely than not would have
+    # counted it too. Hour rows without one never count (see loss_history). Rows WITH a lost-run value
+    # are judged by it against OUTAGE_MIN_CYCLES instead, at the minute and the hour tier (F7).
     # The estimate sums lost FRACTIONS (a half-lost cycle counts 0.5), so the bar is slightly stricter
     # than "4 whole cycles".
     OUTAGE_MIN_ROLLUP_CYCLES: Final[int] = 4

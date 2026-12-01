@@ -185,12 +185,19 @@ Metrics recorded, by `metrics.name` (`entity = ''` unless noted):
 | `latency_anchor` | milliseconds | ping to a public anchor — true internet latency. Median of its burst of 4 |
 | `latency_gw_timeout` | 0 to 1 | The share of that cycle's ping burst that was lost: 0, 0.25, 0.5, 0.75 or 1. Rows from before 2.2 are 0 or 1 for a single ping - the same meaning, so both shapes mix without conversion. **Averaged in the rollups, so in `hw_minute`/`hw_hour` this is a packet-loss *rate* between 0 and 1.** |
 | `latency_anchor_timeout` | 0 to 1 | The same for the public anchor - *internet* loss. Recorded only while the public probe is on. When the router loses its whole burst, the anchor is not pinged that cycle and is recorded as fully lost, so internet loss is always at least router loss. |
+| `latency_gw_lost_run`, `latency_anchor_lost_run` | count | Since 2.2.3: lost checks in a row - written beside that hop's loss row only while the current run of lost cycles (loss >= 0.5) is > 0, so 1, 2, 3, ... and nothing once a cycle comes back (or is not measured). The rollups keep `max_value`, so a minute / hour row holds the longest run that ended in it, and a 2-cycle (6 s) drop stays countable at every tier. Rows from before 2.2.3 have none; the drop count then keeps the older rule (a minute row from 4 estimated lost cycles; hour rows not counted) |
 | `errin`, `errout`, `dropin`, `dropout` | count | entity `iface:<id>`: packets the adapter reported as errored / dropped **in that interval** (only non-zero intervals are written; absent while the app ran means 0) |
 | `link_speed` | Mbps | entity `iface:<id>`: negotiated link speed, on first sight and on change (at most once a minute) |
 | `link_duplex` | 0/1/2 | entity `iface:<id>`: unknown / half / full, like `link_speed` |
 
 The probe runs every 3 seconds: a burst of 4 pings, 100 ms apart, to your router - about 1.3 packets
 a second of ~80 bytes - and the same to the public anchor only while that probe is on.
+
+Since 2.2.3 a `*_timeout` row is written only for a cycle that measured its hop. **No row** (a gap,
+read as "not checked" - never as healthy and never as a drop) while there is no route (nothing was
+sent), for a hop that has not answered once since the network last changed (an ICMP-silent router, a
+network that blocks outbound ping), and for a burst that lost echoes in the 20 s after a resume from
+sleep (the Wi-Fi reconnecting). Earlier versions wrote 0 for the first case and 1 for the others.
 
 Because this table is generic, **adding a new metric needs no schema change**.
 

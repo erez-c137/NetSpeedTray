@@ -916,10 +916,28 @@ class NetworkSpeedWidget(QWidget):
                 # The loss series: lost / sent of this cycle's burst (0, .25, .5, .75, 1). Old 0/1 rows
                 # (one echo per cycle) mean the same thing - the share of that cycle's probes lost - so
                 # every reader (rollup AVG, outage_summary's >= 0.5, the exporter) takes both unchanged.
-                if not getattr(sample, "gw_excluded", False):   # gateway changed mid-cycle: not measured
-                    ws.add_hardware_stat(lat.STAT_GW_TIMEOUT, float(sample.gw_loss_fraction))
-                if sample.anchor_enabled:
-                    ws.add_hardware_stat(lat.STAT_ANCHOR_TIMEOUT, float(sample.anchor_loss_fraction))
+                # A hop that was not measured this cycle (None: nothing sent - no route - or the
+                # gateway changed mid-cycle) writes NO row: a gap reads "not checked", never healthy.
+                gw_loss = sample.gw_loss_to_record
+                if gw_loss is not None:
+                    ws.add_hardware_stat(lat.STAT_GW_TIMEOUT, float(gw_loss))
+                anchor_loss = sample.anchor_loss_to_record
+                if anchor_loss is not None:
+                    ws.add_hardware_stat(lat.STAT_ANCHOR_TIMEOUT, float(anchor_loss))
+                # Lost checks in a row, per hop (F7): only while > 0, so the rollups' MAX keeps the
+                # longest run of each minute / hour. A cycle not measured ends the run - a gap is no
+                # evidence that the loss went on. The count lives in memory: after a restart it starts
+                # again at 1, so a run interrupted by the restart is two shorter runs (and a minute that
+                # already held lost cycles from before it can read a shorter run) - accepted: the app
+                # off is a gap the readers split on anyway.
+                runs = getattr(self, "_latency_lost_runs", None)
+                if runs is None:
+                    runs = self._latency_lost_runs = {}
+                for stat, loss in ((lat.STAT_GW_TIMEOUT, gw_loss), (lat.STAT_ANCHOR_TIMEOUT, anchor_loss)):
+                    n = runs.get(stat, 0) + 1 if loss is not None and loss >= lat.OUTAGE_LOST_FRACTION else 0
+                    runs[stat] = n
+                    if n:
+                        ws.add_hardware_stat(lat.LOST_RUN_FOR[stat], float(n))
             except Exception:
                 pass
 
@@ -962,6 +980,17 @@ class NetworkSpeedWidget(QWidget):
             except Exception as e:
                 self.logger.debug("latency gateway not invalidated: %s", e)
 
+    def note_latency_resume(self) -> None:
+        """Resume from sleep: the probe re-resolves its gateway AND opens its wake-up quiet window
+        (RESUME_QUIET_SEC), so the seconds the Wi-Fi takes to reconnect are never stored as an
+        internet or router drop (2.2.3 F4)."""
+        probe = getattr(self, "latency_probe", None)
+        if probe is not None:
+            try:
+                probe.note_resume()
+            except Exception as e:
+                self.logger.debug("latency resume not noted: %s", e)
+
     def _retire_latency_probe(self, probe) -> None:
         """Stop ``probe`` without waiting; keep a reference until its thread has ended (a QThread
         destroyed while running aborts the process). Shutdown joins whatever is still here."""
@@ -986,6 +1015,7 @@ class NetworkSpeedWidget(QWidget):
         self.latency_headline_ms = None
         self.latency_link_lost = False
         self._latency_loss_windows = LatencyLossWindows()
+        self._latency_lost_runs = {}
 
     def apply_metrics_endpoint(self) -> None:
         """Start / stop / move the local metrics endpoint to match the config (2.2 scope B). Called at
@@ -2601,9 +2631,9 @@ class NetworkSpeedWidget(QWidget):
                         watch.resume()
                     QTimer.singleShot(constants.timeouts.TASKBAR_RESTART_RECOVERY_DELAY_MS,
                                       lambda: self._on_environment_changed("resume"))
-                    invalidate = getattr(self, "invalidate_latency_gateway", None)
-                    if invalidate is not None:
-                        invalidate()   # the router may differ after sleep
+                    resumed = getattr(self, "note_latency_resume", None)
+                    if resumed is not None:
+                        resumed()   # the router may differ after sleep; reconnect losses aren't drops
                     schedule_update = getattr(self, "_schedule_resume_update_check", None)
                     if schedule_update is not None:
                         schedule_update()
