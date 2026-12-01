@@ -182,7 +182,8 @@ class HistoryReader(ABC):
     def metric_coverage(self, stat_type: str, start_time: datetime,
                         end_time: datetime) -> Tuple[int, Optional[datetime]]:
         """(rows, first row's time) of one hardware stat over [start, end] in the tiers
-        ``loss_history`` reads (raw + minute) - how much of the window a loss series covers. Never
+        ``loss_history`` counts (raw + minute; on v8 also hour rows from the first lost-run row of
+        that hop on) - how much of the window a loss series covers. Never
         derived from ``loss_history`` itself: on v8 that returns only BAD rows and their neighbours, so
         a clean hop read as "not covered" (2.2.2 live test F2: "Internet: checking…" forever)."""
         return 0, None
@@ -1929,14 +1930,28 @@ class V8HistoryReader(_ReaderBase):
         st, et = int(start_time.timestamp()), int(end_time.timestamp())
         bounds = self._tier_bounds(self._HW, "h")
 
+        run_stat = constants.network.latency.LOST_RUN_FOR.get(stat_type)
+
         def run(cur):
             count, first = 0, None
-            # Raw + minute: what loss_history counts for every row. (Its hour rows count only with a
-            # lost-run value, F7 - "steady" must not speak for older hours it could not count.)
-            for k in range(len(_LOSS_NATIVE_SPANS)):
+            # Raw + minute: what loss_history counts for every row. The hour tier counts only from
+            # the hour the hop's lost-run metric was first recorded (F7: from then on an hour can
+            # be judged; a clean hour simply has no run row) - "steady since" must agree with the
+            # drops counted, and never speak for older hours that could not be counted (review S4).
+            k_tiers = list(range(len(_LOSS_NATIVE_SPANS)))
+            era = None
+            if run_stat is not None:
+                parts = [f"SELECT MIN(h.ts) AS m FROM {t} h WHERE {self._METRIC}" for t in self._HW]
+                era = cur.execute(f"SELECT MIN(m) FROM ({' UNION ALL '.join(parts)})",
+                                  (run_stat,) * len(self._HW)).fetchone()[0]
+                if era is not None:
+                    k_tiers.append(len(_LOSS_NATIVE_SPANS))
+                    era = int(era) // 3600 * 3600
+            for k in k_tiers:
+                lo_ts = st if k < len(_LOSS_NATIVE_SPANS) else max(st, era)
                 n, lo = cur.execute(
                     f"SELECT COUNT(*), MIN(h.ts) FROM {self._HW[k]} h WHERE {self._METRIC} "
-                    f"AND h.ts BETWEEN ? AND ?{bounds[k][0]}", (stat_type, st, et) + bounds[k][1]).fetchone()
+                    f"AND h.ts BETWEEN ? AND ?{bounds[k][0]}", (stat_type, lo_ts, et) + bounds[k][1]).fetchone()
                 count += int(n or 0)
                 if lo is not None and (first is None or int(lo) < first):
                     first = int(lo)

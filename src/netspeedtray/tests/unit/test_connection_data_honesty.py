@@ -573,3 +573,26 @@ def test_review_hour_chain_in_a_real_db(tmp_path):
         assert _drops(r, "TIMELINE_ALL", False) == 2
     finally:
         _close(conns)
+
+
+# --- review S4: coverage ("steady since") agrees with the drops counted -------------------------------
+
+def test_review_coverage_reaches_the_hour_rows_that_drops_are_counted_from(tmp_path):
+    r, _, conns = _db(tmp_path, [(_mid_minute(40), range(2)), (_mid_minute(3), range(1))])
+    try:
+        n, first = r.metric_coverage(LAT.STAT_ANCHOR_TIMEOUT, datetime.fromtimestamp(NOW - 59 * DAY),
+                                     datetime.fromtimestamp(NOW))
+        assert first is not None and first.timestamp() <= NOW - 39 * DAY, \
+            "the internet line's 'since' is newer than the 40-day drop it counts"
+    finally:
+        _close(conns)
+
+
+def test_review_coverage_never_reaches_hours_from_before_the_metric(tmp_path):
+    r, _, conns = _db(tmp_path, [(_mid_minute(40), range(2)), (_mid_minute(3), range(1))], with_runs=False)
+    try:
+        _, first = r.metric_coverage(LAT.STAT_ANCHOR_TIMEOUT, datetime.fromtimestamp(NOW - 59 * DAY),
+                                     datetime.fromtimestamp(NOW))
+        assert first is not None and first.timestamp() >= NOW - 31 * DAY
+    finally:
+        _close(conns)
