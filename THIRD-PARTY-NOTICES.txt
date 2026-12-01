@@ -30,7 +30,7 @@ Summary
 * cycler 0.12.1
     Licence: BSD-3-Clause
     https://github.com/matplotlib/cycler
-* fonttools 4.68.0
+* fonttools 4.69.1
     Licence: MIT
     https://github.com/fonttools/fonttools
 * kiwisolver 1.5.1
@@ -203,7 +203,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ====================================================================================================
-fonttools 4.68.0
+fonttools 4.69.1
 Licence: MIT
 Home: https://github.com/fonttools/fonttools
 ====================================================================================================

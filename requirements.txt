@@ -8,7 +8,7 @@ contourpy==1.4.0
     # via matplotlib
 cycler==0.12.1
     # via matplotlib
-fonttools==4.68.0
+fonttools==4.69.1
     # via
     #   -r requirements.in
     #   matplotlib
