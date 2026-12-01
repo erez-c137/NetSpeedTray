@@ -124,3 +124,110 @@ def test_f5_live_window_with_nothing_sent_is_unknown_not_zero():
     for _ in range(10):
         w.add(LP.LatencySample(gw_ms=None, anchor_ms=None, gw_timed_out=False, gw_sent=0, gw_lost=0))
     assert w.gw_loss is None
+
+
+# --- F4 ---------------------------------------------------------------------------------------------
+
+_INTERNET_ON = {"latency_public_enabled": True, "latency_public_host": ANCHOR}
+
+
+def _settle(p, net, w, cycles=20):
+    """A healthy stretch: both hops answering."""
+    net.gateway, net.answering = GW, {GW, ANCHOR}
+    _run(p, net, w, cycles)
+
+
+@pytest.mark.parametrize("reconnect_sec", [6, 8, 10])
+@pytest.mark.parametrize("route_during_reconnect", [False, True])
+@pytest.mark.parametrize("resume_message", [True, False])
+def test_f4_waking_up_while_wifi_reconnects_counts_no_drop(monkeypatch, reconnect_sec,
+                                                           route_during_reconnect, resume_message):
+    """Sleep -> wake; the Wi-Fi needs ``reconnect_sec`` to come back. Without a route, or with the
+    old route still in the table while nothing gets through. With or without the resume message
+    (the probe's own sleep detector must catch a missing / late one)."""
+    net = _Net(monkeypatch)
+    w = _widget(net)
+    p = LP.LatencyProbe(_INTERNET_ON)
+    _settle(p, net, w)
+    net.advance(3600)                                # asleep for an hour
+    net.answering = set()
+    net.gateway = GW if route_during_reconnect else None
+    if resume_message:
+        p.note_resume()
+    _run(p, net, w, -(-reconnect_sec // 3))          # cycles while reconnecting
+    _settle(p, net, w)
+    for stat in (LAT.STAT_ANCHOR_TIMEOUT, LAT.STAT_GW_TIMEOUT):
+        rows = w.widget_state.series(stat)
+        assert S.monitor_outages(rows)["count"] == 0, f"{stat}: a wake-up counted as a drop"
+        assert not [v for _, v in rows if v > 0], f"{stat}: wake-up loss stored as loss"
+    assert w.latency_loss_anchor in (None, 0.0) and w.latency_loss_gw in (None, 0.0)
+
+
+def test_f4_no_route_writes_no_internet_row(monkeypatch):
+    net = _Net(monkeypatch, gateway=None, answering=())
+    w = _widget(net)
+    samples = _run(LP.LatencyProbe(_INTERNET_ON), net, w, 10)
+    assert all(s.anchor_sent == 0 for s in samples)
+    assert w.widget_state.series(LAT.STAT_ANCHOR_TIMEOUT) == []
+
+
+def test_f4_a_route_without_a_gateway_still_measures_the_internet(monkeypatch):
+    """An on-link default route (PPP / some VPNs) has no gateway to find: once the anchor has
+    answered, its loss is real internet loss and is recorded."""
+    net = _Net(monkeypatch, gateway=None, answering=(ANCHOR,))
+    w = _widget(net)
+    p = LP.LatencyProbe(_INTERNET_ON)
+    _run(p, net, w, 5)
+    net.answering = set()
+    _run(p, net, w, 3)
+    rows = w.widget_state.series(LAT.STAT_ANCHOR_TIMEOUT)
+    assert [v for _, v in rows] == [0.0] * 5 + [1.0] * 3
+    assert S.monitor_outages(rows)["count"] == 1
+
+
+def test_f4_a_real_outage_that_outlasts_the_quiet_window_is_recorded(monkeypatch):
+    """Wake into a dead line (route present, router answering, internet gone): recorded from the end
+    of the quiet window on - the window delays, it never hides an outage."""
+    net = _Net(monkeypatch)
+    w = _widget(net)
+    p = LP.LatencyProbe(_INTERNET_ON)
+    _settle(p, net, w)
+    net.advance(3600)
+    p.note_resume()
+    net.answering = {GW}
+    _run(p, net, w, 20)                               # 60 s
+    rows = w.widget_state.series(LAT.STAT_ANCHOR_TIMEOUT)
+    lost = [v for _, v in rows if v == 1.0]
+    quiet_cycles = int(LAT.RESUME_QUIET_SEC // 3) + 1
+    assert len(lost) >= 20 - quiet_cycles
+    assert S.monitor_outages(rows)["count"] == 1
+
+
+def test_f4_resume_message_reaches_the_probe(monkeypatch):
+    from unittest.mock import MagicMock
+    from netspeedtray.tests.unit.test_native_event_resume import _fake_widget, _msg_addr
+    from netspeedtray.views.widget.main import _WM_POWERBROADCAST, _PBT_APMRESUMEAUTOMATIC
+    fake = _fake_widget()
+    fake.note_latency_resume = MagicMock()
+    monkeypatch.setattr("netspeedtray.views.widget.main.QTimer.singleShot", lambda _ms, fn: None)
+    _ref, addr = _msg_addr(_WM_POWERBROADCAST, _PBT_APMRESUMEAUTOMATIC)
+    NetworkSpeedWidget.nativeEvent(fake, b"windows_generic_MSG", addr)
+    fake.note_latency_resume.assert_called_once_with()
+    probe = MagicMock()
+    NetworkSpeedWidget.note_latency_resume(types.SimpleNamespace(latency_probe=probe, logger=MagicMock()))
+    probe.note_resume.assert_called_once_with()
+
+
+def test_f4_a_long_reconnect_without_a_route_counts_no_drop(monkeypatch):
+    """No route for 45 s after waking - past the quiet window: still nothing stored."""
+    net = _Net(monkeypatch)
+    w = _widget(net)
+    p = LP.LatencyProbe(_INTERNET_ON)
+    _settle(p, net, w)
+    net.advance(3600)
+    net.gateway, net.answering = None, set()
+    p.note_resume()
+    _run(p, net, w, 15)
+    _settle(p, net, w)
+    rows = w.widget_state.series(LAT.STAT_ANCHOR_TIMEOUT)
+    assert not [v for _, v in rows if v > 0]

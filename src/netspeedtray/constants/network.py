@@ -192,6 +192,16 @@ class LatencyConstants:
     # answers ICMP (firewalled CPE, some mesh systems, a full-tunnel VPN's virtual gateway) or has been
     # silent a whole window tells us nothing about the link, so the anchor is probed normally.
     GATEWAY_REPLY_RECENT_CYCLES: Final[int] = LIVE_LOSS_WINDOW
+    # After a resume from sleep the adapter re-associates and the route comes back over several
+    # seconds; echoes sent meanwhile are lost to the wake-up, not to an outage. For this long after
+    # a resume, a hop's burst that lost echoes is NOT measured (no loss row, not in the live window);
+    # clean bursts count as usual. Long enough to cover a typical Wi-Fi reconnect (6-10 s seen) with
+    # slack; short enough that a real outage which survives the wake is recorded within ~7 cycles.
+    RESUME_QUIET_SEC: Final[float] = 20.0
+    # The probe's own resume detector (the resume message can arrive after the first post-wake
+    # cycles, or not at all): this much WALL time between the end of one cycle and the end of the
+    # next means the PC slept (a cycle is at most ~9 s: two dead bursts plus the cadence).
+    RESUME_GAP_SEC: Final[float] = 30.0
     # Each cycle sends a burst of this many echoes per hop (gateway; and the anchor when opted in), so a
     # 40-cycle window holds 160 probes and resolves 0.6% loss steps. ~1.3 packets/s per hop at 3 s.
     BURST_SIZE: Final[int] = 4

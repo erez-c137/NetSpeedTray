@@ -966,6 +966,17 @@ class NetworkSpeedWidget(QWidget):
             except Exception as e:
                 self.logger.debug("latency gateway not invalidated: %s", e)
 
+    def note_latency_resume(self) -> None:
+        """Resume from sleep: the probe re-resolves its gateway AND opens its wake-up quiet window
+        (RESUME_QUIET_SEC), so the seconds the Wi-Fi takes to reconnect are never stored as an
+        internet or router drop (2.2.3 F4)."""
+        probe = getattr(self, "latency_probe", None)
+        if probe is not None:
+            try:
+                probe.note_resume()
+            except Exception as e:
+                self.logger.debug("latency resume not noted: %s", e)
+
     def _retire_latency_probe(self, probe) -> None:
         """Stop ``probe`` without waiting; keep a reference until its thread has ended (a QThread
         destroyed while running aborts the process). Shutdown joins whatever is still here."""
@@ -2601,9 +2612,9 @@ class NetworkSpeedWidget(QWidget):
                         watch.resume()
                     QTimer.singleShot(constants.timeouts.TASKBAR_RESTART_RECOVERY_DELAY_MS,
                                       lambda: self._on_environment_changed("resume"))
-                    invalidate = getattr(self, "invalidate_latency_gateway", None)
-                    if invalidate is not None:
-                        invalidate()   # the router may differ after sleep
+                    resumed = getattr(self, "note_latency_resume", None)
+                    if resumed is not None:
+                        resumed()   # the router may differ after sleep; reconnect losses aren't drops
                     schedule_update = getattr(self, "_schedule_resume_update_check", None)
                     if schedule_update is not None:
                         schedule_update()
