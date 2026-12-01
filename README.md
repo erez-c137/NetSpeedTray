@@ -159,7 +159,7 @@ Double-click the widget (or pick **Show Monitor** from the right-click menu) for
   </div>
 </details>
 
-- **📐 Honest statistics & export.** Click any card for a **Statistics** sheet: the real distribution (min / avg / peak, with percentiles shown only where they're exact), peak vs off-peak, throttle time, and connection drops - at least two failed checks in a row (about 6 seconds), so a single blip isn't counted as an outage. **Copy** or **Export** the window to a CSV + JSON bundle - and there's a headless `NetSpeedTray.exe --export-csv` for scripted/automation use.
+- **📐 Honest statistics & export.** Click any card for a **Statistics** sheet: the real distribution (min / avg / peak, with percentiles shown only where they're exact), peak vs off-peak, throttle time, and connection drops - at least two failed checks in a row (about 6 seconds) for the last day or so, and about four (12 seconds) in older history, which is kept as per-minute summaries - so a single blip is never counted as an outage. **Copy** or **Export** the window to a CSV + JSON bundle - and there's a headless `NetSpeedTray.exe --export-csv` for scripted/automation use.
 
 - **⏯️ Live / Pause & a Windows 11 feel.** Freeze a chart to read a moment, then resume. Native dark title bar and rounded corners, a Fluent tab strip, remembered size/position/last-tab, a default size that fits the whole Overview without scrolling, and full keyboard navigation (Tab to the cards and tabs, Enter/Space to drill in).
 
