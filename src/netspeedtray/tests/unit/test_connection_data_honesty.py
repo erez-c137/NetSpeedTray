@@ -542,3 +542,34 @@ def test_review_a_slow_cycle_inside_an_outage_is_not_a_sleep(monkeypatch):
 def test_the_awake_clock_reads_on_windows():
     a = LP._awake_seconds()
     assert isinstance(a, float) and a > 0
+
+
+# --- review S3: a rollup row whose run is below the bar is a blip, not a bridge ------------------------
+
+def _hour_rows(n, drops, span, blip_down, drop_down):
+    from netspeedtray.core.db.history_reader import LossRow
+    t0 = T0 // 3600 * 3600
+    return [LossRow(datetime.fromtimestamp(t0 + i * span), 1.0, drop_down if i in drops else blip_down,
+                    span, 3.0 if i in drops else 1.0) for i in range(n)]
+
+
+def test_review_hour_rows_with_blips_do_not_chain_two_drops():
+    out = S.monitor_outages(_hour_rows(48, (10, 40), 3600, 6.0, 15.0))
+    assert out["count"] == 2
+    assert out["total_down_seconds"] == pytest.approx(2 * 3 * LAT.OUTAGE_CYCLE_SEC), \
+        "an hour row's downtime is its known run, not the inflated estimate"
+
+
+def test_review_minute_rows_with_blips_do_not_chain_two_drops():
+    assert S.monitor_outages(_hour_rows(60, (5, 50), 60, 3.0, 9.0))["count"] == 2
+
+
+def test_review_hour_chain_in_a_real_db(tmp_path):
+    """Two real 9 s drops 20 h apart, one lost cycle in every other hour, 40 days ago: 2 drops."""
+    base = (NOW - 40 * DAY) // 3600 * 3600
+    events = [(base + h * 3600 + 1221, range(3) if h in (5, 25) else (0,)) for h in range(30)]
+    r, _, conns = _db(tmp_path, events)
+    try:
+        assert _drops(r, "TIMELINE_ALL", False) == 2
+    finally:
+        _close(conns)

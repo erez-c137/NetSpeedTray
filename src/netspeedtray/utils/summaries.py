@@ -210,7 +210,8 @@ def _row(r) -> tuple:
     return r[0], r[1], None, 0, None
 
 
-def _loss_runs(rows: Sequence, is_bad, max_gap: Optional[float], raw_cycle: float) -> List[dict]:
+def _loss_runs(rows: Sequence, is_bad, max_gap: Optional[float], raw_cycle: float,
+               run_floor: float = 0.0) -> List[dict]:
     """Runs of bad rows: {start, end, end_span, down: [(from_s, to_s) epoch intervals]}. A run breaks
     on a good row, or where the next row starts more than ``max_gap`` after the previous row's span
     ended (nothing was recorded in between).
@@ -227,7 +228,12 @@ def _loss_runs(rows: Sequence, is_bad, max_gap: Optional[float], raw_cycle: floa
     whether its cycles were consecutive, so that count is the closest honest proxy, judged against
     its own, stricter bar.
     Segments are never added up: two blips in adjacent minutes, or one rolled-up and one raw cycle
-    either side of the tier boundary, are not one longer outage."""
+    either side of the tier boundary, are not one longer outage.
+
+    ``run_floor``: a rollup row whose recorded run is below it is NOT bad - its losses were blips -
+    so it neither counts nor bridges two drops (review S3: every hour with one lost cycle chained
+    two real drops 20 h apart into one). An HOUR row with a recorded run adds run x ``raw_cycle``
+    of downtime, never its estimate (~1.8x inflated at that tier)."""
     runs: List[dict] = []
     cur = None
     seg = None    # the open raw segment [from, to]
@@ -238,7 +244,8 @@ def _loss_runs(rows: Sequence, is_bad, max_gap: Optional[float], raw_cycle: floa
         if cur is not None and max_gap is not None and prev is not None and t - prev[0] > prev[1] + max_gap:
             runs.append(cur)
             cur = seg = None
-        if bool(is_bad(v)):
+        blip = run_len is not None and run_len + 1e-9 < run_floor
+        if bool(is_bad(v)) and not blip:
             if cur is None:
                 cur = {"start": ts, "end": ts, "end_span": span, "down": [], "raw_cycles": 0.0,
                        "rollup_cycles": 0.0, "run_cycles": 0.0}
@@ -253,6 +260,8 @@ def _loss_runs(rows: Sequence, is_bad, max_gap: Optional[float], raw_cycle: floa
             else:
                 seg = None
                 lost = max(0.0, float(down))
+                if run_len is not None and span >= 3600 and raw_cycle > 0:
+                    lost = min(lost, run_len * raw_cycle)   # the known run, not the hour's estimate
                 cur["down"].append([t, t + lost, False, 0])
                 if run_len is not None:   # the recorded run beats the estimate (F7)
                     cur["run_cycles"] = max(cur["run_cycles"], run_len)
@@ -310,7 +319,7 @@ def outage_summary(timeout_rows: Sequence, *more_series: Sequence, max_gap: Opti
     min_rollup = min_cycles if min_rollup_cycles is None else min_rollup_cycles
     tagged = []
     for hop, series in enumerate((timeout_rows,) + tuple(more_series)):
-        for run in _loss_runs(series, bad, max_gap, raw_cycle):
+        for run in _loss_runs(series, bad, max_gap, raw_cycle, run_floor=min_cycles):
             if (run["raw_cycles"] + 1e-9 >= min_cycles
                     or (run["run_cycles"] > 0 and run["run_cycles"] + 1e-9 >= min_cycles)
                     or (run["rollup_cycles"] > 0 and run["rollup_cycles"] + 1e-9 >= min_rollup)):
