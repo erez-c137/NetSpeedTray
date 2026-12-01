@@ -814,10 +814,16 @@ class LatencyProbe(QThread):
         self._anchor_answered_no_route: Optional[str] = None
         # The route vanished while awake under a router that had been answering: Windows removes the
         # default route the moment the adapter disconnects, so this IS the outage (a pulled cable, a
-        # Wi-Fi drop, a router reboot). While it holds, the hops are recorded as fully lost. Not set
-        # inside the wake-up quiet window (a route missing after sleep is the reconnect, not an
-        # outage); cleared by a resume and when a gateway is found.
-        self._route_outage = False
+        # Wi-Fi drop, a router reboot). Set only if that router had answered since the last resume
+        # (a route missing after sleep is the reconnect); cleared by a resume and when a gateway is
+        # found. Each cycle decides: outside the quiet window, the hops are recorded fully lost.
+        self._route_lost_answered = False
+        # The router answered since the last resume (or since start): a route that vanishes before
+        # it has is the post-wake reconnect, not an outage.
+        self._gw_answered_since_resume = False
+        # The last known router's "cycles since reply" when its route vanished: restored when the
+        # route comes back to that same router (None = it had not answered).
+        self._gw_credit: Optional[int] = None
         # Monotonic time until which a lossy burst is not measured: the wake-up quiet window
         # (RESUME_QUIET_SEC). Written from any thread by note_resume (one float store).
         self._quiet_until = 0.0
@@ -885,7 +891,10 @@ class LatencyProbe(QThread):
         is still reconnecting, and that is not an outage (2.2.3 F4). The cycle already in flight is
         covered too: the window is judged when its sample is built."""
         self._quiet_until = time.monotonic() + float(constants.network.latency.RESUME_QUIET_SEC)
-        self._route_outage = False   # a route lost across the sleep is the reconnect, not an outage
+        # A route lost across the sleep is the reconnect, not an outage - until the router has
+        # answered again after the wake.
+        self._route_lost_answered = False
+        self._gw_answered_since_resume = False
         self.invalidate_gateway()
 
     def _check_sleep_gap(self) -> None:
@@ -908,25 +917,39 @@ class LatencyProbe(QThread):
             force = True
         if force or self._gateway is None or (now - self._gateway_ts) > self._GATEWAY_REFRESH_SEC:
             gw = default_gateway_ip()
+            # The route coming back to the router it last pointed at (a dropped link, a router reboot)
+            # is not a new network: that router keeps what it had proven (review re-check item 2).
+            same_router_back = self._gateway is None and gw is not None and gw == self._last_known_gateway
             if gw != self._gateway:
                 if gw is None:
                     # The route is gone. Was the router it pointed at answering? Then the link died.
                     self._vanished_gateway_answered = (self._gw_cycles_since_reply is not None
                                                        or self._vanished_gateway_answered)
-                    self._route_outage = (self._vanished_gateway_answered
-                                          and time.monotonic() >= self._quiet_until)
+                    # An outage only if it answered since the last resume (a route lost across a
+                    # sleep is the reconnect); whether a sample counts it is decided per cycle,
+                    # after the quiet window (_probe_cycle_inner).
+                    self._route_lost_answered = (self._vanished_gateway_answered
+                                                 and self._gw_answered_since_resume)
+                    if self._gw_cycles_since_reply is not None:
+                        self._gw_credit = self._gw_cycles_since_reply
+                    self._gw_cycles_since_reply = None
                 else:
                     self._vanished_gateway_answered = False
-                    self._route_outage = False
+                    self._route_lost_answered = False
                     self._anchor_answered_no_route = None
+                    if same_router_back:
+                        self._gw_cycles_since_reply = self._gw_credit
+                    else:
+                        self._gw_cycles_since_reply = None   # a new router has proven nothing yet
+                        self._gw_credit = None
                     if gw != self._last_known_gateway:
                         # A different router = a new network: the anchor has proven nothing on it yet.
                         self._anchor_answered_host = None
                     self._last_known_gateway = gw
-                self._gw_cycles_since_reply = None   # a new router has proven nothing yet
-            # "Changing" = a DIFFERENT gateway than the one in use (not the probe's very first lookup).
-            # A re-resolve that finds the same router changes nothing: its loss is real loss.
-            if self._gateway_ts > 0 and gw != self._gateway:
+            # "Changing" = a DIFFERENT gateway than the one in use (not the probe's very first lookup,
+            # nor the same router coming back). A re-resolve that finds the same router changes
+            # nothing: its loss is real loss.
+            if self._gateway_ts > 0 and gw != self._gateway and not same_router_back:
                 self._gateway_changed = True
             self._gateway = gw
             self._gateway_ts = now
@@ -982,7 +1005,8 @@ class LatencyProbe(QThread):
                 gw = BurstResult((), 0)
         else:
             gw = BurstResult((), 0)   # no gateway known: nothing sent, nothing lost (as before bursts)
-        route_outage = self._gateway is None and self._route_outage
+        route_outage = (self._gateway is None and self._route_lost_answered
+                        and time.monotonic() >= self._quiet_until)
         if route_outage:
             # The answering router's route vanished: the hop is down, not unmeasured (F5 review).
             gw_excluded = False
@@ -990,6 +1014,7 @@ class LatencyProbe(QThread):
         gw_timed_out = gw.sent > 0 and not gw.rtts
         if gw.rtts:
             self._gw_cycles_since_reply = 0
+            self._gw_answered_since_resume = True
         elif self._gw_cycles_since_reply is not None:
             self._gw_cycles_since_reply += 1
         gw_recently_answered = (

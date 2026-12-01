@@ -608,3 +608,61 @@ def test_review_the_lost_run_metric_is_a_count(tmp_path):
         assert units["latency_gw"] == "ms"
     finally:
         _close(conns)
+
+
+# --- re-check of the review fixes (D:\Scratch\recheck-f47\test_new_paths.py) -------------------------
+
+def test_recheck_a_route_that_vanishes_inside_the_quiet_window_is_still_an_outage(monkeypatch):
+    """Wake; the router is back and answers for 9 s; then the route goes for 180 s. The vanish falls
+    inside the quiet window - the window stores nothing, the rest of the outage is recorded."""
+    net = _Net(monkeypatch)
+    w = _widget(net)
+    p = LP.LatencyProbe(_INTERNET_ON)
+    _run(p, net, w, 30)
+    net.sleep(600)
+    _run(p, net, w, 3)
+    net.gateway = None
+    p.invalidate_gateway()
+    _run(p, net, w, 60)
+    net.gateway = GW
+    p.invalidate_gateway()
+    _run(p, net, w, 20)
+    out = _both_hops(w)
+    assert out["count"] == 1 and 150 <= out["total_down_seconds"] <= 180
+
+
+def test_recheck_router_only_flapping_link_with_a_silent_router_between(monkeypatch):
+    """Default setting (router only): the link flaps 10x - route gone 9 s, the same router back but
+    silent 9 s. The router had answered; getting it back is not a new network: one 3-minute drop."""
+    net = _Net(monkeypatch)
+    w = _widget(net)
+    p = LP.LatencyProbe({})
+    _run(p, net, w, 30)
+    for _ in range(10):
+        net.gateway = None
+        p.invalidate_gateway()
+        _run(p, net, w, 3)
+        net.gateway, net.answering = GW, set()
+        p.invalidate_gateway()
+        _run(p, net, w, 3)
+    net.answering = {GW}
+    _run(p, net, w, 20)
+    out = S.monitor_outages(w.widget_state.series(LAT.STAT_GW_TIMEOUT))
+    assert out["count"] == 1 and out["total_down_seconds"] >= 170
+
+
+def test_recheck_same_router_back_but_silent_is_still_down(monkeypatch):
+    net = _Net(monkeypatch)
+    w = _widget(net)
+    p = LP.LatencyProbe({})
+    _run(p, net, w, 30)
+    net.gateway = None
+    p.invalidate_gateway()
+    _run(p, net, w, 10)
+    net.gateway, net.answering = GW, set()
+    p.invalidate_gateway()
+    _run(p, net, w, 40)
+    net.answering = {GW}
+    _run(p, net, w, 20)
+    out = S.monitor_outages(w.widget_state.series(LAT.STAT_GW_TIMEOUT))
+    assert out["count"] == 1 and out["total_down_seconds"] >= 140
