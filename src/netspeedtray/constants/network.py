@@ -199,8 +199,9 @@ class LatencyConstants:
     # slack; short enough that a real outage which survives the wake is recorded within ~7 cycles.
     RESUME_QUIET_SEC: Final[float] = 20.0
     # The probe's own resume detector (the resume message can arrive after the first post-wake
-    # cycles, or not at all): this much WALL time between the end of one cycle and the end of the
-    # next means the PC slept (a cycle is at most ~9 s: two dead bursts plus the cadence).
+    # cycles, or not at all): this much WALL time between two cycle ends that the AWAKE clock
+    # (QueryUnbiasedInterruptTime, which excludes sleep) did not see means the PC slept. A slow
+    # cycle advances both clocks, so it never reads as a sleep.
     RESUME_GAP_SEC: Final[float] = 30.0
     # Each cycle sends a burst of this many echoes per hop (gateway; and the anchor when opted in), so a
     # 40-cycle window holds 160 probes and resolves 0.6% loss steps. ~1.3 packets/s per hop at 3 s.

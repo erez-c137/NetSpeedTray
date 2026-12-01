@@ -750,6 +750,30 @@ def network_details() -> Optional[NetworkDetails]:
         return None
 
 
+_unbiased_clock = None
+
+
+def _awake_seconds() -> float:
+    """Seconds the PC has been AWAKE (QueryUnbiasedInterruptTime: excludes sleep and hibernation),
+    for the probe's sleep detector. Falls back to time.monotonic() where that call is unavailable -
+    the detector then sees no sleep, and the resume message alone opens the quiet window."""
+    global _unbiased_clock
+    if _unbiased_clock is False:
+        return time.monotonic()
+    try:
+        if _unbiased_clock is None:
+            fn = ctypes.WinDLL("kernel32").QueryUnbiasedInterruptTime
+            fn.restype = wintypes.BOOL
+            fn.argtypes = [ctypes.POINTER(ctypes.c_ulonglong)]
+            _unbiased_clock = fn
+        ticks = ctypes.c_ulonglong()
+        if _unbiased_clock(ctypes.byref(ticks)):
+            return ticks.value / 1e7   # 100 ns units
+    except Exception:
+        _unbiased_clock = False
+    return time.monotonic()
+
+
 class LatencyProbe(QThread):
     """Background latency sampler. Emits one `LatencySample` per cycle."""
 
@@ -797,7 +821,8 @@ class LatencyProbe(QThread):
         # Monotonic time until which a lossy burst is not measured: the wake-up quiet window
         # (RESUME_QUIET_SEC). Written from any thread by note_resume (one float store).
         self._quiet_until = 0.0
-        self._last_cycle_wall: Optional[float] = None   # time.time() at the end of the last cycle
+        # (time.time(), _awake_seconds()) at the end of the last cycle - the sleep detector's mark.
+        self._last_cycle_mark: Optional[Tuple[float, float]] = None
         self._errors_logged = 0
         self._last_error_log = 0.0
 
@@ -864,10 +889,16 @@ class LatencyProbe(QThread):
         self.invalidate_gateway()
 
     def _check_sleep_gap(self) -> None:
-        """Probe thread: the resume message can come after the first post-wake cycles (or never):
-        a long wall-clock gap since the last cycle ended means the PC slept - same as note_resume."""
-        last = self._last_cycle_wall
-        if last is not None and time.time() - last > constants.network.latency.RESUME_GAP_SEC:
+        """Probe thread: the resume message can come after the first post-wake cycles (or never).
+        The PC slept when wall time moved on by more than RESUME_GAP_SEC that the AWAKE clock did not
+        (sleep advances the one, not the other) - same as note_resume. A merely SLOW cycle (a DNS
+        lookup timing out during the outage, a stalled WMI fallback) advances both, so it never
+        opens the quiet window inside a real outage (review S5)."""
+        last = self._last_cycle_mark
+        if last is None:
+            return
+        unaccounted = (time.time() - last[0]) - (_awake_seconds() - last[1])
+        if unaccounted > constants.network.latency.RESUME_GAP_SEC:
             self.note_resume()
 
     def _gateway_ip(self, force: bool = False) -> Optional[str]:
@@ -930,7 +961,7 @@ class LatencyProbe(QThread):
         try:
             return self._probe_cycle_inner(lat)
         finally:
-            self._last_cycle_wall = time.time()
+            self._last_cycle_mark = (time.time(), _awake_seconds())
 
     def _probe_cycle_inner(self, lat) -> Optional[LatencySample]:
         self._gateway_changed = False

@@ -34,17 +34,20 @@ class _Net:
         self.answering = set(answering)
         self.t = 1000.0          # monotonic
         self.wall = float(T0)    # time.time()
+        self.awake = 0.0         # the awake clock (QueryUnbiasedInterruptTime): stops while asleep
         monkeypatch.setattr(LP, "default_gateway_ip", lambda: self.gateway)
         monkeypatch.setattr(LP, "icmp_ping_ms",
                             lambda ip, timeout_ms=1000: 3.0 if ((self.gateway or self.onlink) and ip in self.answering) else None)
         monkeypatch.setattr(LP, "link_state", lambda gw: LP.LINK_UNKNOWN)
         monkeypatch.setattr(LP.time, "monotonic", lambda: self.t)
         monkeypatch.setattr(LP.time, "time", lambda: self.wall)
+        monkeypatch.setattr(LP, "_awake_seconds", lambda: self.awake)
         monkeypatch.setattr(LP.LatencyProbe, "_pause", lambda p, s: p._active)
 
     def advance(self, seconds):
         self.t += seconds
         self.wall += seconds
+        self.awake += seconds
 
     def sleep(self, seconds):
         """The PC sleeps: wall time and (on Windows) the monotonic tick move, the awake clock does not."""
@@ -518,3 +521,24 @@ def test_review_a_new_router_whose_internet_is_down_is_not_checkable(monkeypatch
     _run(p, net, w, 10)
     assert not [v for _, v in w.widget_state.series(LAT.STAT_ANCHOR_TIMEOUT) if v > 0]
     assert len(w.widget_state.series(LAT.STAT_GW_TIMEOUT)) == 80
+
+
+def test_review_a_slow_cycle_inside_an_outage_is_not_a_sleep(monkeypatch):
+    """Review S5: during a WAN outage a cycle can take far longer than 3 s (the host name's DNS
+    lookup timing out, a stalled WMI fallback). Awake the whole time, so no quiet window: the
+    outage keeps being recorded."""
+    net = _Net(monkeypatch)
+    w = _widget(net)
+    p = LP.LatencyProbe(_INTERNET_ON)
+    _run(p, net, w, 10)
+    net.answering = {GW}
+    _run(p, net, w, 3)
+    _run(p, net, w, 1, cadence=45.0)          # one very slow cycle, awake throughout
+    _run(p, net, w, 10)
+    lost = [v for _, v in w.widget_state.series(LAT.STAT_ANCHOR_TIMEOUT) if v >= 0.5]
+    assert len(lost) == 14, "losses after a slow cycle were dropped as if the PC had slept"
+
+
+def test_the_awake_clock_reads_on_windows():
+    a = LP._awake_seconds()
+    assert isinstance(a, float) and a > 0
