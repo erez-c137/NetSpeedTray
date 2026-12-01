@@ -926,7 +926,10 @@ class NetworkSpeedWidget(QWidget):
                     ws.add_hardware_stat(lat.STAT_ANCHOR_TIMEOUT, float(anchor_loss))
                 # Lost checks in a row, per hop (F7): only while > 0, so the rollups' MAX keeps the
                 # longest run of each minute / hour. A cycle not measured ends the run - a gap is no
-                # evidence that the loss went on.
+                # evidence that the loss went on. The count lives in memory: after a restart it starts
+                # again at 1, so a run interrupted by the restart is two shorter runs (and a minute that
+                # already held lost cycles from before it can read a shorter run) - accepted: the app
+                # off is a gap the readers split on anyway.
                 runs = getattr(self, "_latency_lost_runs", None)
                 if runs is None:
                     runs = self._latency_lost_runs = {}

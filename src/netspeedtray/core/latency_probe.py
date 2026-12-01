@@ -1039,6 +1039,9 @@ class LatencyProbe(QThread):
         self._check_sleep_gap()   # a cycle that spanned a sleep is a wake-up cycle too
         if time.monotonic() < self._quiet_until:
             # The wake-up quiet window: a lossy burst is not measured (a clean one counts as usual).
+            # Storage and the live loss window only: gw_link_lost (computed above) is untouched, so
+            # the pill may say "No connection" while the Wi-Fi reconnects - true right then - while
+            # nothing of it is stored as a drop.
             if gw.lost:
                 gw_excluded = True
                 gw = BurstResult((), 0)

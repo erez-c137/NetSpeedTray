@@ -596,3 +596,15 @@ def test_review_coverage_never_reaches_hours_from_before_the_metric(tmp_path):
         assert first is not None and first.timestamp() >= NOW - 31 * DAY
     finally:
         _close(conns)
+
+
+def test_review_the_lost_run_metric_is_a_count(tmp_path):
+    r, _, conns = _db(tmp_path, [(_mid_minute(3), range(2))])
+    try:
+        units = dict(conns[0].execute(
+            "SELECT name, unit FROM metrics WHERE name IN (?, ?, ?)",
+            (LAT.STAT_GW_LOST_RUN, LAT.STAT_ANCHOR_LOST_RUN, "latency_gw")).fetchall())
+        assert units[LAT.STAT_GW_LOST_RUN] == units[LAT.STAT_ANCHOR_LOST_RUN] == "count"
+        assert units["latency_gw"] == "ms"
+    finally:
+        _close(conns)
