@@ -1944,6 +1944,9 @@ class V8HistoryReader(_ReaderBase):
                 parts = [f"SELECT MIN(h.ts) AS m FROM {t} h WHERE {self._METRIC}" for t in self._HW]
                 era = cur.execute(f"SELECT MIN(m) FROM ({' UNION ALL '.join(parts)})",
                                   (run_stat,) * len(self._HW)).fetchone()[0]
+                # The era starts at the hop's first lost cycle recorded since the upgrade, not at the
+                # upgrade itself (nothing marks that hour): conservative - a hop that never lost a
+                # cycle since keeps raw + minute coverage only, which claims less, never more.
                 if era is not None:
                     k_tiers.append(len(_LOSS_NATIVE_SPANS))
                     era = int(era) // 3600 * 3600

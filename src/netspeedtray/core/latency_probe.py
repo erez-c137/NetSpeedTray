@@ -770,7 +770,10 @@ def _awake_seconds() -> float:
         if _unbiased_clock(ctypes.byref(ticks)):
             return ticks.value / 1e7   # 100 ns units
     except Exception:
-        _unbiased_clock = False
+        pass
+    # Failed (raised, or returned FALSE): latch the fallback for good, so the detector never
+    # compares readings of two different clocks.
+    _unbiased_clock = False
     return time.monotonic()
 
 

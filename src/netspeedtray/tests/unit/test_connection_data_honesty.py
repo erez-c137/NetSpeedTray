@@ -666,3 +666,18 @@ def test_recheck_same_router_back_but_silent_is_still_down(monkeypatch):
     _run(p, net, w, 20)
     out = S.monitor_outages(w.widget_state.series(LAT.STAT_GW_TIMEOUT))
     assert out["count"] == 1 and out["total_down_seconds"] >= 140
+
+
+def test_recheck_a_false_return_from_the_awake_clock_latches_the_fallback(monkeypatch):
+    """QueryUnbiasedInterruptTime returning FALSE (not raising) must not leave the detector
+    alternating between two clocks."""
+    calls = []
+
+    def failing(ptr):
+        calls.append(1)
+        return 0
+    monkeypatch.setattr(LP, "_unbiased_clock", failing)
+    monkeypatch.setattr(LP.time, "monotonic", lambda: 42.0)
+    assert LP._awake_seconds() == 42.0
+    assert LP._awake_seconds() == 42.0
+    assert len(calls) == 1, "the failing clock was asked again after it failed"

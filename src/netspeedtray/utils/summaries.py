@@ -261,7 +261,9 @@ def _loss_runs(rows: Sequence, is_bad, max_gap: Optional[float], raw_cycle: floa
                 seg = None
                 lost = max(0.0, float(down))
                 if run_len is not None and span >= 3600 and raw_cycle > 0:
-                    lost = min(lost, run_len * raw_cycle)   # the known run, not the hour's estimate
+                    # The known run, not the hour's estimate. A LOWER bound: the hour row keeps only
+                    # its longest run, so other lost cycles in that hour add nothing here.
+                    lost = min(lost, run_len * raw_cycle)
                 cur["down"].append([t, t + lost, False, 0])
                 if run_len is not None:   # the recorded run beats the estimate (F7)
                     cur["run_cycles"] = max(cur["run_cycles"], run_len)
