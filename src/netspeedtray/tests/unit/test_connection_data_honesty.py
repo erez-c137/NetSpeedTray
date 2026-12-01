@@ -281,3 +281,150 @@ def test_f6_a_router_that_has_answered_still_records_its_outage(monkeypatch):
     rows = w.widget_state.series(LAT.STAT_GW_TIMEOUT)
     assert [v for _, v in rows] == [0.0] * 5 + [1.0] * 4
     assert S.monitor_outages(rows)["count"] == 1
+
+
+# --- F7 ---------------------------------------------------------------------------------------------
+# A realistic temp DB: the widget's real _on_latency writes through the REAL WriterV8, its real
+# run_maintenance rolls raw -> minute -> hour, V8HistoryReader reads, the Overview's _read_window and
+# the Stats sheet count (the 2026-11-30 outage-reader verification harness, extended past 30 days).
+
+import logging
+import sqlite3
+from datetime import timedelta
+
+from netspeedtray.core.db import schema_v8 as S8
+from netspeedtray.core.db import writer_v8 as W8
+from netspeedtray.core.db.history_reader import V8HistoryReader
+from netspeedtray.tests.unit.v8_twin_fixture import fixed_now
+
+NOW = int(fixed_now().timestamp())
+DAY = 86400
+
+
+def _db(tmp_path, events, with_runs=True):
+    """``events``: [(start_ts, lost_cycle_offsets)] - 10 min of clean cycles either side of each.
+    ``with_runs`` False drops the lost-run rows: history recorded before 2.2.3."""
+    path = tmp_path / "speed_history.db"
+    c = sqlite3.connect(path)
+    S8.create_v8_schema(c)
+    c.execute("INSERT INTO metadata (key, value) VALUES ('db_version', '8')")
+    c.executemany("INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
+                  [(W8.WriterV8.CLOCK_TRUSTED_KEY, str(NOW - 3600)),
+                   (W8.WriterV8.CLOCK_CONTINUOUS_SINCE_KEY, "0")])
+    c.commit()
+    w = W8.WriterV8(c, version="test", poll_ms=1000)
+    w.start_session(NOW - 60 * DAY)
+    clock = [0]
+
+    def add(stat, value, now=None, persist=True):
+        if with_runs or not stat.endswith("_lost_run"):
+            w.add_hw_sample(clock[0], stat, value)
+
+    widget = types.SimpleNamespace(_latency_loss_windows=LP.LatencyLossWindows(),
+                                   widget_state=types.SimpleNamespace(add_hardware_stat=add))
+    for start, lost in sorted(events):
+        lost_ts = {start + 3 * i for i in lost}
+        for t in range(start - 600, start + 3 * (max(lost) + 1) + 600, 3):
+            clock[0] = t
+            bad = t in lost_ts
+            NetworkSpeedWidget._on_latency(widget, LP.LatencySample(
+                gw_ms=None if bad else 3.0, anchor_ms=None if bad else 14.0, gw_timed_out=bad,
+                anchor_timed_out=bad, anchor_enabled=True, gw_sent=4, gw_lost=4 if bad else 0,
+                anchor_sent=4, anchor_lost=4 if bad else 0))
+        assert w.flush(clock[0])
+    w.run_maintenance(NOW)
+    c.commit()
+    rc = sqlite3.connect(path)
+    reader = V8HistoryReader(lambda: rc, lambda: path, logging.getLogger("t"), clock=lambda: NOW)
+    tiers = {t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("hw_raw", "hw_minute", "hw_hour")}
+    return reader, tiers, (c, rc)
+
+
+def _drops(reader, key, public):
+    from netspeedtray.tests.unit.test_overview_outages import _WS
+    from netspeedtray.views.monitor.overview.tab import _read_window
+
+    class _WSAll(_WS):
+        def get_earliest_data_timestamp(self):
+            return datetime.fromtimestamp(NOW - 59 * DAY)
+
+    series = {"down": [], "up": [], "cpu": [], "gpu": [], "ram": []}
+    ev = _read_window(_WSAll(reader), key, datetime.fromtimestamp(NOW), None, series, 1.0, True, None,
+                      public_enabled=public)[2]
+    return ev["count"]
+
+
+def _mid_minute(age_days):
+    return (NOW - int(age_days * DAY)) // 60 * 60 + 21
+
+
+def _close(conns):
+    for x in conns:
+        x.close()
+
+
+@pytest.mark.parametrize("public", [False, True])
+@pytest.mark.parametrize("n", [2, 3])
+def test_f7_a_short_drop_counts_at_3_and_40_days(tmp_path, n, public):
+    r, tiers, conns = _db(tmp_path, [(_mid_minute(3), range(n)), (_mid_minute(40), range(n))])
+    try:
+        assert tiers["hw_raw"] == 0 and tiers["hw_minute"] and tiers["hw_hour"], tiers
+        assert _drops(r, "TIMELINE_WEEK", public) == 1, "3 days old: the minute tier"
+        assert _drops(r, "TIMELINE_MONTH", public) == 1
+        assert _drops(r, "TIMELINE_ALL", public) == 2, "40 days old: the hour tier"
+    finally:
+        _close(conns)
+
+
+def test_f7_a_drop_across_a_minute_boundary_is_one_drop(tmp_path):
+    start = (NOW - 3 * DAY) // 60 * 60 + 57          # cycles at :57 and :00
+    r, _, conns = _db(tmp_path, [(start, range(2))])
+    try:
+        assert _drops(r, "TIMELINE_WEEK", False) == 1
+    finally:
+        _close(conns)
+
+
+def test_f7_isolated_blips_are_not_a_drop_once_the_run_is_known(tmp_path):
+    """4 single lost cycles in one minute, never two in a row: the old estimate (>= 4 lost cycles per
+    minute) called it a drop; the recorded run (1) says it was not."""
+    r, _, conns = _db(tmp_path, [(_mid_minute(3) - 21, (0, 2, 4, 6))])
+    try:
+        assert _drops(r, "TIMELINE_WEEK", False) == 0
+    finally:
+        _close(conns)
+
+
+@pytest.mark.parametrize("n, week, all_", [(2, 0, 0), (3, 0, 0), (5, 1, 1)])
+def test_f7_history_without_the_metric_keeps_587s_rule(tmp_path, n, week, all_):
+    """Rows from before 2.2.3: unchanged - a minute row counts from 4 estimated lost cycles; hour
+    rows never count (the 40-day drop is not seen; the 3-day one only when >= 4 cycles)."""
+    r, _, conns = _db(tmp_path, [(_mid_minute(3), range(n)), (_mid_minute(40), range(n))], with_runs=False)
+    try:
+        assert _drops(r, "TIMELINE_WEEK", False) == week
+        assert _drops(r, "TIMELINE_ALL", False) == all_
+    finally:
+        _close(conns)
+
+
+def test_f7_the_run_metric_is_written_only_while_positive(monkeypatch):
+    net = _Net(monkeypatch, answering=(GW,))
+    w = _widget(net)
+    p = LP.LatencyProbe({})
+    _run(p, net, w, 3)
+    net.answering = set()
+    _run(p, net, w, 3)
+    net.answering = {GW}
+    _run(p, net, w, 2)
+    assert [v for _, v in w.widget_state.series(LAT.STAT_GW_LOST_RUN)] == [1.0, 2.0, 3.0]
+    assert w.widget_state.series(LAT.STAT_ANCHOR_LOST_RUN) == []
+
+
+def test_f7_the_stats_sheet_counts_the_same(tmp_path):
+    from netspeedtray.tests.unit.test_overview_outages import _sheet
+    r, _, conns = _db(tmp_path, [(_mid_minute(40), range(2))])
+    try:
+        out = _sheet(r, datetime.fromtimestamp(NOW - 59 * DAY), datetime.fromtimestamp(NOW))
+        assert out is not None and out["count"] == 1
+    finally:
+        _close(conns)

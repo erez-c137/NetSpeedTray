@@ -924,6 +924,17 @@ class NetworkSpeedWidget(QWidget):
                 anchor_loss = sample.anchor_loss_to_record
                 if anchor_loss is not None:
                     ws.add_hardware_stat(lat.STAT_ANCHOR_TIMEOUT, float(anchor_loss))
+                # Lost checks in a row, per hop (F7): only while > 0, so the rollups' MAX keeps the
+                # longest run of each minute / hour. A cycle not measured ends the run - a gap is no
+                # evidence that the loss went on.
+                runs = getattr(self, "_latency_lost_runs", None)
+                if runs is None:
+                    runs = self._latency_lost_runs = {}
+                for stat, loss in ((lat.STAT_GW_TIMEOUT, gw_loss), (lat.STAT_ANCHOR_TIMEOUT, anchor_loss)):
+                    n = runs.get(stat, 0) + 1 if loss is not None and loss >= lat.OUTAGE_LOST_FRACTION else 0
+                    runs[stat] = n
+                    if n:
+                        ws.add_hardware_stat(lat.LOST_RUN_FOR[stat], float(n))
             except Exception:
                 pass
 
@@ -1001,6 +1012,7 @@ class NetworkSpeedWidget(QWidget):
         self.latency_headline_ms = None
         self.latency_link_lost = False
         self._latency_loss_windows = LatencyLossWindows()
+        self._latency_lost_runs = {}
 
     def apply_metrics_endpoint(self) -> None:
         """Start / stop / move the local metrics endpoint to match the config (2.2 scope B). Called at

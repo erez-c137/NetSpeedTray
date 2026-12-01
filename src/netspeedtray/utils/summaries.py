@@ -200,12 +200,14 @@ def _seconds_between(a, b) -> float:
 
 
 def _row(r) -> tuple:
-    """(ts, value, down, span) from a (ts, value) pair or a 4-field loss row (history_reader.LossRow):
-    ``down`` = a rollup bin's estimated lost seconds (None for a raw row / pair), ``span`` = the
-    seconds the row stands for (0 for a pair)."""
+    """(ts, value, down, span, run) from a (ts, value) pair or a 4/5-field loss row
+    (history_reader.LossRow): ``down`` = a rollup bin's estimated lost seconds (None for a raw row /
+    pair), ``span`` = the seconds the row stands for (0 for a pair), ``run`` = a rollup bin's longest
+    run of lost cycles (the lost-run metric, F7; None when the row has none)."""
     if len(r) >= 4:
-        return r[0], r[1], r[2], int(r[3] or 0)
-    return r[0], r[1], None, 0
+        run = r[4] if len(r) >= 5 else None
+        return r[0], r[1], r[2], int(r[3] or 0), (None if run is None else float(run))
+    return r[0], r[1], None, 0, None
 
 
 def _loss_runs(rows: Sequence, is_bad, max_gap: Optional[float], raw_cycle: float) -> List[dict]:
@@ -218,10 +220,12 @@ def _loss_runs(rows: Sequence, is_bad, max_gap: Optional[float], raw_cycle: floa
     reads the same 3 s raw as rolled up); a rollup bin adds its estimated lost seconds from the bin's
     start (where in the bin is unknown) - never the bin's length.
 
-    ``raw_cycles`` / ``rollup_cycles``: the run's longest stretch of lost cycles we can see - a raw
-    segment's consecutive bad rows, and one rollup row's estimated lost cycles (its down /
-    ``raw_cycle``; 0 when ``raw_cycle`` is 0). A rollup cannot tell whether its cycles were
-    consecutive - its count is the closest honest proxy, judged against its own, stricter bar.
+    ``raw_cycles`` / ``rollup_cycles`` / ``run_cycles``: the run's longest stretch of lost cycles we
+    can see - a raw segment's consecutive bad rows; a rollup row's recorded lost run (``run_cycles``,
+    F7: exact, judged like raw cycles); and, for a rollup row recorded without one, its estimated
+    lost cycles (its down / ``raw_cycle``; 0 when ``raw_cycle`` is 0) - such a row cannot tell
+    whether its cycles were consecutive, so that count is the closest honest proxy, judged against
+    its own, stricter bar.
     Segments are never added up: two blips in adjacent minutes, or one rolled-up and one raw cycle
     either side of the tier boundary, are not one longer outage."""
     runs: List[dict] = []
@@ -229,7 +233,7 @@ def _loss_runs(rows: Sequence, is_bad, max_gap: Optional[float], raw_cycle: floa
     seg = None    # the open raw segment [from, to]
     prev = None   # (epoch ts, span)
     for r in rows:
-        ts, v, down, span = _row(r)
+        ts, v, down, span, run_len = _row(r)
         t = _epoch(ts)
         if cur is not None and max_gap is not None and prev is not None and t - prev[0] > prev[1] + max_gap:
             runs.append(cur)
@@ -237,7 +241,7 @@ def _loss_runs(rows: Sequence, is_bad, max_gap: Optional[float], raw_cycle: floa
         if bool(is_bad(v)):
             if cur is None:
                 cur = {"start": ts, "end": ts, "end_span": span, "down": [], "raw_cycles": 0.0,
-                       "rollup_cycles": 0.0}
+                       "rollup_cycles": 0.0, "run_cycles": 0.0}
             cur["end"], cur["end_span"] = ts, span
             if down is None:
                 if seg is None:
@@ -250,7 +254,11 @@ def _loss_runs(rows: Sequence, is_bad, max_gap: Optional[float], raw_cycle: floa
                 seg = None
                 lost = max(0.0, float(down))
                 cur["down"].append([t, t + lost, False, 0])
-                cur["rollup_cycles"] = max(cur["rollup_cycles"], lost / raw_cycle if raw_cycle > 0 else 0.0)
+                if run_len is not None:   # the recorded run beats the estimate (F7)
+                    cur["run_cycles"] = max(cur["run_cycles"], run_len)
+                else:
+                    cur["rollup_cycles"] = max(cur["rollup_cycles"],
+                                               lost / raw_cycle if raw_cycle > 0 else 0.0)
         elif cur is not None:
             runs.append(cur)
             cur = seg = None
@@ -290,7 +298,9 @@ def outage_summary(timeout_rows: Sequence, *more_series: Sequence, max_gap: Opti
     (``_loss_runs``) - for the Monitor 2 raw (``OUTAGE_MIN_CYCLES``: a single lost 3 s cycle is a
     blip, not an outage) and 4 per minute row (``OUTAGE_MIN_ROLLUP_CYCLES``: >= 12 s of the minute
     lost - where two consecutive raw cycles more likely than not were among them; a minute row
-    cannot say). So a rollup's verdict can differ from the raw tier's for the same event. Runs below
+    cannot say). A rollup row that carries its recorded lost run (``LossRow.run``, 2.2.3 F7) is
+    judged by that run against ``min_cycles`` instead - the raw rule, at any tier. So a rollup's
+    verdict can differ from the raw tier's for the same event only for rows without one. Runs below
     the bar are dropped BEFORE hops are merged, so they never count, add downtime, or bridge two
     drops; an outage seen on both hops counts when either hop's run reaches the bar (the same lost
     cycle on both hops is one cycle, not two). 0 (the default) keeps every run, as before."""
@@ -302,6 +312,7 @@ def outage_summary(timeout_rows: Sequence, *more_series: Sequence, max_gap: Opti
     for hop, series in enumerate((timeout_rows,) + tuple(more_series)):
         for run in _loss_runs(series, bad, max_gap, raw_cycle):
             if (run["raw_cycles"] + 1e-9 >= min_cycles
+                    or (run["run_cycles"] > 0 and run["run_cycles"] + 1e-9 >= min_cycles)
                     or (run["rollup_cycles"] > 0 and run["rollup_cycles"] + 1e-9 >= min_rollup)):
                 tagged.append((hop, run))
     tagged.sort(key=lambda t: _epoch(t[1]["start"]))
