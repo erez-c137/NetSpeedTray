@@ -192,6 +192,12 @@ Metrics recorded, by `metrics.name` (`entity = ''` unless noted):
 The probe runs every 3 seconds: a burst of 4 pings, 100 ms apart, to your router - about 1.3 packets
 a second of ~80 bytes - and the same to the public anchor only while that probe is on.
 
+Since 2.2.3 a `*_timeout` row is written only for a cycle that measured its hop. **No row** (a gap,
+read as "not checked" - never as healthy and never as a drop) while there is no route (nothing was
+sent), for a hop that has not answered once since the network last changed (an ICMP-silent router, a
+network that blocks outbound ping), and for a burst that lost echoes in the 20 s after a resume from
+sleep (the Wi-Fi reconnecting). Earlier versions wrote 0 for the first case and 1 for the others.
+
 Because this table is generic, **adding a new metric needs no schema change**.
 
 The hardware rows are written only for metrics you monitor in Settings → Hardware, and only while

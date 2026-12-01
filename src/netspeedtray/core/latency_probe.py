@@ -100,6 +100,14 @@ class LatencySample:
     # (rc.2 VM session: a pulled cable left "Router: Good" up for ~2 min, then blank). A router that
     # has never answered ICMP proves nothing, so its silence never sets this.
     gw_link_lost: bool = False
+    # The hop has answered at least once since the network last changed (the gateway: since it
+    # became the gateway; the anchor: since the gateway last changed, for this host). A hop that has
+    # not proves nothing by its silence - an ICMP-silent router, a network that blocks outbound
+    # ping - so its loss is not persisted: "can't check", never a drop (2.2.3 F6). The live window
+    # still sees it (attribute_loss reads LOSS_UNKNOWN for a silent gateway). Default True: the
+    # single-echo / hand-built shape of older callers.
+    gw_answered: bool = True
+    anchor_answered: bool = True
 
     def __post_init__(self) -> None:
         if self.gw_sent is None:
@@ -127,14 +135,15 @@ class LatencySample:
         and no row may be written. Nothing sent (no route / no gateway known) is not "0 % loss":
         a router outage that removes the default route used to persist 0.0 every 3 s, so history
         read healthy while the live pill said "No connection" (2.2.3 F5)."""
-        if self.gw_excluded or not self.gw_sent:
+        if self.gw_excluded or not self.gw_sent or not self.gw_answered:
             return None
         return self.gw_loss_fraction
 
     @property
     def anchor_loss_to_record(self) -> Optional[float]:
-        """The anchor's loss fraction to persist, or None (not part of this cycle / nothing sent)."""
-        if not self.anchor_enabled or not self.anchor_sent:
+        """The anchor's loss fraction to persist, or None (not part of this cycle / nothing sent /
+        never answered since the network changed - F6)."""
+        if not self.anchor_enabled or not self.anchor_sent or not self.anchor_answered:
             return None
         return self.anchor_loss_fraction
 
@@ -983,7 +992,9 @@ class LatencyProbe(QThread):
             anchor_enabled=anchor_enabled, anchor_skipped=anchor_skipped,
             gw_sent=gw.sent, gw_lost=gw.lost,
             anchor_sent=anchor.sent if anchor else 0, anchor_lost=anchor.lost if anchor else 0,
-            gw_excluded=gw_excluded, gw_link_lost=gw_link_lost)
+            gw_excluded=gw_excluded, gw_link_lost=gw_link_lost,
+            gw_answered=self._gw_cycles_since_reply is not None,
+            anchor_answered=self._anchor_answered_host == host)
 
     def _log_cycle_error(self, e: BaseException) -> None:
         """A failing cycle is never silent: WARNING (with the traceback) the first time, then DEBUG at

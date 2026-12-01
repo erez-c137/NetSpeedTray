@@ -231,3 +231,53 @@ def test_f4_a_long_reconnect_without_a_route_counts_no_drop(monkeypatch):
     _settle(p, net, w)
     rows = w.widget_state.series(LAT.STAT_ANCHOR_TIMEOUT)
     assert not [v for _, v in rows if v > 0]
+
+
+# --- F6 ---------------------------------------------------------------------------------------------
+
+def test_f6_an_icmp_silent_router_is_never_a_drop(monkeypatch):
+    """Mesh nodes / some ISP boxes never answer ping: 5 minutes of their silence stored nothing
+    (before: 1.0 every cycle = one endless drop in history)."""
+    net = _Net(monkeypatch, answering=())
+    w = _widget(net)
+    samples = _run(LP.LatencyProbe({}), net, w, 100)
+    assert all(s.gw_sent == 4 and s.gw_lost == 4 for s in samples), "still probed - only not stored"
+    rows = w.widget_state.series(LAT.STAT_GW_TIMEOUT)
+    assert rows == []
+    assert S.monitor_outages(rows)["count"] == 0
+
+
+def test_f6_a_network_that_blocks_outbound_ping_is_not_an_internet_outage(monkeypatch):
+    net = _Net(monkeypatch, answering=(GW,))
+    w = _widget(net)
+    _run(LP.LatencyProbe(_INTERNET_ON), net, w, 100)
+    assert w.widget_state.series(LAT.STAT_ANCHOR_TIMEOUT) == []
+    assert [v for _, v in w.widget_state.series(LAT.STAT_GW_TIMEOUT)] == [0.0] * 100
+
+
+def test_f6_the_gate_reopens_per_network_and_per_host(monkeypatch):
+    """Answered on the old network / old host proves nothing about the new one."""
+    net = _Net(monkeypatch)
+    w = _widget(net)
+    cfg = dict(_INTERNET_ON)
+    p = LP.LatencyProbe(cfg)
+    _run(p, net, w, 5)
+    net.gateway, net.answering = "10.0.0.1", set()     # moved to a network where nothing answers
+    _run(p, net, w, 30)
+    net.gateway, net.answering = GW, {GW}              # back home; the user picks a blocked host
+    cfg["latency_public_host"] = "9.9.9.9"
+    _run(p, net, w, 30)
+    for stat in (LAT.STAT_GW_TIMEOUT, LAT.STAT_ANCHOR_TIMEOUT):
+        assert not [v for _, v in w.widget_state.series(stat) if v > 0], stat
+
+
+def test_f6_a_router_that_has_answered_still_records_its_outage(monkeypatch):
+    net = _Net(monkeypatch, answering=(GW,))
+    w = _widget(net)
+    p = LP.LatencyProbe({})
+    _run(p, net, w, 5)
+    net.answering = set()
+    _run(p, net, w, 4)
+    rows = w.widget_state.series(LAT.STAT_GW_TIMEOUT)
+    assert [v for _, v in rows] == [0.0] * 5 + [1.0] * 4
+    assert S.monitor_outages(rows)["count"] == 1
