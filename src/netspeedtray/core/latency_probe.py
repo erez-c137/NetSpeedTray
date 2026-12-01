@@ -121,6 +121,23 @@ class LatencySample:
     def anchor_loss_fraction(self) -> float:
         return self.anchor_lost / self.anchor_sent if self.anchor_sent else 0.0
 
+    @property
+    def gw_loss_to_record(self) -> Optional[float]:
+        """The gateway loss fraction to PERSIST for this cycle, or None = the gateway was not measured
+        and no row may be written. Nothing sent (no route / no gateway known) is not "0 % loss":
+        a router outage that removes the default route used to persist 0.0 every 3 s, so history
+        read healthy while the live pill said "No connection" (2.2.3 F5)."""
+        if self.gw_excluded or not self.gw_sent:
+            return None
+        return self.gw_loss_fraction
+
+    @property
+    def anchor_loss_to_record(self) -> Optional[float]:
+        """The anchor's loss fraction to persist, or None (not part of this cycle / nothing sent)."""
+        if not self.anchor_enabled or not self.anchor_sent:
+            return None
+        return self.anchor_loss_fraction
+
 
 def headline_hop(anchor_enabled: bool) -> str:
     """The hop a single headline figure describes: the internet anchor when the user opted into the
@@ -192,7 +209,7 @@ class LatencyLossWindows:
             return None
         sent = sum(s for s, _, _ in window)
         if sent <= 0:
-            return 0.0   # no gateway known for the whole window: nothing was lost (as before bursts)
+            return None   # nothing sent for the whole window (no route): unknown, never "0 % loss"
         return round(sum(lost for _, lost, _ in window) / sent * 100.0, 1)
 
     @staticmethod

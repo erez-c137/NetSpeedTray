@@ -916,10 +916,14 @@ class NetworkSpeedWidget(QWidget):
                 # The loss series: lost / sent of this cycle's burst (0, .25, .5, .75, 1). Old 0/1 rows
                 # (one echo per cycle) mean the same thing - the share of that cycle's probes lost - so
                 # every reader (rollup AVG, outage_summary's >= 0.5, the exporter) takes both unchanged.
-                if not getattr(sample, "gw_excluded", False):   # gateway changed mid-cycle: not measured
-                    ws.add_hardware_stat(lat.STAT_GW_TIMEOUT, float(sample.gw_loss_fraction))
-                if sample.anchor_enabled:
-                    ws.add_hardware_stat(lat.STAT_ANCHOR_TIMEOUT, float(sample.anchor_loss_fraction))
+                # A hop that was not measured this cycle (None: nothing sent - no route - or the
+                # gateway changed mid-cycle) writes NO row: a gap reads "not checked", never healthy.
+                gw_loss = sample.gw_loss_to_record
+                if gw_loss is not None:
+                    ws.add_hardware_stat(lat.STAT_GW_TIMEOUT, float(gw_loss))
+                anchor_loss = sample.anchor_loss_to_record
+                if anchor_loss is not None:
+                    ws.add_hardware_stat(lat.STAT_ANCHOR_TIMEOUT, float(anchor_loss))
             except Exception:
                 pass
 
