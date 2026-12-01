@@ -6,6 +6,7 @@ application to react to events like foreground window changes without polling.
 """
 
 import logging
+import functools
 import threading
 import ctypes
 from ctypes import wintypes, windll, byref
@@ -68,6 +69,39 @@ _PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, 
 _PostThreadMessageW.restype = wintypes.BOOL
 
 
+class _HookLife:
+    """The part of a hook's state its native callback and its owner's ``destroyed`` handler share.
+
+    Plain Python, never Qt: it stays valid after the QObject's C++ side is gone, so the hook thread
+    can always ask "may I still touch Qt?" without touching a possibly deleted object. ``lock`` makes
+    that question and the emit that follows one step - the GUI thread takes the same lock before it
+    marks the QObject dead, so it can never be destroyed between the check and the emit."""
+
+    __slots__ = ("lock", "qt_alive", "stop_requested", "thread_id")
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.qt_alive = True
+        self.stop_requested = False
+        self.thread_id: Optional[int] = None
+
+
+def _on_hook_qobject_destroyed(life: _HookLife, *_args) -> None:
+    """``destroyed`` of the hook's QObject (its parent was deleted, sip.delete, or GC): never call
+    into it again, and stop the thread - a hook must not outlive its owner. Runs on the GUI thread;
+    holds only ``life``, never the hook (a closure over the hook would keep it alive and could run
+    after its wrapper is gone)."""
+    with life.lock:
+        life.qt_alive = False
+        already_stopping = life.stop_requested
+        life.stop_requested = True
+        # Read under the lock: run() clears it (under the same lock) as the thread ends, so a
+        # WM_QUIT can never reach a recycled thread id.
+        tid = life.thread_id
+        if tid is not None and not already_stopping:
+            _PostThreadMessageW(tid, _WM_QUIT, 0, 0)
+
+
 class WinEventHook(QObject, threading.Thread):
     """
     Listens for a specific WinEvent in a separate thread and emits signals.
@@ -101,11 +135,9 @@ class WinEventHook(QObject, threading.Thread):
         threading.Thread.__init__(self)
         self.daemon = True
         self._hook = None
-        self._thread_id = None
         self._is_running = False
-        # Set by stop(); checked by run() before and after it installs the hook, so a stop()
-        # that lands while the thread is still starting can never be lost.
-        self._stop_requested = False
+        # Shared with the hook thread's callback and with the destroyed handler below (see _HookLife).
+        self._life = _HookLife()
         # Set by run() once the hook + message queue exist (or it gave up): stop() waits on it.
         self._ready = threading.Event()
         self._flags = WINEVENT_OUTOFCONTEXT | (WINEVENT_SKIPOWNPROCESS if skip_own_process else 0)
@@ -126,6 +158,27 @@ class WinEventHook(QObject, threading.Thread):
 
         # Connect the internal signal to the main-thread handler slot
         self._internal_event_received.connect(self._handle_event_on_main_thread)
+        # A hook never outlives its QObject: when Qt destroys it (its parent went, or sip.delete),
+        # the thread stops and the callback stops emitting. functools.partial over the plain _life
+        # record, not a bound method: it must run after this wrapper's C++ side is gone.
+        self.destroyed.connect(functools.partial(_on_hook_qobject_destroyed, self._life))
+
+    # Kept as attributes for callers and tests that read or set them; both live in _life.
+    @property
+    def _stop_requested(self) -> bool:
+        return self._life.stop_requested
+
+    @_stop_requested.setter
+    def _stop_requested(self, value: bool) -> None:
+        self._life.stop_requested = bool(value)
+
+    @property
+    def _thread_id(self) -> Optional[int]:
+        return self._life.thread_id
+
+    @_thread_id.setter
+    def _thread_id(self, value: Optional[int]) -> None:
+        self._life.thread_id = value
 
     def run(self):
         """The main loop for the hook thread."""
@@ -133,6 +186,8 @@ class WinEventHook(QObject, threading.Thread):
             self._run_hook()
         finally:
             self._is_running = False
+            with self._life.lock:
+                self._life.thread_id = None   # gone: nothing may post to this id any more
             self._ready.set()   # never leave stop() waiting
 
     def _run_hook(self):
@@ -141,15 +196,25 @@ class WinEventHook(QObject, threading.Thread):
         if self.hwnd_to_watch != 0:
             try:
                 thread_id, process_id = win32process.GetWindowThreadProcessId(self.hwnd_to_watch)
-                if self.process_scope:
-                    thread_id = 0
             except Exception as e:
                 logger.error(f"Could not get process/thread for HWND {self.hwnd_to_watch}: {e}")
                 return
+            if not thread_id:
+                # The window does not exist (any more - e.g. Explorer restarted). pywin32 does not
+                # raise here: it returns thread 0 and an UNINITIALISED process id, so hooking on would
+                # watch a random process - or, when that garbage is 0, every process on the desktop.
+                logger.warning("HWND %s is not a window; not hooking event %s.",
+                               self.hwnd_to_watch, self.event_to_watch)
+                return
+            if self.process_scope:
+                thread_id = 0
         if self._stop_requested:
             return
+        # A local reference to the ctypes thunk for as long as the hook can call it (until
+        # UnhookWinEvent below has returned), whatever happens to this object's attributes.
+        c_callback = self.c_callback
         self._hook = _SetWinEventHook(
-            self.event_to_watch, self.event_to_watch, None, self.c_callback,
+            self.event_to_watch, self.event_to_watch, None, c_callback,
             process_id, thread_id, self._flags
         )
         if not self._hook:
@@ -171,6 +236,7 @@ class WinEventHook(QObject, threading.Thread):
         finally:
             _UnhookWinEvent(self._hook)
             self._hook = None
+            del c_callback
             logger.debug("WinEventHook stopped and unhooked for event %s.", self.event_to_watch)
 
     def callback(self, hWinEventHook, event, hwnd, idObject, idChild, dwEventThread, dwmsEventTime):
@@ -190,7 +256,16 @@ class WinEventHook(QObject, threading.Thread):
                     return
             elif (hwnd or 0) != flt:
                 return
-        self._internal_event_received.emit(hwnd or 0)
+        life = self._life
+        with life.lock:
+            # The QObject may have been destroyed (or the hook stopped) since the event was queued
+            # to this thread: never emit through a deleted object.
+            if not life.qt_alive or life.stop_requested:
+                return
+            try:
+                self._internal_event_received.emit(hwnd or 0)
+            except RuntimeError:
+                life.qt_alive = False   # deleted behind our back (cannot happen with the lock; belt)
 
     def set_source_hwnd_filter(self, hwnds: Optional[Union[int, FrozenSet[int]]]) -> None:
         """Replace the source filter while the hook runs (one attribute store, read by the hook
@@ -220,14 +295,23 @@ class WinEventHook(QObject, threading.Thread):
         thread was started but has not finished installing the hook yet, this waits (bounded)
         for it, so a start() followed at once by stop() still unhooks - leaking a system-wide
         hook would keep a thread and a cross-process event stream alive for the whole session.
+        Idempotent, and safe from any thread and after the QObject's C++ side was destroyed.
         """
-        self._stop_requested = True
-        if self._debounced_timer.isActive():
-            self._debounced_timer.stop()
+        life = self._life
+        life.stop_requested = True
+        # The debounce timer lives on the GUI thread; only touch it there (and only while it exists).
+        if threading.current_thread() is threading.main_thread():
+            try:
+                if self._debounced_timer.isActive():
+                    self._debounced_timer.stop()
+            except RuntimeError:
+                pass   # already destroyed
         if self.ident is None:
             return   # never started: nothing to unhook
-        if self._thread_id is None:
+        if self.ident == threading.get_ident():
+            return   # called on the hook thread itself (from a slot): the loop checks the flag
+        if life.thread_id is None:
             self._ready.wait(_THREAD_READY_TIMEOUT_S)
-        if self._thread_id is not None and self.is_alive():
-            _PostThreadMessageW(self._thread_id, _WM_QUIT, 0, 0)
+        if life.thread_id is not None and self.is_alive():
+            _PostThreadMessageW(life.thread_id, _WM_QUIT, 0, 0)
         self._is_running = False

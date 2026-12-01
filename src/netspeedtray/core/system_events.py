@@ -92,6 +92,19 @@ class _ImmersiveColorSetFilter(QAbstractNativeEventFilter):
         return False, 0
 
 
+def _retire_hook(hook) -> None:
+    """Stop a replaced hook and let Qt delete it (it is this handler's child: left alone, every
+    Explorer restart would add one dead hook QObject until exit)."""
+    try:
+        hook.stop()
+    except Exception:
+        pass
+    try:
+        hook.deleteLater()
+    except Exception:
+        pass
+
+
 class SystemEventHandler(QObject):
     """
     Manages system-wide events and taskbar validity monitoring.
@@ -197,8 +210,13 @@ class SystemEventHandler(QObject):
     def _setup_hooks(self) -> None:
         """Initializes and starts WinEventHooks."""
         try:
-            # 1. Foreground hook
-            self.foreground_hook = WinEventHook(EVENT_SYSTEM_FOREGROUND, debounce_ms=250)
+            # 1. Foreground hook (an Explorer restart re-runs start(): retire the previous one)
+            if self.foreground_hook is not None:
+                _retire_hook(self.foreground_hook)
+                self.foreground_hook = None
+            # parent=self on every hook: a hook stops with its QObject (WinEventHook), so it can never
+            # outlive this handler - e.g. when the widget is destroyed without cleanup().
+            self.foreground_hook = WinEventHook(EVENT_SYSTEM_FOREGROUND, debounce_ms=250, parent=self)
             self.foreground_hook.event_triggered.connect(self._on_foreground_change_immediate)
             self.foreground_hook.event_triggered_debounced.connect(self.foreground_app_changed)
             self.foreground_hook.start()
@@ -233,11 +251,8 @@ class SystemEventHandler(QObject):
             return False
         # Replace any prior (possibly stale or system-wide) hook before re-attaching.
         if self.movesize_hook is not None:
-            try:
-                self.movesize_hook.stop()
-            except Exception:
-                pass
-        self.movesize_hook = WinEventHook(EVENT_SYSTEM_MOVESIZEEND, hwnd_to_watch=hwnd)
+            _retire_hook(self.movesize_hook)
+        self.movesize_hook = WinEventHook(EVENT_SYSTEM_MOVESIZEEND, hwnd_to_watch=hwnd, parent=self)
         self.movesize_hook.event_triggered.connect(self._on_taskbar_moved_or_sized)
         self.movesize_hook.start()
         self.logger.debug("Move/size hook attached to taskbar HWND %s.", hwnd)
@@ -247,10 +262,7 @@ class SystemEventHandler(QObject):
         """(Re)create the desktop EVENT_OBJECT_REORDER hook. A failure only costs speed: the
         widget's 1 s safety-net tick still catches a burial."""
         if self.reorder_hook is not None:
-            try:
-                self.reorder_hook.stop()
-            except Exception:
-                pass
+            _retire_hook(self.reorder_hook)
             self.reorder_hook = None
         try:
             desktop = int(win32gui.GetDesktopWindow() or 0)
@@ -259,7 +271,7 @@ class SystemEventHandler(QObject):
             # skip_own_process: our own re-seat echoes back as a reorder; dropping it saves a
             # pointless check (anything our own UI does is still caught by the 1 s tick).
             self.reorder_hook = WinEventHook(EVENT_OBJECT_REORDER, source_hwnd_filter=desktop,
-                                             skip_own_process=True)
+                                             skip_own_process=True, parent=self)
             self.reorder_hook.event_triggered.connect(self._on_zorder_event)
             self.reorder_hook.start()
         except Exception as e:
