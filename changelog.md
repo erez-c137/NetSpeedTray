@@ -75,7 +75,7 @@ ALSO
 
 ---
 
-## [2.2.2] - December 7, 2026
+## [2.2.2] - December 4, 2026
 
 The "discoverable" release: NetSpeedTray teaches itself in the first minute, opening it from Start
 shows a small panel instead of nothing, and notices that used to say "go to Settings" now take you
