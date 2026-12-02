@@ -77,6 +77,7 @@
     "GPU_ON_TASKBAR_MARKER": "בשורת המשימות",
     "GPU_IDLE_LABEL": "במנוחה",
     "GPU_IDLE_TOOLTIP": "הטמפרטורה וההספק אינם נקראים בזמן שה-GPU הזה במנוחה, כדי שיוכל לעבור למצב שינה.",
+    "GPU_SOURCE_WINDOWS_NOTE": "מהמונה של Windows - עשוי להציג פחות מדי כשתזמון GPU מואץ חומרה מופעל.",
     "TEMPERATURE_UNIT_LABEL": "יחידת טמפרטורה",
     "TEMPERATURE_UNIT_CELSIUS": "צלזיוס (°C)",
     "TEMPERATURE_UNIT_FAHRENHEIT": "פרנהייט (°F)",

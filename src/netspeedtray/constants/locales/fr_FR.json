@@ -77,6 +77,7 @@
     "GPU_ON_TASKBAR_MARKER": "sur la barre",
     "GPU_IDLE_LABEL": "Inactif",
     "GPU_IDLE_TOOLTIP": "La température et la puissance ne sont pas lues tant que ce GPU est inactif, afin qu'il puisse se mettre en veille.",
+    "GPU_SOURCE_WINDOWS_NOTE": "Compteur de Windows - peut sous-estimer quand la planification GPU à accélération matérielle est activée.",
     "TEMPERATURE_UNIT_LABEL": "Unité de température",
     "TEMPERATURE_UNIT_CELSIUS": "Celsius (°C)",
     "TEMPERATURE_UNIT_FAHRENHEIT": "Fahrenheit (°F)",

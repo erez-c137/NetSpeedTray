@@ -77,6 +77,7 @@
     "GPU_ON_TASKBAR_MARKER": "a tálcán",
     "GPU_IDLE_LABEL": "Tétlen",
     "GPU_IDLE_TOOLTIP": "A GPU tétlen állapotában a program nem olvassa ki a hőmérséklet- és teljesítményadatokat, így a GPU alvó állapotba léphet.",
+    "GPU_SOURCE_WINDOWS_NOTE": "A Windows számlálójából - alacsonyabbat mutathat, amíg a hardveresen gyorsított GPU-ütemezés be van kapcsolva.",
     "TEMPERATURE_UNIT_LABEL": "Hőmérséklet mértékegysége",
     "TEMPERATURE_UNIT_CELSIUS": "Celsius (°C)",
     "TEMPERATURE_UNIT_FAHRENHEIT": "Fahrenheit (°F)",

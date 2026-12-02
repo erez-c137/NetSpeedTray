@@ -77,6 +77,7 @@
     "GPU_ON_TASKBAR_MARKER": "টাস্কবারে",
     "GPU_IDLE_LABEL": "নিষ্ক্রিয়",
     "GPU_IDLE_TOOLTIP": "জিপিইউ নিষ্ক্রিয় থাকলে সেটিকে স্লিপে যেতে দেওয়ার জন্য এর তাপমাত্রা ও পাওয়ার মাপা হয় না।",
+    "GPU_SOURCE_WINDOWS_NOTE": "Windows-এর কাউন্টার থেকে - হার্ডওয়্যার-অ্যাক্সিলারেটেড জিপিইউ শিডিউলিং চালু থাকলে কম দেখাতে পারে।",
     "TEMPERATURE_UNIT_LABEL": "তাপমাত্রার একক",
     "TEMPERATURE_UNIT_CELSIUS": "সেলসিয়াস (°C)",
     "TEMPERATURE_UNIT_FAHRENHEIT": "ফারেনহাইট (°F)",

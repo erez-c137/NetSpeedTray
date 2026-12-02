@@ -77,6 +77,7 @@
     "GPU_ON_TASKBAR_MARKER": "na pasku zadań",
     "GPU_IDLE_LABEL": "Bezczynny",
     "GPU_IDLE_TOOLTIP": "Temperatura i pobór mocy nie są odczytywane, gdy ten procesor graficzny jest bezczynny, aby mógł przejść w uśpienie.",
+    "GPU_SOURCE_WINDOWS_NOTE": "Z licznika Windows - może zaniżać, gdy planowanie procesora GPU z akceleracją sprzętową jest włączone.",
     "TEMPERATURE_UNIT_LABEL": "Jednostka temperatury",
     "TEMPERATURE_UNIT_CELSIUS": "Celsjusz (°C)",
     "TEMPERATURE_UNIT_FAHRENHEIT": "Fahrenheit (°F)",

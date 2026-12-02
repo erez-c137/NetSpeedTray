@@ -77,6 +77,7 @@
     "GPU_ON_TASKBAR_MARKER": "タスクバーに表示",
     "GPU_IDLE_LABEL": "アイドル",
     "GPU_IDLE_TOOLTIP": "このGPUがアイドル中は、スリープできるよう温度と電力を読み取りません。",
+    "GPU_SOURCE_WINDOWS_NOTE": "Windows のカウンターの値です。ハードウェア アクセラレータによる GPU スケジューリングがオンの間は低く表示されることがあります。",
     "TEMPERATURE_UNIT_LABEL": "温度の単位",
     "TEMPERATURE_UNIT_CELSIUS": "摂氏 (°C)",
     "TEMPERATURE_UNIT_FAHRENHEIT": "華氏 (°F)",

@@ -77,6 +77,7 @@
     "GPU_ON_TASKBAR_MARKER": "v opravilni vrstici",
     "GPU_IDLE_LABEL": "Nedejaven",
     "GPU_IDLE_TOOLTIP": "Temperatura in moč se ne berejo, dokler je ta GPU nedejaven, da lahko preide v stanje spanja.",
+    "GPU_SOURCE_WINDOWS_NOTE": "Iz števca sistema Windows - lahko kaže premalo, ko je vklopljeno strojno pospešeno razporejanje GPE.",
     "TEMPERATURE_UNIT_LABEL": "Enota temperature",
     "TEMPERATURE_UNIT_CELSIUS": "Celzij (°C)",
     "TEMPERATURE_UNIT_FAHRENHEIT": "Fahrenheit (°F)",

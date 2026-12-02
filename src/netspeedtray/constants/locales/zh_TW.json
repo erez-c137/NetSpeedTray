@@ -77,6 +77,7 @@
     "GPU_ON_TASKBAR_MARKER": "工作列顯示",
     "GPU_IDLE_LABEL": "閒置",
     "GPU_IDLE_TOOLTIP": "此 GPU 閒置時不讀取溫度與功耗，讓它可以進入睡眠。",
+    "GPU_SOURCE_WINDOWS_NOTE": "來自 Windows 計數器 - 開啟硬體加速 GPU 排程時讀數可能偏低。",
     "TEMPERATURE_UNIT_LABEL": "溫度單位",
     "TEMPERATURE_UNIT_CELSIUS": "攝氏 (°C)",
     "TEMPERATURE_UNIT_FAHRENHEIT": "華氏 (°F)",

@@ -77,6 +77,7 @@
     "GPU_ON_TASKBAR_MARKER": "on taskbar",
     "GPU_IDLE_LABEL": "Idle",
     "GPU_IDLE_TOOLTIP": "Temperature and power aren't read while this GPU is idle, so it can sleep.",
+    "GPU_SOURCE_WINDOWS_NOTE": "From Windows' counter - can read low while hardware-accelerated GPU scheduling is on.",
     "TEMPERATURE_UNIT_LABEL": "Temperature unit",
     "TEMPERATURE_UNIT_CELSIUS": "Celsius (°C)",
     "TEMPERATURE_UNIT_FAHRENHEIT": "Fahrenheit (°F)",

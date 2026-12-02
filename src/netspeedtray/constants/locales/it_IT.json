@@ -77,6 +77,7 @@
     "GPU_ON_TASKBAR_MARKER": "sulla barra",
     "GPU_IDLE_LABEL": "Inattiva",
     "GPU_IDLE_TOOLTIP": "Temperatura e potenza non vengono lette mentre questa GPU è inattiva, così può andare in sospensione.",
+    "GPU_SOURCE_WINDOWS_NOTE": "Dal contatore di Windows - può indicare valori bassi mentre la pianificazione GPU con accelerazione hardware è attiva.",
     "TEMPERATURE_UNIT_LABEL": "Unità di temperatura",
     "TEMPERATURE_UNIT_CELSIUS": "Celsius (°C)",
     "TEMPERATURE_UNIT_FAHRENHEIT": "Fahrenheit (°F)",

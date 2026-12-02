@@ -78,6 +78,7 @@
     "GPU_ON_TASKBAR_MARKER": "任务栏显示",
     "GPU_IDLE_LABEL": "空闲",
     "GPU_IDLE_TOOLTIP": "此 GPU 空闲时不读取温度和功耗，以便其进入睡眠。",
+    "GPU_SOURCE_WINDOWS_NOTE": "来自 Windows 计数器 - 开启硬件加速 GPU 计划时读数可能偏低。",
     "TEMPERATURE_UNIT_LABEL": "温度单位",
     "TEMPERATURE_UNIT_CELSIUS": "摄氏度 (°C)",
     "TEMPERATURE_UNIT_FAHRENHEIT": "华氏度 (°F)",

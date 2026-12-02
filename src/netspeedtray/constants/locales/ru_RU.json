@@ -77,6 +77,7 @@
     "GPU_ON_TASKBAR_MARKER": "на панели задач",
     "GPU_IDLE_LABEL": "Простой",
     "GPU_IDLE_TOOLTIP": "Температура и мощность не считываются, пока этот GPU простаивает, чтобы он мог уйти в сон.",
+    "GPU_SOURCE_WINDOWS_NOTE": "Счётчик Windows - может занижать, пока включено планирование GPU с аппаратным ускорением.",
     "TEMPERATURE_UNIT_LABEL": "Единица температуры",
     "TEMPERATURE_UNIT_CELSIUS": "Цельсий (°C)",
     "TEMPERATURE_UNIT_FAHRENHEIT": "Фаренгейт (°F)",
