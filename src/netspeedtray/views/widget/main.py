@@ -204,6 +204,10 @@ def hover_gpu_rows(config: Dict[str, Any], cards: Any, bar_shows_gpu: bool = Tru
             row["vram"] = (c.vram_used_gib, c.vram_total_gib)
             if c.vram_shared:
                 row["vram_shared"] = True
+        if getattr(c, "windows_note", False) is True:
+            # F3 (2.2.3): a discrete NVIDIA/AMD card read by Windows' counter with HAGS on - the card
+            # adds a muted note under this GPU. The key only when it shows (no row for anyone else).
+            row["windows_note"] = True
         rows.append(row)
     return rows
 
@@ -432,6 +436,9 @@ class NetworkSpeedWidget(QWidget):
         # A PICKED hybrid dGPU as the Optimus gate judged it (2.2.1): True = idle (the hover card's single
         # GPU row says so beside its "—"), False = not, None = not judged. Set by the controller.
         self.gpu_idle: Optional[bool] = None
+        # F3 (2.2.3): the single GPU row's reading is a discrete NVIDIA/AMD card's Windows-counter
+        # fallback with HAGS on (StatsMonitorThread -> 'gpu_windows_note'): the hover card says so.
+        self.gpu_windows_note: bool = False
         
         # Cycling State
         self._cycle_index: int = 0
@@ -2162,6 +2169,8 @@ class NetworkSpeedWidget(QWidget):
                     idle = getattr(self, "gpu_idle", None) if key == "gpu" else None
                     if (temps or power) and idle is not None:
                         stat["idle"] = bool(idle)   # the picked hybrid dGPU (2.2.1), as in the list
+                    if key == "gpu" and getattr(self, "gpu_windows_note", False) is True:
+                        stat["windows_note"] = True   # F3: the key only when the note shows
                     hw[key] = stat
             if ("CPU" in stats or "RAM" in stats) and cfg.get("monitor_ram_enabled", False):
                 hw["ram"] = (self.ram_used, self.ram_total)
@@ -2176,10 +2185,10 @@ class NetworkSpeedWidget(QWidget):
             for key in ("gpu", "vram", "vram_shared"):
                 hw.pop(key, None)
             hw["gpus"] = hover_gpu_rows(cfg, cards, bar_shows_gpu=taskbar_paints_gpu(cfg, fit))
-            # TODO(C8, 2.3 string batch): one quiet "Usage from: NVIDIA driver / Intel driver / AMD driver /
-            # LibreHardwareMonitor / Windows" line per GPU from GpuCard.util_source (and, for the single GPU
-            # row, GpuPollResult.util_source); for "pdh" with StatsMonitorThread.hags_mode == 2, say the
-            # Windows counter under-reads with hardware GPU scheduling (#638). No strings in this pass.
+            # F3 (2.2.3, #638): a row whose reading is a discrete NVIDIA/AMD card's Windows-counter
+            # fallback with HAGS on carries "windows_note" (hover_gpu_rows). TODO(2.3 string batch): one
+            # quiet "Usage from: NVIDIA driver / Intel driver / AMD driver / LibreHardwareMonitor / Windows"
+            # line per GPU from GpuCard.util_source (and, for the single row, GpuPollResult.util_source).
             if cfg.get("show_hardware_temps", False):
                 from netspeedtray.utils.helpers import temperature_unit
                 unit = temperature_unit(cfg)

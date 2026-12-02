@@ -201,6 +201,13 @@ class StatsController(QObject):
                 self.view.gpu_idle = stats['gpu_idle']
             except Exception:
                 pass
+        # F3 (2.2.3): the single GPU row's "From Windows' counter" note - True only for a discrete
+        # NVIDIA/AMD card read by PDH with HAGS on. Live display only.
+        if 'gpu_windows_note' in stats and self.view is not None:
+            try:
+                self.view.gpu_windows_note = bool(stats['gpu_windows_note'])
+            except Exception:
+                pass
 
         # Forward the network identity (band/SSID) whenever the thread sub-polled it (present-key
         # emits, like temp/power). The payload is a NetworkIdentity or None.

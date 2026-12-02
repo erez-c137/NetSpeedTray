@@ -12,5 +12,5 @@ Per adapter, StatsMonitorThread picks vendor -> LibreHardwareMonitor -> PDH. Qt-
 """
 from netspeedtray.core.gpu_vendor.base import (  # noqa: F401
     SOURCE_AMD, SOURCE_INTEL, SOURCE_LHM, SOURCE_NVIDIA, SOURCE_PDH, VENDOR_SOURCES, DeviceInfo,
-    ProviderUnavailable, Sample, hags_mode, match_devices)
+    ProviderUnavailable, Sample, hags_mode, match_devices, windows_counter_caveat)
 from netspeedtray.core.gpu_vendor.reader import CLOSE, HOLD, READ, VendorGpuReader  # noqa: F401

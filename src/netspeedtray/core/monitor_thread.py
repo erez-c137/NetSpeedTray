@@ -267,6 +267,9 @@ class GpuPollResult(NamedTuple):
     # Where ``util`` came from (C8): gpu_vendor.SOURCE_NVIDIA / _INTEL / _AMD / _LHM / _PDH, None = no
     # reading. Internal for now - the hover card's "Usage from" line comes with the 2.3 string batch.
     util_source: Optional[str] = None
+    # F3 (2.2.3): ``util`` is a discrete NVIDIA/AMD card's PDH fallback with HAGS on - the hover card's
+    # "From Windows' counter" note (gpu_vendor.windows_counter_caveat). False = no note.
+    windows_note: bool = False
 
 
 class GpuCard(NamedTuple):
@@ -288,6 +291,8 @@ class GpuCard(NamedTuple):
     idle: Optional[bool] = None
     # Where ``util`` came from (C8) - see GpuPollResult.util_source.
     util_source: Optional[str] = None
+    # F3 (2.2.3) - see GpuPollResult.windows_note.
+    windows_note: bool = False
 
 
 class StatsMonitorThread(QThread):
@@ -966,21 +971,25 @@ class StatsMonitorThread(QThread):
         chosen, sources = self._choose_gpu_utils(engine_util, lhm_snapshot, vendor_on, vendor_max_age)
         self._gpu_util_chosen, self._gpu_util_sources = chosen, sources
         util_source: Optional[str] = None
+        util_luid: Optional[Tuple[int, int]] = None   # whose reading util_pct is (None = not one adapter's)
         if selected is not None:
             if selected.luid in chosen:
                 util_pct, util_source = chosen[selected.luid], sources[selected.luid]
+                util_luid = selected.luid
             elif engine_util is not None:
                 util_pct, util_source = engine_util.busiest(selected.luid), gpu_vendor.SOURCE_PDH
+                util_luid = selected.luid
         else:
             # Automatic: the busiest GPU. PDH engines of no listed adapter (unparsed instances, a LUID
             # DXGI does not list) still count, exactly as before C8.
-            pool = [(v, sources[luid]) for luid, v in chosen.items()]
+            pool = [(v, sources[luid], luid) for luid, v in chosen.items()]
             if engine_util is not None:
-                pool += [(v, gpu_vendor.SOURCE_PDH) for luid, v in engine_util.per_adapter.items()
+                pool += [(v, gpu_vendor.SOURCE_PDH, luid) for luid, v in engine_util.per_adapter.items()
                          if luid not in chosen]
-                pool += [(v, gpu_vendor.SOURCE_PDH) for v in engine_util.unparsed]
+                pool += [(v, gpu_vendor.SOURCE_PDH, None) for v in engine_util.unparsed]
             if pool:
-                util_pct, util_source = max(pool, key=lambda p: p[0])
+                util_pct, util_source, util_luid = max(pool, key=lambda p: p[0])
+        windows_note = self._windows_note_for(util_luid, util_source)
         if lhm_gpu:
             source_gpu = lhm_gpu
             if include_temp and lhm_gpu.temperature is not None:
@@ -1253,7 +1262,8 @@ class StatsMonitorThread(QThread):
                              present=self._gpu_engine_seen or self._lhm_gpu_seen,
                              idle=(self._gpu_idle_for(selected.luid, temp_c, power_w)
                                    if selected is not None else None),
-                             util_source=util_source if util is not None else None)
+                             util_source=util_source if util is not None else None,
+                             windows_note=windows_note and util is not None)
 
     # --- C8: GPU readings from the GPU maker's own library ---------------------------------------------
 
@@ -1262,6 +1272,18 @@ class StatsMonitorThread(QThread):
         """{adapter LUID: where its utilization came from} on the last poll (gpu_vendor.SOURCE_*).
         For the hover card's later "Usage from" line and the support bundle - see also hags_mode."""
         return dict(self._gpu_util_sources)
+
+    def _windows_note_for(self, luid: Optional[Tuple[int, int]], util_source: Optional[str]) -> bool:
+        """F3: the hover card's "From Windows' counter" note for this adapter's reading - a discrete
+        NVIDIA/AMD card on the PDH fallback with HAGS on (gpu_vendor.windows_counter_caveat)."""
+        if luid is None:
+            return False
+        adapter = next((a for a in gpu_adapters.hardware_adapters(self._gpu_adapters or [])
+                        if a.luid == luid), None)
+        if adapter is None:
+            return False
+        return gpu_vendor.windows_counter_caveat(adapter.vendor_id, gpu_adapters.is_integrated(adapter),
+                                                 util_source, self._hags_mode)
 
     @property
     def hags_mode(self) -> Optional[int]:
@@ -1701,7 +1723,9 @@ class StatsMonitorThread(QThread):
                 vram_used_gib=used / 1024.0 if used is not None else None,
                 vram_total_gib=total / 1024.0 if total else None, vram_shared=shared,
                 temp=temp, power=power, picked=picked, idle=self._gpu_idle_for(a.luid, temp, power),
-                util_source=util_source))
+                util_source=util_source,
+                windows_note=util is not None and gpu_vendor.windows_counter_caveat(
+                    a.vendor_id, integrated, util_source, self._hags_mode)))
 
         sig = tuple((hex(a.vendor_id), gpu_adapters.is_integrated(a)) for a in cards)
         if sig != self._gpu_cards_sig:
@@ -2851,6 +2875,8 @@ class StatsMonitorThread(QThread):
                             # The picked dGPU's "Idle" verdict for the single GPU row (2.2.1) - not on a
                             # held tick either: its gate verdict comes from the same sliver of a sample.
                             stats['gpu_idle'] = gpu.idle
+                            # F3: the single GPU row's "From Windows' counter" note (live display only).
+                            stats['gpu_windows_note'] = gpu.windows_note
                         stats['gpu_present'] = gpu.present   # lets the Monitor hide GPU tiles on no-GPU boxes
                         if include_temp:
                             stats['gpu_temp'] = gpu.temp

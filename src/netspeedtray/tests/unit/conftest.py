@@ -128,6 +128,10 @@ def _no_real_vendor_gpu_libraries(monkeypatch):
     machine. Tests of the vendor layer inject fake providers (VendorGpuReader(factories=...))."""
     from netspeedtray.core.gpu_vendor import reader
     monkeypatch.setattr(reader, "PROVIDER_FACTORIES", {})
+    # Nor read this PC's HAGS setting (HwSchMode): with it on, a PDH-read NVIDIA/AMD card would carry
+    # the F3 hover note and GPU results would depend on the machine. Tests that need it set _hags_mode.
+    from netspeedtray.core import gpu_vendor
+    monkeypatch.setattr(gpu_vendor, "hags_mode", lambda: None)
 
 
 def fake_pynvml_module(pci_device_id=0x282010DE, subsys=0x8A2C103C):
