@@ -76,6 +76,32 @@ def qt_owned(q_app):
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
 
 
+def _live_win_event_hooks() -> list:
+    import threading
+    from netspeedtray.utils.win_event_hook import WinEventHook
+    return [t for t in threading.enumerate() if isinstance(t, WinEventHook) and t.is_alive()]
+
+
+@pytest.fixture(autouse=True)
+def _no_leaked_win_event_hooks():
+    """No test may leave a WinEventHook thread running. Each one is a real, often SYSTEM-WIDE
+    SetWinEventHook whose callback keeps firing on whatever the desktop does for the rest of the run;
+    nine of them were alive when the integration/2.2.3 suite died with an access violation
+    (2026-12-01). A leaked hook is stopped here and the test fails, naming it - fix the owner's
+    cleanup (stop() / its Qt parent), never this check."""
+    before = set(_live_win_event_hooks())
+    yield
+    leaked = [t for t in _live_win_event_hooks() if t not in before]
+    if not leaked:
+        return
+    for t in leaked:
+        t.stop()
+    for t in leaked:
+        t.join(2.0)
+    pytest.fail("WinEventHook thread(s) still running after the test: " + ", ".join(
+        f"event 0x{t.event_to_watch:X}" for t in leaked), pytrace=False)
+
+
 @pytest.fixture(autouse=True)
 def _no_real_disable_tips_policy(monkeypatch):
     """Never read the machine's real ``DisableTips`` policy (HKLM/HKCU): since 2.2.2 it also hides the
