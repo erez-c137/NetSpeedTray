@@ -28,12 +28,24 @@ from PyQt6.QtWidgets import QApplication
 
 from netspeedtray import constants
 from netspeedtray.core import position_manager as pm_mod
+from netspeedtray.core import side_bar_watcher
 from netspeedtray.core.position_manager import (
     PositionCalculator, PositionManager, SidePlacement, WindowState, choose_side_placement,
     side_bar_geometry, side_bar_y_limits, user_placed_side_offset,
 )
 from netspeedtray.utils import taskbar_utils, uia_widgets
 from netspeedtray.utils.taskbar_utils import TaskbarInfo
+
+
+@pytest.fixture(autouse=True)
+def _no_real_side_bar_hook(monkeypatch):
+    """The PositionManagers built here attach a real SideBarWatcher to a fake taskbar HWND (4242). Whenever
+    the classic-layout lookup answers non-zero for it, the default hook factory starts a real
+    SetWinEventHook thread, and pywin32 hands a non-window thread 0 and a garbage process id - a
+    process-wide hook on some random process that nothing ever stops. 9-11 of them leaked across a
+    full run were alive when the suite died with an access violation (2026-12-01). These tests are
+    about placement, not the hook, so the factory hands back an inert stand-in."""
+    monkeypatch.setattr(side_bar_watcher, "_default_hook_factory", lambda *_a, **_k: MagicMock())
 
 LEFT, RIGHT = constants.taskbar.edge.LEFT, constants.taskbar.edge.RIGHT
 BOTTOM = constants.taskbar.edge.BOTTOM

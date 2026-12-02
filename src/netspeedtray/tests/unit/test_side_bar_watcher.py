@@ -38,6 +38,18 @@ START, REBAR, TASKSW = 11, 12, 13
 SLOT = 45                                  # the legacy Start window's height on the owner's right bar
 X0, X1 = 1872, 1920
 
+# The real factory, for the one test that inspects the hook it builds (with start() patched out).
+_REAL_HOOK_FACTORY = sbw._default_hook_factory
+
+
+@pytest.fixture(autouse=True)
+def _no_real_side_bar_hook(monkeypatch):
+    """The PositionManagers built by _pm() attach a real SideBarWatcher to the fake HWND 4242, and the
+    default factory would start a real SetWinEventHook thread for it (pywin32 hands a non-window
+    thread 0 and a garbage process id). The Rig passes its own fake factory; the rest get an inert
+    stand-in too, so no test here hooks a random process."""
+    monkeypatch.setattr(sbw, "_default_hook_factory", lambda *_a, **_k: MagicMock())
+
 
 @pytest.fixture
 def layout():
@@ -173,7 +185,7 @@ def test_real_hook_is_out_of_context_process_scoped_and_filtered_on_its_thread(q
     from netspeedtray.utils import win_event_hook as weh
     seen = []
     with patch.object(weh.WinEventHook, "start"):
-        hook = sbw._default_hook_factory(HWND, frozenset({START, TASKSW}), seen.append)
+        hook = _REAL_HOOK_FACTORY(HWND, frozenset({START, TASKSW}), seen.append)
     assert hook.event_to_watch == weh.EVENT_OBJECT_LOCATIONCHANGE
     assert hook.process_scope and hook.hwnd_to_watch == HWND
     assert hook._flags == weh.WINEVENT_OUTOFCONTEXT | weh.WINEVENT_SKIPOWNPROCESS
