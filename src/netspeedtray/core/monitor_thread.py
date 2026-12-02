@@ -1282,8 +1282,23 @@ class StatsMonitorThread(QThread):
                         if a.luid == luid), None)
         if adapter is None:
             return False
+        return self._windows_note(adapter, util_source)
+
+    def _windows_note(self, adapter: gpu_adapters.AdapterInfo, util_source: Optional[str]) -> bool:
+        """F3's gate for one adapter's reading (the single row and the hover list alike)."""
         return gpu_vendor.windows_counter_caveat(adapter.vendor_id, gpu_adapters.is_integrated(adapter),
-                                                 util_source, self._hags_mode)
+                                                 util_source, self._hags_mode,
+                                                 deliberate=self._pdh_on_purpose(adapter))
+
+    def _pdh_on_purpose(self, adapter: gpu_adapters.AdapterInfo) -> bool:
+        """Windows' counter is this adapter's source ON PURPOSE (review 2.2.3 S1): a hybrid laptop's
+        NVIDIA dGPU that the Optimus gate judged asleep (NVML kept closed - its PDH ~0 % is right), with
+        NVML matched to it or able to read it once awake (never listed yet). Not with NVML missing or
+        unmatched: then the counter is all there is, awake or not. ``idle`` stays out (it needs
+        temperature / power on)."""
+        if adapter.vendor_id != constants.gpu.VENDOR_NVIDIA or self._vendor_nv_verdict is not False:
+            return False
+        return self._vendor_gpu.may_serve(gpu_vendor.SOURCE_NVIDIA, [adapter.luid])
 
     @property
     def hags_mode(self) -> Optional[int]:
@@ -1724,8 +1739,7 @@ class StatsMonitorThread(QThread):
                 vram_total_gib=total / 1024.0 if total else None, vram_shared=shared,
                 temp=temp, power=power, picked=picked, idle=self._gpu_idle_for(a.luid, temp, power),
                 util_source=util_source,
-                windows_note=util is not None and gpu_vendor.windows_counter_caveat(
-                    a.vendor_id, integrated, util_source, self._hags_mode)))
+                windows_note=util is not None and self._windows_note(a, util_source)))
 
         sig = tuple((hex(a.vendor_id), gpu_adapters.is_integrated(a)) for a in cards)
         if sig != self._gpu_cards_sig:

@@ -129,12 +129,14 @@ HAGS_ON = 2   # HwSchMode value with hardware-accelerated GPU scheduling on
 
 
 def windows_counter_caveat(vendor_id: object, integrated: bool, util_source: Optional[str],
-                           hags: Optional[int]) -> bool:
+                           hags: Optional[int], deliberate: bool = False) -> bool:
     """F3 (2.2.3): the hover card's "From Windows' counter - can read low while hardware-accelerated GPU
     scheduling is on" note applies to this GPU's reading. Only all three: a DISCRETE NVIDIA or AMD card
     (the #638 case - their own library or LHM was expected but is not reading), its utilization from the
     PDH fallback, and HAGS on (HwSchMode 2). Never for an integrated GPU (Windows' counter is the usual
-    source there), a vendor / LHM reading, or HAGS off / unknown."""
-    if util_source != SOURCE_PDH or hags != HAGS_ON or integrated:
+    source there), a vendor / LHM reading, or HAGS off / unknown. ``deliberate``: the Windows counter is read
+    ON PURPOSE - a hybrid laptop's sleeping dGPU, whose library the Optimus gate keeps closed (its ~0 %
+    is right, next to "Idle"; review 2.2.3 S1) - no note either."""
+    if util_source != SOURCE_PDH or hags != HAGS_ON or integrated or deliberate:
         return False
     return vendor_id in (constants.gpu.VENDOR_NVIDIA, constants.gpu.VENDOR_AMD)

@@ -26,7 +26,7 @@ from netspeedtray.tests.unit.test_gpu_vendor_c8 import (
     FURMARK_PDH, NV_DEVICE, FakeProvider, RTXd, UHDd, _with_vendor)
 from netspeedtray.tests.unit.test_hover_all_gpus_236 import ALL, _hover_fake
 from netspeedtray.tests.unit.test_optimus_nvidia_smi_wake import (  # noqa: F401  (clock is a fixture)
-    BRD, IG_LUID, NV_LUID, RTX, _eng, _thread, _tick, clock)
+    BRD, DGPU_BUSY, IG_LUID, IGPU_BUSY, NV_LUID, RTX, _eng, _thread, _tick, clock)
 
 EN = I18nStrings("en_US")
 NVIDIA, AMD, INTEL = 0x10DE, 0x1002, 0x8086
@@ -56,6 +56,12 @@ ARC = AdapterInfo("Intel(R) Arc(TM) A770 Graphics", INTEL, (0, 0xA770), 16 * GIB
 ])
 def test_the_gate(vendor, integrated, source, hags, shown):
     assert windows_counter_caveat(vendor, integrated, source, hags) is shown
+
+
+def test_the_gate_never_notes_a_reading_taken_from_windows_on_purpose():
+    """Review 2.2.3 S1: a hybrid's sleeping dGPU reads Windows' counter on purpose - no note."""
+    assert windows_counter_caveat(NVIDIA, False, "pdh", 2, deliberate=False) is True
+    assert windows_counter_caveat(NVIDIA, False, "pdh", 2, deliberate=True) is False
 
 
 # --- the monitor thread: the single row (GpuPollResult) and the list (GpuCard) --------------------------
@@ -235,3 +241,63 @@ def test_the_monitor_thread_reads_hags_through_the_package_function(monkeypatch)
     assert StatsMonitorThread(interval=0.1).hags_mode is None
     monkeypatch.setattr(gpu_vendor, "hags_mode", lambda: 2)
     assert StatsMonitorThread(interval=0.1).hags_mode == 2
+
+
+# --- review 2.2.3 S1: the Windows counter read ON PURPOSE (a hybrid's sleeping dGPU) ----------------------
+
+def _hybrid(monkeypatch, clock, provider):
+    t = _thread([UHDd, RTXd, BRD], True, monkeypatch)        # Optimus laptop with a battery
+    _with_vendor(t, clock, nvidia=provider)
+    t._hags_mode = 2                                          # Win11's default on most RTX laptops
+    return t
+
+
+def _notes(t, clock, util):
+    t.config["gpu_adapter"] = RTXd.name
+    r = _tick(t, clock, util)
+    rtx = next(c for c in t._gpu_cards(True, True) if c.luid == RTXd.luid)
+    t.config.pop("gpu_adapter")
+    return (r.util_source, r.windows_note), (rtx.util_source, rtx.windows_note)
+
+
+def test_a_sleeping_hybrid_dgpu_never_carries_it_before_nvml_ever_opened(q_app, monkeypatch, clock):
+    """The dGPU has slept since the start: NVML is there but kept closed by the Optimus gate (never
+    listed yet), so its PDH ~0 % is right - no note on the single row or in the list."""
+    nv = FakeProvider("nvidia", [NV_DEVICE], {0: Sample(util=0.0)})
+    t = _hybrid(monkeypatch, clock, nv)
+    for _ in range(5):
+        _tick(t, clock, IGPU_BUSY)
+    assert _notes(t, clock, IGPU_BUSY) == (("pdh", False), ("pdh", False))
+    assert nv.opens == 0
+
+
+def test_a_hybrid_dgpu_gone_back_to_sleep_never_carries_it(q_app, monkeypatch, clock):
+    """Awake, NVML reads it (no note); asleep again, NVML is closed on purpose and the note stays off."""
+    nv = FakeProvider("nvidia", [NV_DEVICE], {0: Sample(util=97.0)})
+    t = _hybrid(monkeypatch, clock, nv)
+    for _ in range(10):
+        _tick(t, clock, DGPU_BUSY)
+    assert _notes(t, clock, DGPU_BUSY) == (("nvidia", False), ("nvidia", False))
+    for _ in range(40):
+        _tick(t, clock, IGPU_BUSY)
+    assert nv.opens >= 1 and nv.closes >= 1 and t._vendor_nv_verdict is False
+    assert _notes(t, clock, IGPU_BUSY) == (("pdh", False), ("pdh", False))
+
+
+def test_an_awake_hybrid_dgpu_without_nvml_still_carries_it(q_app, monkeypatch, clock):
+    """Awake with no NVML (no nvml.dll): Windows' counter is all there is - the note shows."""
+    t = _hybrid(monkeypatch, clock, FakeProvider(
+        "nvidia", [], open_exc=ProviderUnavailable("no nvml.dll", permanent=True)))
+    for _ in range(10):
+        _tick(t, clock, DGPU_BUSY)
+    assert _notes(t, clock, DGPU_BUSY) == (("pdh", True), ("pdh", True))
+
+
+def test_an_nvidia_card_nvml_cannot_match_carries_it_even_asleep(q_app, monkeypatch, clock):
+    """NVML listed its devices and matched none of them: the gate's verdict is not "asleep on purpose"
+    for NVML, so the note keeps the plain F3 rule."""
+    t = _hybrid(monkeypatch, clock, FakeProvider("nvidia", [NV_DEVICE._replace(device_id=0x1234)],
+                                                 {0: Sample(util=0.0)}))
+    for _ in range(10):
+        _tick(t, clock, DGPU_BUSY)
+    assert _notes(t, clock, DGPU_BUSY)[0] == ("pdh", True)

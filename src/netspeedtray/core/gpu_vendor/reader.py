@@ -326,6 +326,17 @@ class VendorGpuReader:
         matched = self.matched_luids()
         return all(matched.get(x) == source for x in luids)
 
+    def may_serve(self, source: str, luids: Iterable[Tuple[int, int]]) -> bool:
+        """``serves``, except that a library never listed this session counts as yes: it is there and
+        not given up on, and nothing says it would not match these adapters once opened. For a hybrid
+        whose NVML has not opened yet because the dGPU has slept since the start (F3, review S1)."""
+        w = self._workers.get(source)
+        if w is None or not w.available():
+            return False
+        if w.snapshot()[2] == 0 and self._remembered.get(source) is None:
+            return True
+        return self.serves(source, luids)
+
     def listed(self, source: str) -> bool:
         """The library has listed its devices at least once (opened once)."""
         w = self._workers.get(source)
