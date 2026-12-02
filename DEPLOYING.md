@@ -116,7 +116,7 @@ that on its own.
   GitHub is contacted only when the last successful check is more than 24 hours old, so a failed
   check (offline, say) is retried at the next of those. Prereleases (betas) are never offered unless
   the user turns on **Get beta versions** (below).
-- **Beta versions (2.3):** **Get beta versions** in Settings → General (`"beta_updates"` in the config,
+- **Beta versions (2.2.3):** **Get beta versions** in Settings → General (`"beta_updates"` in the config,
   off by default) makes the check list GitHub's releases instead of asking for the latest stable one,
   and offer the highest version found, betas included - a stable release still outranks its own betas,
   so a beta user moves on to the final. Downloads go through the same signature and checksum checks.
