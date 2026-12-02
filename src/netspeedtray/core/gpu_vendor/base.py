@@ -38,6 +38,9 @@ class DeviceInfo(NamedTuple):
     device_id: int
     subsys_id: int = 0          # 0 = the library does not say
     name: str = ""
+    # The library's own word that this is an integrated GPU (ADL's ASIC family: an APU); None = it
+    # does not say. Read by the F3 note / C8's AMD handling only (review 2.2.3 S2).
+    integrated: Optional[bool] = None
 
 
 class Sample(NamedTuple):

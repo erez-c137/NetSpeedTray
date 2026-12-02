@@ -276,6 +276,8 @@ class VendorGpuReader:
         self._stopping: List[_Worker] = []   # asked to stop, maybe still inside a driver call
         # Per library: the LUIDs it matched the last time it listed its devices (kept across close()).
         self._remembered: Dict[str, frozenset] = {}
+        # {LUID: the library's own integrated verdict} for matched devices that said (kept across close).
+        self._integrated: Dict[Tuple[int, int], bool] = {}
 
     def _factory_table(self) -> Dict[str, Callable[[], object]]:
         if self._factories is not None:
@@ -379,6 +381,12 @@ class VendorGpuReader:
             return None
         return got[0], source
 
+    def integrated(self, luid: Tuple[int, int]) -> Optional[bool]:
+        """The library's own integrated verdict for the adapter ``luid`` (ADL's ASIC family) from the
+        last time it listed and matched it this session - never a new library call. None = unknown."""
+        self._refresh_map()
+        return self._integrated.get(tuple(luid))
+
     def matched_luids(self) -> Dict[Tuple[int, int], str]:
         self._refresh_map()
         return {luid: src for luid, (src, _i) in self._luid_map.items()}
@@ -395,6 +403,8 @@ class VendorGpuReader:
             found = match_devices(mine, devices)
             for index, luid in found.items():
                 out[luid] = (source, index)
+                if devices[index].integrated is not None:
+                    self._integrated[luid] = bool(devices[index].integrated)
             if _gen > 0:
                 self._remembered[source] = frozenset(found.values())
         self._luid_map = out

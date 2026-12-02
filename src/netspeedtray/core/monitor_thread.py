@@ -1286,9 +1286,24 @@ class StatsMonitorThread(QThread):
 
     def _windows_note(self, adapter: gpu_adapters.AdapterInfo, util_source: Optional[str]) -> bool:
         """F3's gate for one adapter's reading (the single row and the hover list alike)."""
-        return gpu_vendor.windows_counter_caveat(adapter.vendor_id, gpu_adapters.is_integrated(adapter),
+        return gpu_vendor.windows_counter_caveat(adapter.vendor_id, self._vendor_integrated(adapter),
                                                  util_source, self._hags_mode,
                                                  deliberate=self._pdh_on_purpose(adapter))
+
+    def _vendor_integrated(self, adapter: gpu_adapters.AdapterInfo) -> bool:
+        """Integrated, for F3's note and C8's AMD handling only (review 2.2.3 S2). gpu_adapters.is_integrated
+        (under 512 MiB dedicated) everywhere; for AMD also an APU whose BIOS UMA frame buffer is 512 MiB or
+        more (the common laptop default; GiBs on handhelds / mini PCs): ADL's ASIC family when ADL has
+        listed and matched it (never a new ADL call), or LHM's AMD iGPU name rule. The shared-VRAM readout
+        and the hover list keep is_integrated."""
+        if gpu_adapters.is_integrated(adapter):
+            return True
+        if adapter.vendor_id not in (constants.gpu.VENDOR_AMD, constants.gpu.VENDOR_AMD_ALT):
+            return False
+        if self._vendor_gpu.integrated(adapter.luid):
+            return True
+        from netspeedtray.core.lhm_http import _is_amd_igpu
+        return _is_amd_igpu(adapter.name.casefold())
 
     def _pdh_on_purpose(self, adapter: gpu_adapters.AdapterInfo) -> bool:
         """Windows' counter is this adapter's source ON PURPOSE (review 2.2.3 S1): a hybrid laptop's
@@ -1396,7 +1411,8 @@ class StatsMonitorThread(QThread):
             return ()
         out = []
         for source in (gpu_vendor.SOURCE_AMD, gpu_vendor.SOURCE_INTEL):
-            if any(source_for_vendor(a.vendor_id) == source and not gpu_adapters.is_integrated(a)
+            # An AMD APU with a 512 MiB+ carve-out is not a dGPU (review 2.2.3 S2): _vendor_integrated.
+            if any(source_for_vendor(a.vendor_id) == source and not self._vendor_integrated(a)
                    and a.outputs == 0 for a in adapters):
                 out.append(source)
                 self.logger.info("%s GPU library not used: a hybrid laptop's discrete GPU may be asleep.", source)

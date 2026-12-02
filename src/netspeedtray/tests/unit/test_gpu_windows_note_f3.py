@@ -33,7 +33,8 @@ NVIDIA, AMD, INTEL = 0x10DE, 0x1002, 0x8086
 GIB = 2 ** 30
 RX_LUID = 0x7800
 RX = AdapterInfo("AMD Radeon RX 7800 XT", AMD, (0, RX_LUID), 16 * GIB, int(7.8 * GIB), False)
-# "Integrated" is gpu_adapters.is_integrated's rule (dedicated memory under 512 MiB), as everywhere else.
+# "Integrated": gpu_adapters.is_integrated (dedicated memory under 512 MiB); for AMD, F3 also counts an APU
+# by ADL's ASIC family or LHM's name rule (review 2.2.3 S2 - see the APU tests at the end).
 APU = AdapterInfo("AMD Radeon(TM) Graphics", AMD, (0, IG_LUID), 256 * 2 ** 20, int(15 * GIB), False)
 ARC = AdapterInfo("Intel(R) Arc(TM) A770 Graphics", INTEL, (0, 0xA770), 16 * GIB, 8 * GIB, False)
 
@@ -301,3 +302,59 @@ def test_an_nvidia_card_nvml_cannot_match_carries_it_even_asleep(q_app, monkeypa
     for _ in range(10):
         _tick(t, clock, DGPU_BUSY)
     assert _notes(t, clock, DGPU_BUSY)[0] == ("pdh", True)
+
+
+# --- review 2.2.3 S2: AMD APUs whose BIOS carve-out is 512 MiB or more ------------------------------------
+
+MIB = 2 ** 20
+DECK_DEV, DECK_SUB = 0x163F, 0x01231002
+
+
+def _amd(name, dedicated_mib, luid=IG_LUID, **kw):
+    return AdapterInfo(name, AMD, (0, luid), dedicated_mib * MIB, int(15 * GIB), False, **kw)
+
+
+@pytest.mark.parametrize("uma_mib", [256, 512, 2048, 4096])
+def test_a_ryzen_apu_never_carries_it_whatever_its_carve_out(q_app, monkeypatch, clock, uma_mib):
+    """A Radeon 780M with 512 MiB (the common laptop default) to 4 GiB (handhelds, mini PCs) of UMA
+    frame buffer is integrated for F3 - by LHM's AMD iGPU name rule - so its PDH reading has no note."""
+    apu = _amd("AMD Radeon(TM) 780M Graphics", uma_mib)
+    t = _thread([apu, BRD], False, monkeypatch, mobile=True)
+    t._hags_mode = 2
+    r = _tick(t, clock, {_eng(IG_LUID, 10): 30.0})
+    assert (r.util_source, r.windows_note) == ("pdh", False)
+
+
+def test_a_laptop_radeon_dgpu_still_carries_it(q_app, monkeypatch, clock):
+    rx = _amd("AMD Radeon RX 7600M XT", 8192, luid=RX_LUID, outputs=1)
+    t = _thread([rx, BRD], False, monkeypatch, mobile=True)
+    t._hags_mode = 2
+    r = _tick(t, clock, {_eng(RX_LUID, 11): 40.0})
+    assert (r.util_source, r.windows_note) == ("pdh", True)
+
+
+@pytest.mark.parametrize("adl_says, shown", [(True, False), (None, True)], ids=["adl_apu", "no_adl_verdict"])
+def test_a_steam_deck_apu_is_integrated_by_adls_asic_family(q_app, monkeypatch, clock, adl_says, shown):
+    """"AMD Custom GPU 0405" (Steam Deck on Windows) escapes the name rule; ADL's ASIC family, once ADL
+    has listed and matched the device, says APU - with ADL's utilization missing, its PDH reading has no
+    note. Without ADL's word, the 512 MiB rule and the name rule decide (discrete: the note shows)."""
+    deck = _amd("AMD Custom GPU 0405", 1024, device_id=DECK_DEV, subsys_id=DECK_SUB)
+    t = _thread([deck, BRD], True, monkeypatch, mobile=True)
+    _with_vendor(t, clock, amd=FakeProvider("amd", [gpu_vendor.DeviceInfo(
+        AMD, DECK_DEV, DECK_SUB, "AMD Custom GPU 0405", integrated=adl_says)], {0: Sample(util=None)}))
+    t._hags_mode = 2
+    _tick(t, clock, {_eng(IG_LUID, 10): 30.0})
+    r = _tick(t, clock, {_eng(IG_LUID, 10): 30.0})
+    assert (r.util_source, r.windows_note) == ("pdh", shown)
+    assert t._vendor_gpu.integrated(deck.luid) is adl_says
+
+
+def test_a_large_carve_out_apu_without_a_display_is_not_a_hybrids_sleeping_dgpu(q_app, monkeypatch, clock):
+    """C8's AMD hybrid block (an AMD dGPU with no display beside another GPU on a laptop) no longer
+    mistakes a 2 GiB-carve-out APU behind a MUX (the panel on the NVIDIA card) for a dGPU."""
+    apu = _amd("AMD Radeon(TM) 780M Graphics", 2048, outputs=0)
+    rtx = RTXd._replace(outputs=1)
+    t = _thread([apu, rtx, BRD], True, monkeypatch)
+    assert t._vendor_blocked([apu, rtx]) == ()
+    rx = _amd("AMD Radeon RX 7600M XT", 8192, luid=RX_LUID, outputs=0)
+    assert t._vendor_blocked([apu, rx]) == ("amd",)

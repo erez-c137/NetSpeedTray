@@ -726,7 +726,7 @@ def test_adl_lists_each_gpu_once_skips_pre_overdrive8_and_parses_pmlog():
     dll, calls = _fake_adl()
     p = amd_adl.AdlProvider(loader=lambda: dll)
     devices = p.open()
-    assert devices == [DeviceInfo(0x1002, 0x73BF, 0x0E3A1002, "AMD Radeon RX 6900 XT")]   # APU: OD 7
+    assert devices == [DeviceInfo(0x1002, 0x73BF, 0x0E3A1002, "AMD Radeon RX 6900 XT", integrated=False)]  # APU: OD 7
     assert p.read() == {0: Sample(util=97.0, temp=65.0, power=180.0)}
     assert calls["query"] == [0]
     p.close()
@@ -758,7 +758,8 @@ def test_adl_apu_power_is_gfx_power_never_the_whole_soc(asic):
     driver has it, else nothing - a discrete GPU keeps ASIC_POWER."""
     dll, _ = _fake_adl(od_versions=(8, 8), sensors={19: 30, 8: 60, 23: 45}, asic=asic)
     p = amd_adl.AdlProvider(loader=lambda: dll)
-    p.open()
+    # Each device carries ADL's APU verdict, for F3's note / C8's AMD handling (review 2.2.3 S2).
+    assert [d.integrated for d in p.open()] == [False, True]
     assert [smp.power for smp in p.read().values()] == [45.0, None]      # dGPU ASIC, APU: no GFX sensor
     dll, _ = _fake_adl(od_versions=(8, 8), sensors={19: 30, 8: 60, 23: 45, 30: 9}, asic=asic)
     p = amd_adl.AdlProvider(loader=lambda: dll)

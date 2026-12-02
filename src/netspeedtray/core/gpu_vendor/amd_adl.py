@@ -191,7 +191,8 @@ class AdlProvider:
             name = a.strAdapterName.decode("utf-8", "replace")
             self._indexes.append(int(a.iAdapterIndex))
             self._integrated.append(self._is_apu(int(a.iAdapterIndex), name))
-            devices.append(DeviceInfo(constants.gpu.VENDOR_AMD, dev_id, subsys, name))
+            devices.append(DeviceInfo(constants.gpu.VENDOR_AMD, dev_id, subsys, name,
+                                      integrated=self._integrated[-1]))
         if not devices:
             raise ProviderUnavailable("no AMD GPU with Overdrive 8+ (PMLog)", permanent=True)
         return devices
