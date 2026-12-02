@@ -812,3 +812,56 @@ def test_a_multi_entry_snooze_survives_the_config_and_the_old_format_still_loads
     cfg["update_snooze"] = ";".join(["2.2.1@2026-11-14T15:00:00Z"] * 5)   # over the bound
     cm.save(cfg)
     assert ConfigManager(tmp_path / "NetSpeedTray_Config.json").load()["update_snooze"] == ""
+
+
+# ------------------------------------------- review 2.2.3 S4: turning the switch on checks right away
+
+@pytest.mark.parametrize("before, after, fires", [(False, True, True), (True, True, False),
+                                                  (False, False, False), (True, False, False)],
+                         ids=["off_to_on", "stays_on", "stays_off", "on_to_off"])
+def test_settings_save_checks_now_only_when_the_switch_turns_on(qtbot, settings_dialog, before, after, fires):
+    from PyQt6.QtCore import Qt
+    dlg, parent = settings_dialog
+    cfg = dict(constants.config.defaults.DEFAULT_CONFIG, beta_updates=before)
+    dlg.reset_with_config(cfg, is_startup_enabled=False)
+    dlg.general_page.beta_updates.setChecked(after)
+    qtbot.mouseClick(dlg.save_button, Qt.MouseButton.LeftButton)
+    assert parent.beta_updates_turned_on.call_count == (1 if fires else 0)
+
+
+def test_settings_cancel_never_checks(qtbot, settings_dialog):
+    from PyQt6.QtCore import Qt
+    dlg, parent = settings_dialog
+    dlg.general_page.beta_updates.setChecked(True)
+    qtbot.mouseClick(dlg.cancel_button, Qt.MouseButton.LeftButton)
+    parent.beta_updates_turned_on.assert_not_called()
+
+
+def _switch_fake(config):
+    checker = MagicMock()
+    checker.should_check.return_value = False          # checked an hour ago: not due for ~23 h
+    fake = _widget_fake(config, update_checker=checker, _secure_updater=None, _update_auto_source=None)
+    fake._run_automatic_update_check = types.MethodType(W._run_automatic_update_check, fake)
+    return fake, checker
+
+
+def test_turning_the_switch_on_checks_now_despite_the_24h_interval(no_policy):
+    fake, checker = _switch_fake({"update_snooze": "", "beta_updates": True, "check_for_updates": True})
+    W.beta_updates_turned_on(fake)
+    checker.check_now.assert_called_once_with()
+    assert fake._update_auto_source == "beta versions turned on"   # automatic: an offer is a flyout
+    # The ordinary automatic checks still wait for the interval.
+    W._run_automatic_update_check(fake, "periodic")
+    checker.check_now.assert_called_once_with()
+
+
+@pytest.mark.parametrize("config, policy", [
+    ({"check_for_updates": False, "beta_updates": True}, None),                  # the user's toggle off
+    ({"check_for_updates": True, "beta_updates": True}, "DisableUpdateCheck"),   # IT: no checks
+    ({"check_for_updates": True, "beta_updates": True}, "DisableBetaUpdates"),   # IT: no betas
+], ids=["checks_off", "update_policy", "beta_policy"])
+def test_turning_the_switch_on_respects_the_toggle_and_policies(monkeypatch, config, policy):
+    monkeypatch.setattr(uc, "policy_value_set", lambda name: name == policy)
+    fake, checker = _switch_fake(dict(config, update_snooze=""))
+    W.beta_updates_turned_on(fake)
+    checker.check_now.assert_not_called()

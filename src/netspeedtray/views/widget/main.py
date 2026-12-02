@@ -3426,11 +3426,19 @@ class NetworkSpeedWidget(QWidget):
         return bool(getattr(self, "_will_quit_app", False) or getattr(self, "_cleanup_running", False)
                     or getattr(self, "_cleanup_done", False))
 
-    def _run_automatic_update_check(self, reason: str) -> None:
+    def beta_updates_turned_on(self) -> None:
+        """Settings saved "Get beta versions" turned on (off -> on): look for a beta now, not up to
+        24 h later at the next due check (review 2.2.3 S4). An automatic check in every other way -
+        the user's toggle and both IT policies still apply, and an offer comes as the flyout."""
+        self._run_automatic_update_check("beta versions turned on", skip_interval=True)
+
+    def _run_automatic_update_check(self, reason: str, skip_interval: bool = False) -> None:
         """Periodic / after-resume update check. Silent like the startup one, and an available
         release is offered with a non-modal flyout, never a dialog (_show_pending_update_offer).
         Never runs while a prompt is open, an update is being applied, or the app is quitting;
-        should_check() enforces the 24 h interval, the user's toggle and the IT policy."""
+        should_check() enforces the 24 h interval, the user's toggle and the IT policy.
+        ``skip_interval`` (the beta switch just turned on): everything but the 24 h interval - the
+        toggle, DisableUpdateCheck and DisableBetaUpdates still stop it."""
         try:
             checker = getattr(self, "update_checker", None)
             if checker is None or self._app_is_quitting():
@@ -3444,7 +3452,12 @@ class NetworkSpeedWidget(QWidget):
                         return
                 except RuntimeError:   # already deleteLater'd: nothing in flight
                     pass
-            if not checker.should_check():
+            if skip_interval:
+                from netspeedtray.core.update_checker import (automatic_update_checks_allowed,
+                                                              beta_channel_enabled)
+                if not (automatic_update_checks_allowed(self.config) and beta_channel_enabled(self.config)):
+                    return
+            elif not checker.should_check():
                 return
             self.logger.info("Automatic update check (%s).", reason)
             if not getattr(self, "_manual_update_check", False):
