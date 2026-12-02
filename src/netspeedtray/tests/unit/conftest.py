@@ -92,6 +92,12 @@ def _no_leaked_win_event_hooks():
     before = set(_live_win_event_hooks())
     yield
     leaked = [t for t in _live_win_event_hooks() if t not in before]
+    # stop() only posts WM_QUIT, it does not join: a hook its owner already stopped may still be
+    # unwinding its message loop. Give those a moment; only a hook nobody stopped is a leak.
+    for t in leaked:
+        if getattr(t, "_stop_requested", False):
+            t.join(2.0)
+    leaked = [t for t in leaked if t.is_alive()]
     if not leaked:
         return
     for t in leaked:
@@ -119,69 +125,6 @@ def _no_shared_pdh_luids(monkeypatch):
     test's set must never collapse another test's adapters."""
     from netspeedtray.core import gpu_adapters
     monkeypatch.setattr(gpu_adapters, "_last_pdh_luids", None)
-
-
-@pytest.fixture(autouse=True)
-def _no_real_vendor_gpu_libraries(monkeypatch):
-    """No StatsMonitorThread under test may load a real GPU vendor library (C8: NVML / Level Zero / ADL)
-    on the developer's PC - pyzes would read the real Intel iGPU and make every GPU test depend on the
-    machine. Tests of the vendor layer inject fake providers (VendorGpuReader(factories=...))."""
-    from netspeedtray.core.gpu_vendor import reader
-    monkeypatch.setattr(reader, "PROVIDER_FACTORIES", {})
-    # Nor read this PC's HAGS setting (HwSchMode): with it on, a PDH-read NVIDIA/AMD card would carry
-    # the F3 hover note and GPU results would depend on the machine. Tests that need it set _hags_mode.
-    from netspeedtray.core import gpu_vendor
-    monkeypatch.setattr(gpu_vendor, "hags_mode", lambda: None)
-
-
-def fake_pynvml_module(pci_device_id=0x282010DE, subsys=0x8A2C103C):
-    """A stand-in for the ``pynvml`` module (nvidia-ml-py): one NVIDIA GPU, counted calls."""
-    import types
-    calls = {"init": 0, "shutdown": 0}
-
-    class NVMLError(Exception):
-        def __init__(self, value=999):
-            super().__init__(value)
-            self.value = value
-
-    def init():
-        calls["init"] += 1
-
-    def shutdown():
-        calls["shutdown"] += 1
-
-    nv = types.SimpleNamespace(
-        NVMLError=NVMLError, NVMLError_LibraryNotFound=type("NVMLError_LibraryNotFound", (NVMLError,), {}),
-        NVML_ERROR_NOT_SUPPORTED=3, NVML_ERROR_LIBRARY_NOT_FOUND=12, NVML_TEMPERATURE_GPU=0,
-        nvmlInit=init, nvmlShutdown=shutdown, nvmlDeviceGetCount=lambda: 1,
-        nvmlDeviceGetHandleByIndex=lambda i: f"h{i}",
-        nvmlDeviceGetPciInfo=lambda h: types.SimpleNamespace(pciDeviceId=pci_device_id, pciSubSystemId=subsys),
-        nvmlDeviceGetName=lambda h: b"NVIDIA GeForce RTX",
-        nvmlDeviceGetUtilizationRates=lambda h: types.SimpleNamespace(gpu=99),
-        nvmlDeviceGetTemperatureV=lambda h, s: 77,
-        nvmlDeviceGetPowerUsage=lambda h: 123000,
-        nvmlDeviceGetMemoryInfo=lambda h: types.SimpleNamespace(total=4096 * 2 ** 20))
-    return nv, calls
-
-
-@pytest.fixture(params=["no_vendor_library", "nvml_present"])
-def vendor_nvml_present(request, monkeypatch):
-    """C8 review #5: run a 2.2.1 GPU suite (Optimus, #236) both without any vendor library and with a fake
-    NVML present. Those suites' adapters carry no PCI device id, so NVML can never match their cards -
-    and an NVIDIA card NVML cannot match must behave exactly as in 2.2.1 (nvidia-smi, PDH, LHM), whatever
-    NVML lists. The reader runs inline here (no worker threads per test)."""
-    if request.param == "nvml_present":
-        import functools
-        from netspeedtray.core import gpu_vendor
-        from netspeedtray.core.gpu_vendor import nvidia, reader
-        nv, calls = fake_pynvml_module()
-        monkeypatch.setattr(reader, "PROVIDER_FACTORIES", {"nvidia": lambda: nvidia.NvmlProvider(nvml=nv)})
-        from netspeedtray.core import monitor_thread
-        # Inline, on the monitor's own clock (the suites fake ``monitor_thread.time``).
-        monkeypatch.setattr(gpu_vendor, "VendorGpuReader", functools.partial(
-            reader.VendorGpuReader, threaded=False, clock=lambda: monitor_thread.time.monotonic()))
-        return calls
-    return None
 
 
 @pytest.fixture(autouse=True)
