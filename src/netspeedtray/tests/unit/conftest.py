@@ -92,6 +92,12 @@ def _no_leaked_win_event_hooks():
     before = set(_live_win_event_hooks())
     yield
     leaked = [t for t in _live_win_event_hooks() if t not in before]
+    # stop() only posts WM_QUIT, it does not join: a hook its owner already stopped may still be
+    # unwinding its message loop. Give those a moment; only a hook nobody stopped is a leak.
+    for t in leaked:
+        if getattr(t, "_stop_requested", False):
+            t.join(2.0)
+    leaked = [t for t in leaked if t.is_alive()]
     if not leaked:
         return
     for t in leaked:
