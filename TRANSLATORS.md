@@ -213,6 +213,9 @@ Other locales (English, German, Spanish) are currently maintained by the project
 > - `UPDATE_RELEASE_PAGE_LINK` - a link right after it that opens the beta's page on GitHub: "See the release page".
 > - **Hebrew:** masculine singular, like the rest of `he_IL` ("קבל גרסאות בטא", "נסה תכונות חדשות מוקדם").
 
+> 🆕 **Pending native review for 2.2.3 (see #364):** every non-English value below is machine-drafted (AI-assisted) and not yet checked by a native speaker - Hungarian, Bengali and Hebrew included. All 16 translated locales.
+> - `CONN_HEALTH_ROUTER_TOOLTIP` / `CONN_HEALTH_INTERNET_TOOLTIP` - **only the last sentence changed**: "Older history is per minute, so short drops there are estimated." is now "Drops recorded before version 2.2.3 are estimated, so the shortest ones may be missing." From 2.2.3 on, drops are recorded exactly; only history from older versions is estimated. The rest of each tooltip is your existing text - keep `{seconds}`, and keep `2.2.3` as written.
+
 ## How translation works in NetSpeedTray
 
 - Each locale lives in a single JSON file under [`src/netspeedtray/constants/locales/`](src/netspeedtray/constants/locales/)
