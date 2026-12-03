@@ -1551,6 +1551,12 @@ class NetworkSpeedWidget(QWidget):
                 self._draw_paint_error(painter, "Render Error")
                 return
 
+            pm = self.position_manager
+            slack_on_right = bool(
+                self.config.get("pin_left_edge", False)
+                and pm is not None
+                and pm.is_left_anchored() is True
+            )
             render_widget(
                 painter, self.rect(), self.renderer, self.layout_manager.paint_config(self.renderer.config),
                 self._build_metrics(),
@@ -1559,6 +1565,7 @@ class NetworkSpeedWidget(QWidget):
                 network_width=getattr(self.layout_manager, "_network_width", None),
                 font=self.current_font,
                 paused=self.is_paused,
+                slack_on_right=slack_on_right,
             )
         except Exception as e:
             self.logger.error(f"Error in paintEvent: {e}", exc_info=True)

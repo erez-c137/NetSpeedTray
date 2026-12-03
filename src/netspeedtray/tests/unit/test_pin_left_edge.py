@@ -476,6 +476,30 @@ def test_left_anchor_refresh_first_sight_requests_a_slot_probe(monkeypatch):
     assert slot == [hwnd] and waits == [(hwnd, 0.25)] and background == []
 
 
+def test_left_anchor_refresh_waits_only_once_per_hwnd_when_probe_fails(monkeypatch):
+    """A bar whose probe keeps returning (None, None) must NOT stall the UI for 250 ms every
+    30 s (PR #604 fifth-round review): the wait runs once per taskbar HWND (first sight only);
+    subsequent refreshes on the same HWND fall back to the background queue, while a fresh HWND
+    from an Explorer restart gets its own first-sight wait."""
+    _pin_alignment(monkeypatch, 1)
+    scr = _screen(0, 1920)
+    pm, _widget = _manager({"pin_left_edge": True}, scr)
+    clock = _Clock(100.0)
+    monkeypatch.setattr(pm_mod.time, "monotonic", clock.monotonic)
+    background, slot, waits = [], [], []
+    _stub_probe_plumbing(monkeypatch, (None, None, False), background, slot, waits)
+    tb1 = pm._state.taskbar_info
+    pm._refresh_left_anchor_layout(tb1)
+    assert slot == [tb1.hwnd] and waits == [(tb1.hwnd, 0.25)] and background == []
+    clock.t += constants.timeouts.TRAYLESS_BAR_LAYOUT_REFRESH_S + 1.0
+    pm._refresh_left_anchor_layout(tb1)
+    assert slot == [tb1.hwnd] and waits == [(tb1.hwnd, 0.25)]   # no second 250 ms UI stall
+    assert background == [tb1.hwnd]
+    tb2 = _taskbar(scr, hwnd=tb1.hwnd + 1)
+    pm._refresh_left_anchor_layout(tb2)
+    assert slot == [tb1.hwnd, tb2.hwnd] and waits == [(tb1.hwnd, 0.25), (tb2.hwnd, 0.25)]
+
+
 def test_left_anchor_refresh_known_layout_uses_the_background_queue(monkeypatch):
     """With a layout already known, the refresh goes through the background queue (never the
     one-taskbar slot - the yield and the side-bar placement own it), rate-limited to one request
@@ -532,6 +556,189 @@ def test_pinned_context_judges_the_anchored_spot(monkeypatch):
     assert ctx.stepped is None and ctx.tray_spot is None
     assert ctx.may_hide is True
     assert ctx.drop_key is None and ctx.saved_drop is None
+    assert ctx.drop_config_key == "left_anchor_drop_offset"
+
+
+def test_pinned_context_returns_busy_on_dpi_mismatch(monkeypatch):
+    """Removing the DPI-mismatch BUSY check from _pinned_overlap_context would judge UIA pixels
+    against the wrong scale during a live DPI transition."""
+    _pin_alignment(monkeypatch, 1)
+    scr = _screen(0, 1920)
+    tb = _overlap_info(scr)
+    pm, _widget = _manager({"pin_left_edge": True, "hide_when_apps_cover": True}, scr, taskbar=tb)
+    pm._app_overlap_info = tb
+    with patch.object(taskbar_utils, "current_dpi_for_hwnd", return_value=1.5):
+        assert pm._app_overlap_context() == BUSY
+    with patch.object(taskbar_utils, "current_dpi_for_hwnd", return_value=1.0):
+        assert isinstance(pm._app_overlap_context(), OverlapContext)
+
+
+def test_pinned_drop_on_buttons_saves_and_survives_restart(monkeypatch):
+    """Dropping a dragged pinned widget onto the app buttons persists `left_anchor_drop_offset`
+    so the yield stays off across restarts until seen clear once or reset."""
+    _pin_alignment(monkeypatch, 1)
+    scr = _screen(0, 1920)
+    tb = _overlap_info(scr)
+    saved = []
+    ctl = types.SimpleNamespace(result=None, workers=[], bar=(0, 1032, 1920, 1080))
+
+    def start():
+        ctl.workers.append(taskbar_utils._layout_worker)
+
+    fresh = {"hwnd": 0, "apps": None, "widgets": None, "group": None, "overflow": None,
+             "pending": False, "done": False, "gen": 0, "running": False, "started": 0.0,
+             "landed": 0}
+
+    def run_probe(pm_inst, group):
+        ctl.result = (group, (6, 1032, 158, 1080), group, None, None, None)
+        pm_inst._app_yield._probe_timer.stop()
+        pm_inst._app_yield._fire_probe()
+        while ctl.workers:
+            ctl.workers.pop(0)()
+        pm_inst._app_yield._poll_probe()
+
+    taskbar_utils._layout_state.update(fresh)
+    pm = pm2 = None
+    try:
+        with patch.object(taskbar_utils, "_start_layout_worker", side_effect=start), \
+                patch.object(taskbar_utils, "_query_taskbar_layout_blocking",
+                             side_effect=lambda _h: ctl.result), \
+                patch.object(taskbar_utils, "_taskbar_window_rect",
+                             side_effect=lambda _h: ctl.bar):
+            cfg = {"pin_left_edge": True, "hide_when_apps_cover": True, "left_anchor_drag_dx": 300}
+            pm, _w = _manager(cfg, scr, taskbar=tb)
+            pm.on_app_yield_persist = lambda upd: (pm._state.config.update(upd), saved.append(upd))
+            pm._app_overlap_info = tb
+            pm._app_yield._state.confirm_ms = 0
+            pm._app_yield.sync()
+            pm.note_user_drop()
+            # Widget is at 158 + 8 + 300 = 466..551; group covers it -> saved to left_anchor_drop_offset.
+            run_probe(pm, (400, 1032, 1400, 1080))
+            assert pm.is_yielding_to_apps() is False
+            assert saved[-1] == {"left_anchor_drop_offset": 300}
+            pm._app_yield.detach()
+
+            # Restart: fresh PositionManager with saved config keeps suppression while dx matches.
+            taskbar_utils._layout_state.update(fresh)
+            pm2, _w2 = _manager(dict(pm._state.config), scr, taskbar=tb)
+            pm2.on_app_yield_persist = lambda upd: (pm2._state.config.update(upd), saved.append(upd))
+            pm2._app_overlap_info = tb
+            pm2._app_yield._state.confirm_ms = 0
+            pm2._app_yield.sync()
+            run_probe(pm2, (400, 1032, 1400, 1080))
+            assert pm2.is_yielding_to_apps() is False
+
+            # Seen clear once: baseline is spent and cleared.
+            run_probe(pm2, (700, 1032, 1200, 1080))
+            assert saved[-1] == {"left_anchor_drop_offset": None}
+            run_probe(pm2, (400, 1032, 1400, 1080))
+            assert pm2.is_yielding_to_apps() is True
+    finally:
+        if pm is not None:
+            pm._app_yield.detach()
+        if pm2 is not None:
+            pm2._app_yield.detach()
+
+    from netspeedtray.views.settings.dialog import SettingsDialog
+    assert "left_anchor_drop_offset" in SettingsDialog.RESET_ALL_HIDDEN
+    schema = constants.config.defaults.VALIDATION_SCHEMA["left_anchor_drop_offset"]
+    assert schema["type"] == (int, type(None)) and schema["default"] is None
+
+
+def test_pinned_drop_and_tray_drop_stay_isolated_across_mode_switches(monkeypatch):
+    """Toggling pin_left_edge on the same taskbar HWND switches drop_config_key and does not
+    carry over suppression or clobber the other mode's saved drop baseline."""
+    _pin_alignment(monkeypatch, 1)
+    scr = _screen(0, 1920)
+    tb = _overlap_info(scr)
+    pm, widget = _manager({"pin_left_edge": True, "hide_when_apps_cover": True,
+                           "left_anchor_drag_dx": 300, "left_anchor_drop_offset": 300,
+                           "tray_offset_x": -500, "app_overlap_drop_offset": -500},
+                          scr, taskbar=tb)
+    pm._app_overlap_info = tb
+    widget.pos.return_value = QPoint(1200, 1032)
+    try:
+        pm._app_yield.sync()
+        assert pm._app_yield.drop_config_key == "left_anchor_drop_offset"
+        assert pm._app_yield._state.suppressed is True
+        # Switch pin off on the same HWND, with a different tray_offset_x than saved_drop (-500):
+        # the tray side must NOT inherit the pinned suppression.
+        pm._state.config["pin_left_edge"] = False
+        pm._state.config["tray_offset_x"] = -450
+        pm._app_yield.sync()
+        assert pm._app_yield.drop_config_key == "app_overlap_drop_offset"
+        assert pm._app_yield._state.suppressed is False
+    finally:
+        pm._app_yield.detach()
+
+
+def test_reset_position_clears_left_anchor_drop_offset(monkeypatch):
+    _pin_alignment(monkeypatch, 1)
+    scr = _screen(0, 1920)
+    tb = _overlap_info(scr)
+    saved = []
+    pm, _w = _manager({"pin_left_edge": True, "left_anchor_drag_dx": 300,
+                       "left_anchor_drop_offset": 300}, scr, taskbar=tb)
+    pm.on_app_yield_persist = saved.append
+    monkeypatch.setattr(pm_mod, "get_taskbar_info", lambda *a, **k: tb)
+    pm.reset_to_default()
+    assert pm._state.config["left_anchor_drop_offset"] is None
+    assert {"left_anchor_drop_offset": None} in saved
+
+
+def test_move_to_default_for_session_uses_anchor_without_clearing_drag_dx(monkeypatch):
+    _pin_alignment(monkeypatch, 1)
+    scr = _screen(0, 1920)
+    tb = _overlap_info(scr)
+    pm, widget = _manager({"pin_left_edge": True, "left_anchor_drag_dx": 200}, scr, taskbar=tb)
+    with patch("netspeedtray.core.position_manager.QApplication.screenAt", return_value=scr):
+        assert pm.move_to_default_for_session() is True
+    assert widget.move.call_args[0][0] == 158 + GAP
+    assert pm._state.config["left_anchor_drag_dx"] == 200
+
+
+def test_pinned_render_puts_slack_on_the_right(q_app):
+    """When left-anchored, spare worst-case width (hardware headroom, network slot slack, or
+    cycle widest-phase reserve) lands on the RIGHT so the readout stays tight against the
+    anchor instead of adding extra gap beside the weather button (PR #604 fifth-round review)."""
+    from PyQt6.QtGui import QImage, QPainter
+    from netspeedtray.constants.i18n import I18nStrings
+    from netspeedtray.utils.widget_paint import WidgetMetrics, render_widget
+    from netspeedtray.utils.widget_renderer import WidgetRenderer
+
+    cfg = dict(constants.config.defaults.DEFAULT_CONFIG)
+    cfg.update({
+        "widget_display_mode": "side_by_side",
+        "speed_display_mode": "always_mbps",
+        "monitor_cpu_enabled": True,
+        "monitor_gpu_enabled": True,
+        "show_hardware_temps": True,
+        "show_hardware_power": True,
+    })
+    renderer = WidgetRenderer(cfg, I18nStrings("en_US"))
+    metrics = WidgetMetrics(upload_mbps=0.1, download_mbps=1.2, cpu_usage=8.0, gpu_usage=None)
+    margin = constants.renderer.TEXT_MARGIN
+
+    def paint_bounds(slack_on_right: bool, display_mode: str = "side_by_side") -> QRect:
+        renderer.config.widget_display_mode = display_mode
+        img = QImage(460, 48, QImage.Format.Format_ARGB32_Premultiplied)
+        p = QPainter(img)
+        render_widget(p, QRect(0, 0, 460, 48), renderer, renderer.config, metrics,
+                      layout_mode="horizontal", cycle_mode="network_only",
+                      network_width=130, slack_on_right=slack_on_right)
+        p.end()
+        return QRect(renderer.get_content_bounds())
+
+    tray_bounds = paint_bounds(False, "side_by_side")
+    pin_bounds = paint_bounds(True, "side_by_side")
+    assert tray_bounds.left() > margin + 20      # tray side pushed slack onto the left
+    assert pin_bounds.left() == margin           # pinned side starts right at the left margin
+    assert pin_bounds.right() < 460 - margin     # spare width sits on the right
+
+    cycle_tray = paint_bounds(False, "cycle")
+    cycle_pin = paint_bounds(True, "cycle")
+    assert cycle_tray.left() > margin + 20
+    assert cycle_pin.left() == margin
 
 
 def test_pinned_context_falls_back_when_the_pin_does_not_apply(monkeypatch):
@@ -1080,17 +1287,15 @@ def test_pin_card_uses_the_review_copy():
 
 
 def test_pin_description_copy_mirrored_to_every_locale():
-    """The review's description sentence is mirrored to all 17 locales (they go to the
-    translators with 2.2.2). It carries no digits, so the fixed-text digits scan (bn_BD's native
-    numerals) has nothing to convert."""
+    """Every locale carries a non-empty PIN_LEFT_EDGE_DESC entry (kept flexible so native
+    translations pass once they replace the English placeholder)."""
     import json
-    expected = ("Sits beside the Widgets button, or at the far left if Widgets is turned off. "
-                "Drag it along the bar to move it; Reset position brings it back.")
     locales = Path(__file__).parents[3] / "netspeedtray" / "constants" / "locales"
     checked = 0
     for p in sorted(locales.glob("*.json")):
         data = json.loads(p.read_bytes().decode("utf-8"))
-        assert data["PIN_LEFT_EDGE_DESC"] == expected, p.name
+        val = data.get("PIN_LEFT_EDGE_DESC")
+        assert isinstance(val, str) and val.strip(), p.name
         checked += 1
     assert checked == 17
 

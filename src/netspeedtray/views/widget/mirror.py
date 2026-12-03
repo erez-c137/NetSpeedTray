@@ -422,6 +422,12 @@ class MirrorWidget(QWidget):
             self._sync_renderer()
             if not self.renderer or not self.current_metrics:
                 return
+            pm = self.position_manager
+            slack_on_right = bool(
+                main.config.get("pin_left_edge", False)
+                and pm is not None
+                and pm.is_left_anchored() is True
+            )
             render_widget(
                 painter, self.rect(), self.renderer, self.layout_manager.paint_config(self.renderer.config),
                 main._build_metrics(),
@@ -430,6 +436,7 @@ class MirrorWidget(QWidget):
                 network_width=getattr(self.layout_manager, "_network_width", None),
                 font=self.current_font,
                 paused=main.is_paused,
+                slack_on_right=slack_on_right,
             )
         except Exception as e:
             self.logger.error("[%s] paint failed: %s", self._tag, e, exc_info=True)

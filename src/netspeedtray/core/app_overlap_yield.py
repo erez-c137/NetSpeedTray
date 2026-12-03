@@ -124,8 +124,9 @@ class OverlapContext:
     dpi: float
     widget: Span                       # the widget's x span (real, or computed while hidden), logical px
     centered: Optional[bool] = None    # TaskbarAl: True centred, False left, None unknown
-    drop_key: Optional[int] = None     # the user's drag offset (tray_offset_x) when one is in force
+    drop_key: Optional[int] = None     # the user's drag offset (tray_offset_x or left_anchor_drag_dx) when in force
     saved_drop: Optional[int] = None   # the drop offset saved as "on the buttons, keep it" (H2)
+    drop_config_key: str = "app_overlap_drop_offset"  # config key holding saved_drop for this mode
     # What re-lays the bar's tray end without a new HWND: (TaskbarAl, tray left in physical px, Widgets
     # on). A change re-probes, so the Widgets box the default spot steps left of (rc.3) never goes stale.
     layout_key: Optional[tuple] = None
@@ -278,6 +279,7 @@ class AppOverlapYield(QObject):
         self._hold_until = 0.0                   # unknown readings keep a yield until then (0: no hold yet)
         self._model_dpi: Optional[float] = None  # the scale ``_model`` was converted at
         self._persisted_drop: Optional[int] = None
+        self._drop_config_key: str = "app_overlap_drop_offset"
         self._misfit_logged = False              # "buttons outside the taskbar" logged for this run
         self._last_group_rect = None             # the last judged UIA group (physical px), for the log
         self._layout_key: Optional[tuple] = None  # OverlapContext.layout_key at the last (re)probe
@@ -357,6 +359,11 @@ class AppOverlapYield(QObject):
         self.detach("NetSpeedTray was started again - staying visible for this session")
         return True
 
+    @property
+    def drop_config_key(self) -> str:
+        """The config key holding the active mode's saved drop offset."""
+        return self._drop_config_key
+
     def sync(self) -> None:
         """The 1 s refresh tick (and every refresh): attach / detach from the current context, then
         the bounded re-check while yielded or near."""
@@ -373,7 +380,7 @@ class AppOverlapYield(QObject):
             if self._hwnd:
                 self.detach(ctx if isinstance(ctx, str) else "the widget is not on a native horizontal taskbar")
             return
-        if int(ctx.hwnd) != self._hwnd:
+        if int(ctx.hwnd) != self._hwnd or ctx.drop_config_key != self._drop_config_key:
             self._attach(ctx)
             return
         if self._note_may_hide(ctx):
@@ -451,12 +458,15 @@ class AppOverlapYield(QObject):
         return True
 
     def _attach(self, ctx: OverlapContext) -> None:
-        """A (new) taskbar. A re-created one (Explorer restart: a new HWND) keeps a yield for the hold
-        window; a saved "dropped on the buttons" offset that is still in force suppresses it."""
-        keep = bool(self._hwnd) and self._state.yielded and ctx.may_hide
+        """A (new) taskbar or placement side. A re-created taskbar on the same side (Explorer
+        restart: a new HWND) keeps a yield for the hold window and any in-session suppression;
+        switching between the tray side and the left-anchor pin starts fresh against the new
+        side's own saved drop baseline."""
+        same_side = (not self._hwnd) or ctx.drop_config_key == self._drop_config_key
+        keep = bool(self._hwnd) and same_side and self._state.yielded and ctx.may_hide
         for timer in (self._probe_timer, self._poll_timer, self._followup_timer):
             timer.stop()
-        suppressed = self._state.suppressed
+        suppressed = self._state.suppressed if same_side else False
         self._state.reset()
         self._retreated = False
         self._step_clear_since = None
@@ -475,6 +485,9 @@ class AppOverlapYield(QObject):
         self._hwnd = int(ctx.hwnd)
         self._layout_key = ctx.layout_key
         self._may_hide = ctx.may_hide
+        self._drop_config_key = ctx.drop_config_key
+        if not same_side:
+            self._persisted_drop = None
         if keep:
             self._state.yielded = True
             self._hold_until = self._clock() + constants.timeouts.APP_YIELD_NEW_TASKBAR_HOLD_MS / 1000.0
@@ -482,7 +495,8 @@ class AppOverlapYield(QObject):
                          "probed.", self._hwnd)
         if suppressed or (ctx.saved_drop is not None and ctx.saved_drop == ctx.drop_key):
             self._state.suppressed = True
-            self._persisted_drop = ctx.saved_drop
+            if ctx.saved_drop is not None and ctx.saved_drop == ctx.drop_key:
+                self._persisted_drop = ctx.saved_drop
         self._log.debug("App-button yield watching taskbar %s.", self._hwnd)
         self._schedule(0)
 

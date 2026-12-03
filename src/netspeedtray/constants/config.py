@@ -465,6 +465,9 @@ class ConfigConstants:
         # The tray_offset_x the user dropped the widget at ON the app buttons (#24 drop baseline): the
         # yield stays off for that spot, across restarts, until a probe sees it clear once. None = none.
         "app_overlap_drop_offset": None,
+        # The left_anchor_drag_dx the user dropped the pinned widget at ON the app buttons (#24
+        # left-anchor drop baseline): same contract as app_overlap_drop_offset on the tray side.
+        "left_anchor_drop_offset": None,
         "cpu_load_high_threshold": DEFAULT_CPU_LOAD_HIGH_THRESHOLD,
         "cpu_load_low_threshold": DEFAULT_CPU_LOAD_LOW_THRESHOLD,
         "gpu_load_high_threshold": DEFAULT_GPU_LOAD_HIGH_THRESHOLD,
@@ -667,6 +670,7 @@ class ConfigConstants:
         "app_overlap_notice_shown": {"type": bool, "default": False},
         "second_launch_notice_shown": {"type": bool, "default": False},
         "app_overlap_drop_offset": {"type": (int, type(None)), "default": None},
+        "left_anchor_drop_offset": {"type": (int, type(None)), "default": None},
         "cpu_load_high_threshold": {"type": (int, float), "default": DEFAULT_CPU_LOAD_HIGH_THRESHOLD, "min": 0, "max": 100},
         "cpu_load_low_threshold": {"type": (int, float), "default": DEFAULT_CPU_LOAD_LOW_THRESHOLD, "min": 0, "max": 100},
         "gpu_load_high_threshold": {"type": (int, float), "default": DEFAULT_GPU_LOAD_HIGH_THRESHOLD, "min": 0, "max": 100},

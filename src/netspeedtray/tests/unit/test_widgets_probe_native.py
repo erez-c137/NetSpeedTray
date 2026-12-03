@@ -109,3 +109,38 @@ def test_pin_keeps_the_probe_alive_after_the_nudge_was_shown():
                                          "pin_left_edge": True})
     NetworkSpeedWidget._maybe_nudge_widgets_overlap(fake, None)
     assert tu._widgets_probe_enabled is True
+
+
+def test_pin_keeps_the_probe_alive_when_the_nudge_latches():
+    """When the one-time overlap nudge fires and sets its latch for the first time with
+    `pin_left_edge` on, the probe stays enabled (PR #604 fifth-round review)."""
+    import types
+    from unittest.mock import MagicMock
+    from netspeedtray import constants
+    from netspeedtray.views.widget.main import NetworkSpeedWidget
+
+    tb = MagicMock()
+    tb.hwnd = 0x1234
+    tb.is_primary = True
+    tb.dpi_scale = 1.0
+    tb.widgets_rect = (10, 1032, 160, 1080)
+    tb.get_edge_position.return_value = constants.TaskbarEdge.BOTTOM
+
+    fake = types.SimpleNamespace(
+        _widgets_nudge_shown=False,
+        logger=MagicMock(),
+        i18n=types.SimpleNamespace(),
+        config={"widgets_overlap_nudge_shown": False, "pin_left_edge": True, "tray_offset_x": 100},
+        update_config=MagicMock(),
+        x=lambda: 20,
+        y=lambda: 1032,
+        width=lambda: 80,
+        height=lambda: 48,
+    )
+    with patch("netspeedtray.views.widget.main.QTimer.singleShot"), \
+            patch.object(tu, "taskbar_layout_widgets_content", return_value=None), \
+            patch.object(tu, "screen_origin", return_value=(0, 0)):
+        NetworkSpeedWidget._maybe_nudge_widgets_overlap(fake, tb)
+    assert fake._widgets_nudge_shown is True
+    fake.update_config.assert_called_once_with({"widgets_overlap_nudge_shown": True})
+    assert tu._widgets_probe_enabled is True

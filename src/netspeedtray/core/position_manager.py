@@ -1111,6 +1111,9 @@ class PositionManager(QObject):
         # probe for, and when (_refresh_left_anchor_layout - same shape as the tray-less refresh).
         self._left_anchor_probe_key: Optional[tuple] = None
         self._left_anchor_probe_at: float = 0.0
+        # Taskbar HWNDs whose one-shot 250 ms first-sight layout wait already ran, so a bar whose
+        # probe keeps failing retries in the background without stalling the UI every 30 s.
+        self._left_anchor_waited_hwnds: set[int] = set()
         # The last GOOD anchor the pin computed for a bar: (the bar SCREEN's device name, base x in
         # logical px, the taskbar's DPI scale, the screen geometry it was read at) - kept while the
         # Widgets button is enabled but its span is still unknown (an Explorer restart, or a
@@ -1553,6 +1556,10 @@ class PositionManager(QObject):
             return None
         return base + constants.layout.LEFT_ANCHOR_GAP_PX
 
+    def is_left_anchored(self) -> bool:
+        """Whether the widget is currently docked at the left end (`pin_left_edge` applying)."""
+        return bool(self._state.config.get('pin_left_edge', False)) and self.left_anchor_spot_x() is not None
+
     def _left_anchor_drag_dx(self) -> int:
         """The user's drag offset from the left anchor (``left_anchor_drag_dx``, clamped >= 0)."""
         value = self._state.config.get("left_anchor_drag_dx",
@@ -1628,14 +1635,18 @@ class PositionManager(QObject):
             if pending:
                 return   # a probe is in flight; it answers the next placement pass
             if apps is None and widgets is None:
-                # First sight of this bar (startup, a TaskbarCreated's fresh HWND): a one-shot slot
-                # probe with a short bounded wait, so the FIRST pinned placement anchors off the
-                # real button instead of flashing on it until a background probe lands - the same
-                # L1 precedent as the side-bar placement's first decision. A failed / timed-out
-                # probe leaves the bar-left anchor in charge until the background cadence retries.
-                taskbar_utils.request_taskbar_layout_probe(hwnd)
-                taskbar_utils.wait_for_taskbar_layout(
-                    hwnd, constants.timeouts.SIDE_BAR_FIRST_LAYOUT_WAIT_MS / 1000.0)
+                if hwnd not in self._left_anchor_waited_hwnds:
+                    # First sight of this bar HWND (startup, a TaskbarCreated's fresh HWND): a
+                    # one-shot slot probe with a short bounded wait, so the FIRST pinned placement
+                    # anchors off the real button instead of flashing on it until a background probe
+                    # lands - the same L1 precedent as the side-bar placement's first decision. Keyed
+                    # to the HWND so a bar whose probe keeps failing never stalls the UI every 30 s.
+                    self._left_anchor_waited_hwnds.add(hwnd)
+                    taskbar_utils.request_taskbar_layout_probe(hwnd)
+                    taskbar_utils.wait_for_taskbar_layout(
+                        hwnd, constants.timeouts.SIDE_BAR_FIRST_LAYOUT_WAIT_MS / 1000.0)
+                else:
+                    taskbar_utils.request_background_layout_probe(hwnd)
             else:
                 # A box is already known: refresh it on the background queue (never the slot - the
                 # #24 yield and the side-bar placement own it), so a button that widens / moves is
@@ -1644,7 +1655,7 @@ class PositionManager(QObject):
         except Exception as e:  # noqa: BLE001 - never break placement over a probe request
             self._logger.debug("left-anchor layout refresh failed: %s", e)
 
-    def _apply_geometry(self, x: int, y: int) -> None:
+    def _apply_geometry(self, x: int, y: int, *, use_left_anchor_drag: bool = True) -> None:
         """Moves the widget to (x, y) unless it is already there (no redundant OS calls)."""
         # Left-anchor pin (Settings > Widget, `pin_left_edge`): anchor the widget to the FIRST
         # shell thing on the LEFT of its taskbar - the Widgets/weather button's right edge when
@@ -1670,7 +1681,7 @@ class PositionManager(QObject):
                     screen = self._state.widget.screen() or QApplication.primaryScreen()
                 spot = self.left_anchor_spot_x(screen=screen)
                 if spot is not None:
-                    x = self._left_anchor_drag_x(spot, screen)
+                    x = self._left_anchor_drag_x(spot, screen) if use_left_anchor_drag else spot
             except Exception:
                 self._logger.debug("Left-anchor pin could not resolve an anchor; keeping x=%s", x)
         new_rect = QRect(x, y, self._state.widget.width(), self._state.widget.height())
@@ -1964,10 +1975,11 @@ class PositionManager(QObject):
         the rest of this session, and True; otherwise the yield stays on (#373) and False."""
         return self._app_yield.suspend_for_session()
 
-    def _persist_app_drop(self, value: Optional[int]) -> None:
-        self._state.config["app_overlap_drop_offset"] = value
+    def _persist_app_drop(self, value: Optional[int], key: Optional[str] = None) -> None:
+        target = key if key is not None else self._app_yield.drop_config_key
+        self._state.config[target] = value
         if self.on_app_yield_persist is not None:
-            self.on_app_yield_persist({"app_overlap_drop_offset": value})
+            self.on_app_yield_persist({target: value})
 
     def _app_overlap_context(self):
         """The yield's view of the widget. A string when it must not yield (the reason, for the log):
@@ -2104,9 +2116,9 @@ class PositionManager(QObject):
         two clear readings confirm room. There is no second spot (no stepped/tray_spot pair): the
         pin has a single place to be. ``None`` when the pin does not apply to this bar (the caller
         then judges the normal tray spot); ``BUSY`` when the monitor's scale disagrees with the
-        taskbar snapshot - one coordinate space per judgement, as on the tray side. The drop
-        baseline stays a tray-side concept (``app_overlap_drop_offset``): a drop while pinned only
-        suppresses the yield until the anchored spot is seen clear once, as before."""
+        taskbar snapshot - one coordinate space per judgement, as on the tray side. Dropping a
+        dragged pinned widget onto the app buttons saves ``left_anchor_drop_offset`` (the pinned
+        counterpart of ``app_overlap_drop_offset``) until seen clear once or reset."""
         spot = self.left_anchor_spot_x(info)
         if spot is None:
             return None
@@ -2118,7 +2130,12 @@ class PositionManager(QObject):
         current = taskbar_utils.current_dpi_for_hwnd(int(info.hwnd))
         if current is not None and abs(current - dpi) > 1e-3:
             return BUSY
+        dx = self._left_anchor_drag_dx()
         anchored_x = self._left_anchor_drag_x(spot)
+        drop_key = dx if dx != constants.config.defaults.DEFAULT_LEFT_ANCHOR_DRAG_DX else None
+        saved = self._state.config.get("left_anchor_drop_offset")
+        if self._app_yield_copy:
+            drop_key = saved = None
         # The screen's Qt x origin: the UIA group is converted around it, the same space the
         # anchored span is judged in (taskbar_utils.physical_to_logical, #373).
         x_origin = taskbar_utils.screen_origin(info)[0]
@@ -2131,7 +2148,9 @@ class PositionManager(QObject):
         layout_key = (align, tray_left, taskbar_utils.widgets_button_enabled())
         return OverlapContext(hwnd=int(info.hwnd), dpi=dpi, widget=(anchored_x, anchored_x + width),
                               centered=None if align is None else align == 1,
-                              drop_key=None, saved_drop=None,
+                              drop_key=drop_key,
+                              saved_drop=saved if isinstance(saved, int) else None,
+                              drop_config_key="left_anchor_drop_offset",
                               layout_key=layout_key, stepped=None, tray_spot=None,
                               may_hide=may_hide, x_origin=x_origin)
 
@@ -2279,6 +2298,9 @@ class PositionManager(QObject):
         self.update_position()
         self.ensure_topmost()
         self._app_yield.note_position_reset()
+        for key in ("app_overlap_drop_offset", "left_anchor_drop_offset"):
+            if self._state.config.get(key) is not None:
+                self._persist_app_drop(None, key=key)
 
     def move_to_default_for_session(self) -> bool:
         """
@@ -2297,14 +2319,13 @@ class PositionManager(QObject):
         session_cfg = dict(self._state.config)
         session_cfg.update(position_x=None, position_y=None,
                            tray_offset_x=defaults.DEFAULT_TRAY_OFFSET_X,
-                           tray_offset_y=defaults.DEFAULT_TRAY_OFFSET_Y,
-                           left_anchor_drag_dx=defaults.DEFAULT_LEFT_ANCHOR_DRAG_DX)
+                           tray_offset_y=defaults.DEFAULT_TRAY_OFFSET_Y)
         pos = self._calculator.calculate_position(
             info, size, session_cfg, side_placement=self._side_placement_for(info, size[1]))
         if not pos:
             return False
         self._last_applied_geometry = None
-        self._apply_geometry(pos.x, pos.y)
+        self._apply_geometry(pos.x, pos.y, use_left_anchor_drag=False)
         return True
 
     def _ensure_taskbar_owner(self, hwnd: int) -> bool:
@@ -2797,22 +2818,19 @@ class PositionManager(QObject):
                         prev_class, _window_band(prev), tb_band, outcome)
         return ok
 
-    def _log_recovery(self, now: float, debug_msg: str, *args, info_msg: Optional[str] = None) -> None:
+    def _log_recovery(self, now: float, debug_msg: str, *args) -> None:
         """
-        Log a re-seat: INFO for the first one of an episode, DEBUG for the rest (#327). ``info_msg``
-        overrides the fixed INFO line (the left-anchor recovery re-asserts topmost AT the anchor
-        instead of re-seating above the taskbar - a support bundle should tell them apart). A
-        re-seat within _BURIAL_LOG_SETTLE_S of the widget docking or of a tray change is the shell
-        laying the taskbar out, not a burial worth a support-bundle line: DEBUG, and the INFO line
-        stays for the next real one (rc.2 W8 - a startup false burial or a tray-icon arrival used
-        it up).
+        Log a re-seat: INFO for the first one of an episode, DEBUG for the rest (#327). A re-seat
+        within _BURIAL_LOG_SETTLE_S of the widget docking or of a tray change is the shell laying
+        the taskbar out, not a burial worth a support-bundle line: DEBUG, and the INFO line stays
+        for the next real one (rc.2 W8 - a startup false burial or a tray-icon arrival used it up).
         """
         settling = bool(self._layout_settle_ts) and now - self._layout_settle_ts < _BURIAL_LOG_SETTLE_S
         if self._first_recovery_logged or settling:
             self._logger.debug(debug_msg + (" (taskbar settling after a dock / tray change)" if settling else ""),
                          *args)
             return
-        self._logger.info(info_msg or "Widget recovered from taskbar burial - re-seated directly above the taskbar.")
+        self._logger.info("Widget recovered from taskbar burial - re-seated directly above the taskbar.")
         self._first_recovery_logged = True
         self._recovery_info_ts = now
 
