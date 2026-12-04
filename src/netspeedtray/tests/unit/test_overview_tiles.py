@@ -691,6 +691,70 @@ def test_sparkline_paints_baseline_when_sparse(q_app):
     s.repaint()
 
 
+def _render_hero_spark(direction, down, up):
+    """Paint a hero-style dual Sparkline (pure red download, pure blue upload, scale labels on) into a
+    transparent image; returns (image, text width of "0", text width of the top label)."""
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtGui import QFont, QFontMetrics, QImage, QRegion
+    from PyQt6.QtWidgets import QApplication, QWidget
+    app = QApplication.instance()
+    was = app.layoutDirection()
+    app.setLayoutDirection(direction)   # as monitor.py does for an RTL language (painters default to it)
+    try:
+        s = Sparkline("#FF0000")
+        s.resize(400, 90)
+        s.set_dual(down, up, "#0000FF", scale_label="309.0 Mbps", curve=0.5)
+        img = QImage(400, 90, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(Qt.GlobalColor.transparent)
+        # DrawChildren only - no window background - so every opaque pixel is one the sparkline drew.
+        s.render(img, QPoint(0, 0), QRegion(), QWidget.RenderFlag.DrawChildren)
+    finally:
+        app.setLayoutDirection(was)
+    f = QFont(); f.setPixelSize(9)
+    fm = QFontMetrics(f)
+    return (img.convertToFormat(QImage.Format.Format_ARGB32),
+            fm.horizontalAdvance("0"), fm.horizontalAdvance("309.0 Mbps"))
+
+
+def _px_kinds(img, xs, ys):
+    """Count the 'line' (saturated red/blue) and 'text' (grey) pixels in a region."""
+    line = text = 0
+    for y in ys:
+        for x in xs:
+            c = img.pixelColor(x, y)
+            if c.alpha() < 40:
+                continue
+            r, g, b = c.red(), c.green(), c.blue()
+            if max(r, b) - g > 60 and abs(r - b) > 60:
+                line += 1
+            elif max(r, g, b) - min(r, g, b) < 30:
+                text += 1
+    return line, text
+
+
+@pytest.mark.parametrize("rtl", [False, True], ids=["ltr", "rtl"])
+def test_scale_labels_never_touch_the_trend(q_app, rtl):
+    """The hero's bottom-left "0" read as ".0": the trend's first point (round cap + antialiasing)
+    leaked left of the label's clip box, and a trace at zero ran just under the glyph. Each label's
+    corner must hold the label's grey text and no trend pixel at all - in RTL too, where a plain
+    AlignLeft moved the labels to the right edge, over the newest data."""
+    from PyQt6.QtCore import Qt
+    direction = Qt.LayoutDirection.RightToLeft if rtl else Qt.LayoutDirection.LeftToRight
+    n = 40
+    # Both traces sit at zero at the left edge (the bottom label's corner) ...
+    img, zero_w, _ = _render_hero_spark(direction, [0.0] * 5 + [50.0] * (n - 5), [0.0] * n)
+    h = img.height()
+    corner_x = range(0, 4 + zero_w + 1)        # the label is drawn from x = pad + 2 = 4
+    line, text = _px_kinds(img, corner_x, range(h - 16, h))
+    assert text > 0, "the 0 label is not in the bottom-left corner"
+    assert line == 0, f"{line} trend pixels touch the 0 label"
+    # ... and a download that starts at the top of the scale (the top label's corner).
+    img, _, top_w = _render_hero_spark(direction, [100.0] * 5 + [10.0] * (n - 5), [0.0] * n)
+    line, text = _px_kinds(img, range(0, 4 + top_w + 1), range(0, 15))
+    assert text > 0, "the top-of-scale label is not in the top-left corner"
+    assert line == 0, f"{line} trend pixels touch the top-of-scale label"
+
+
 # --- F19 (rc.2): data-usage honesty line under the cap bar --------------------------------
 
 def test_cap_card_says_this_pc_only_and_how_much_of_the_period_was_recorded(q_app):
