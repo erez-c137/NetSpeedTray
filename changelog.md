@@ -284,7 +284,7 @@ temperature setup matches today's LibreHardwareMonitor, and Settings uses cleare
 - Two test-suite fixes: a DB-worker shutdown test times the worker's wake-up instead of the whole shutdown,
   so a busy CI runner no longer fails it ([#645]), and no test may leave a `WinEventHook` thread running - leaked
   system-wide hooks from tests using a fake taskbar handle could crash a full run ([#646]).
-- Tests: N passed - the full suite on the release commit (2.2.1: 8,923).
+- Tests: 9,974 passed, 46 skipped - the full suite on the release commit (2.2.1: 8,923).
 
 [#364]: https://github.com/erez-c137/NetSpeedTray/issues/364
 [#590]: https://github.com/erez-c137/NetSpeedTray/pull/590
