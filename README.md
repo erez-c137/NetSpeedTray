@@ -49,7 +49,7 @@ winget install --id erez-c137.NetSpeedTray
 
 ## Why NetSpeedTray?
 
-Windows has shown network usage in Task Manager since forever - but you have to *open Task Manager to see it*, and it's gone the moment you click away. That's the gap I wanted to fill on my own machine, and I couldn't find a widget I trusted to do it cleanly.
+Windows has shown network usage in Task Manager since forever - but you have to *open Task Manager to see it*, and it's gone the moment you click away. There was nothing on the taskbar I could just glance at to see how my internet was doing. That's the gap I wanted to fill on my own machine, and I couldn't find a widget I trusted to do it cleanly.
 
 So I built NetSpeedTray: live up/down speeds, CPU and GPU utilization, temperatures, and power draw - all sitting in your taskbar where you can glance at them without breaking your flow. No browser tab open, no telemetry, no ads, no tracking. Built with Python and PyQt6, and signed by the [SignPath Foundation](https://signpath.org/) so it installs cleanly.
 
