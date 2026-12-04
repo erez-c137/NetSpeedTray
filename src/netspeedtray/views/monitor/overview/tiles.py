@@ -208,7 +208,11 @@ class Sparkline(QWidget):
         pts = points(self._series)
 
         # The scale labels' boxes (top-left max, bottom-left "0"): the trend is clipped out of them, so
-        # a spike never draws through the readout - whatever the surface colour behind the card.
+        # a spike never draws through the readout - whatever the surface colour behind the card. Each
+        # box runs out to the widget's edges beside its label (left edge, and the top / bottom edge):
+        # the line's round cap and antialiasing reach ~1 px left of x=pad, and a trace sitting at
+        # zero runs along base_y just under the "0" - a box stopping at x=pad / base_y-1 let both
+        # show, so the bottom label read ".0" with the line's first point beside it.
         labels = []
         if self._scale_label:
             f = QFont(); f.setPixelSize(9)
@@ -216,8 +220,10 @@ class Sparkline(QWidget):
             for text, rect, align in (
                     (self._scale_label, QRectF(pad + 2, pad + 1.0, gw - 4, 12), Qt.AlignmentFlag.AlignTop),
                     ("0", QRectF(pad + 2, base_y - 13, gw - 4, 12), Qt.AlignmentFlag.AlignBottom)):
-                labels.append((text, rect, align,
-                               QRectF(rect.x() - 2, rect.y(), fm.horizontalAdvance(text) + 6, rect.height())))
+                right = rect.x() + fm.horizontalAdvance(text) + 4   # 4 px of air before the trend
+                top = 0.0 if align == Qt.AlignmentFlag.AlignTop else rect.y()
+                bottom = rect.bottom() if align == Qt.AlignmentFlag.AlignTop else float(self.height())
+                labels.append((text, rect, align, QRectF(0.0, top, right, bottom - top)))
 
         p = QPainter(self)
         try:
@@ -263,8 +269,11 @@ class Sparkline(QWidget):
                 f = QFont(); f.setPixelSize(9)
                 p.setFont(f)
                 p.setPen(QColor(sc["text_secondary"]))
+                # AlignAbsolute: the time axis runs left-to-right in every language, so the scale stays
+                # on the left in RTL too - a plain AlignLeft is mirrored to the right edge under an RTL
+                # app, away from its clip box and on top of the newest data.
                 for text, rect, align, _box in labels:
-                    p.drawText(rect, int(Qt.AlignmentFlag.AlignLeft | align), text)
+                    p.drawText(rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute | align), text)
         finally:
             p.end()
 
