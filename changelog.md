@@ -166,6 +166,9 @@ get betas from inside the app.
 - **A hand-edited settings file can't stop the app from starting.** A list or object where the speed
   unit belongs now falls back to the default, and absurdly nested JSON is set aside as `.corrupt` like
   any other unreadable file. ([#652])
+- **The Overview's network graph keeps its scale labels clear.** The line's first point showed beside the
+  "0", so it read ".0", and in Hebrew both labels were drawn on the right edge over the newest data. The
+  labels stay on the left in every language now, with a little space before the line. ([#655])
 
 ### Localization
 
@@ -193,6 +196,7 @@ get betas from inside the app.
 [#638]: https://github.com/erez-c137/NetSpeedTray/discussions/638
 [#646]: https://github.com/erez-c137/NetSpeedTray/pull/646
 [#652]: https://github.com/erez-c137/NetSpeedTray/pull/652
+[#655]: https://github.com/erez-c137/NetSpeedTray/pull/655
 [@bungyblue]: https://github.com/bungyblue
 [@cscsanaki]: https://github.com/cscsanaki
 
