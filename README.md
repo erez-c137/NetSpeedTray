@@ -7,7 +7,9 @@
 <img src="screenshots/widget_hero_2.2.gif" alt="NetSpeedTray widget on the Windows taskbar, next to the clock - live upload and download speeds, the mini graph in Trend and Detailed styles, CPU and GPU stats, everything at once, split graphs, a light taskbar, and the compact layout on a side taskbar" width="626" />
 
 **Live network speeds, CPU/GPU stats, temperatures, and power draw - right on your Windows taskbar.**
-Free and open source, signed, no ads, no telemetry. The feature Windows forgot.
+The feature Windows forgot.
+
+Free & open source (GPLv3) · Signed installer · No ads, no telemetry · 17 languages
 
 [**Install**](#install) · [**Quick Start**](#quick-start) · [**Features**](#what-you-get) · [**The Monitor**](#the-monitor) · [**Hardware & temperatures**](#hardware-monitoring---do-i-need-librehardwaremonitor) · [**FAQ**](#faq) · [**Discussions**](https://github.com/erez-c137/NetSpeedTray/discussions) · [**Support 💛**](#-support-netspeedtray)
 
@@ -21,15 +23,15 @@ Free and open source, signed, no ads, no telemetry. The feature Windows forgot.
 
 ## Install
 
+**Easiest:** get it from the [**Microsoft Store**](https://apps.microsoft.com/detail/XP9MHWQZJPLQM8) - one click, the same free, signed app. It's the *only* NetSpeedTray on the Store; anything with a similar name isn't this project.
+
+**With WinGet:**
+
 ```powershell
 winget install --id erez-c137.NetSpeedTray
 ```
 
-Or grab the latest [**Setup.exe** or **Portable.zip**](https://github.com/erez-c137/NetSpeedTray/releases/latest) directly. Both are signed by the SignPath Foundation, so Windows shows a verified publisher instead of an "unknown publisher" warning.
-
-Also on the [**Microsoft Store**](https://apps.microsoft.com/detail/XP9MHWQZJPLQM8) - the same signed installer and the same free, open-source app, one click from the Store. It's the *only* NetSpeedTray on the Store; anything with a similar name isn't this project.
-
-**Which one?** **Setup.exe** installs NetSpeedTray for you; **Portable.zip** runs from any folder and updates itself in place. WinGet and the Store install the same signed Setup.
+**Or download it** from [Releases](https://github.com/erez-c137/NetSpeedTray/releases/latest): **Setup.exe** installs it for you; **Portable.zip** runs from any folder and updates itself in place. Both are signed by the SignPath Foundation, so Windows shows a verified publisher instead of an "unknown publisher" warning. WinGet and the Store install the same signed Setup.
 
 **Requirements:** Windows 11 or 10 (64-bit) - Windows 11 is the main target, Windows 10 is best-effort, and Windows 7 and 8 aren't supported. The widget needs no admin rights. CPU/GPU **temperatures** on some hardware need an optional helper - [see below](#hardware-monitoring---do-i-need-librehardwaremonitor).
 
@@ -236,13 +238,6 @@ Installed with Setup, WinGet or the Store: **Settings → Apps → Installed app
 </details>
 
 <details>
-<summary><b>Do I need LibreHardwareMonitor?</b></summary>
-
-Often no - see the [hardware table above](#hardware-monitoring---do-i-need-librehardwaremonitor). Usage stats, NVIDIA GPU temperature and NVIDIA/Intel power work natively; LHM (run as admin, with its Remote Web Server on) is the universal fallback and the realistic way to get **AMD CPU** temperature and power. The widget never asks for admin itself.
-
-</details>
-
-<details>
 <summary><b>Can I set a data limit and get warned?</b></summary>
 
 Yes - **Settings → Network → Data usage**. Set a monthly cap and a billing reset day, and you get 80% / 100% alerts (you can turn them off). The alert is a quiet flyout above the widget, and the hover card and the Monitor show how much of the cap you've used. The cap counts what the **Monitoring mode** counts, on this PC only: **Auto** meters just the adapter your traffic is routed through (with a VPN connected that is usually the VPN's, so its overhead and any traffic that bypasses it are left out), while **Physical adapters only** adds up every real adapter and leaves VPN, tunnel and virtual adapters out so nothing is counted twice - the closer match to your provider's bill.
@@ -304,10 +299,8 @@ You probably grabbed an unsigned dev build. The official releases ([Setup.exe / 
 - **GPU picker** - on a PC with two or more GPUs, choose which one the widget shows (Automatic follows the busiest); the hover card lists **every GPU** with its own usage and memory, plus temperature and power where you've turned them on
 - **Hybrid (Optimus) laptops** - the NVIDIA GPU is left to sleep: NetSpeedTray reads its temperature and power only while it's already awake, and the hover card marks it **Idle** meanwhile
 - **°C or °F**, and **Brand / Match text / Custom** colors for the CPU and GPU labels
-- **Hover card** - today's and this month's data usage on hover, plus CPU, GPU, memory and battery if you like; click to pin; optionally show hardware *only* there
 - **Temperatures** - CPU: LibreHardwareMonitor web server, then LHM v0.9.4/OpenHardwareMonitor (WMI), then ACPI thermal zones; GPU: LibreHardwareMonitor, then NVIDIA `nvidia-smi`
 - **Power (Watts)** - CPU (LHM, else Intel RAPL) and GPU (LHM, else NVIDIA, else Intel iGPU RAPL); an opportunistic whole-system figure on laptops running on battery. Desktops can't read true wall power in software, so the Monitor honestly shows the CPU + GPU breakdown
-- **LibreHardwareMonitor auto-detection** - if LHM (web server on, v0.9.5+) or LHM v0.9.4/OHM is running as admin, it's picked up automatically for temps/power across all vendors
 
 ### The Monitor
 - **Overview** - at-a-glance tiles + adaptive sparklines, a network hero card, a context strip, a Data-usage card, and Most connections
@@ -348,7 +341,6 @@ You probably grabbed an unsigned dev build. The official releases ([Setup.exe / 
 ### Security & Privacy
 - **Digitally signed** by the [SignPath Foundation](https://signpath.org/) - a verified publisher, not an "unknown publisher" warning
 - **100% open source** (GPLv3) - no ads, no tracking, no telemetry · [Privacy Policy](privacy.md)
-- **Your history is a plain SQLite file you can query yourself** - schema, units and example queries in [DATABASE.md](DATABASE.md)
 - **PII obfuscation** - logs auto-redact paths, IPs (incl. IPv6), MACs, hostnames, and interface GUIDs - and network-adapter names are replaced with **stable pseudonyms**, so repeated log lines still correlate for debugging without carrying the labels you gave your adapters
 - **Latency boundary** - pings only your own router by default; a public host only if you opt in and name it
 - **Local metrics endpoint** - off by default; when on, it answers this PC only (loopback-bound, non-local peers and foreign `Host` headers refused) and sends nothing
