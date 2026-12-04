@@ -120,10 +120,10 @@ So I built NetSpeedTray: live up/down speeds, CPU and GPU utilization, temperatu
   <summary>&nbsp;&nbsp;<b>⚙️ Settings</b> - six pages, a live preview, and a Windows 11 feel</summary>
   <br/>
   <div align="center">
-    <img src="screenshots/settings_appearance_2.0.png" alt="NetSpeedTray Settings - Appearance page" width="780" />
-    <p><sub><b>Appearance</b> - fonts, colors, and arrow-style presets, with a live widget preview at the bottom that updates as you change things.</sub></p>
+    <img src="screenshots/settings_appearance_2.2.2.png" alt="NetSpeedTray Settings - Appearance page" width="780" />
+    <p><sub><b>Appearance</b> - fonts, colors, speed units and arrow styles, with a live widget preview at the bottom that updates as you change things.</sub></p>
     <br/>
-    <img src="screenshots/settings_general_2.2.1.png" alt="NetSpeedTray Settings - General page" width="780" />
+    <img src="screenshots/settings_general_2.2.2.png" alt="NetSpeedTray Settings - General page" width="780" />
     <p><sub><b>General</b> - language, update rate, startup, automatic update checks, double-/middle-click actions and what the right-click menu shows. Six pages in all: General · Widget · Appearance · Hardware · Network · Advanced.</sub></p>
   </div>
 </details>
@@ -135,7 +135,7 @@ So I built NetSpeedTray: live up/down speeds, CPU and GPU utilization, temperatu
 Double-click the widget (or pick **Show Monitor** from the right-click menu) for the whole story behind the numbers: one window, three tabs - **Overview, Network, Hardware** - on one shared timeline.
 
 <div align="center">
-  <img src="screenshots/monitor_overview_2.2.1.png" alt="NetSpeedTray Monitor - Overview tab" width="860" />
+  <img src="screenshots/monitor_overview_2.2.2.png" alt="NetSpeedTray Monitor - Overview tab" width="860" />
   <p><sub><b>Overview</b> - live network, CPU, GPU and memory at a glance, your data usage, your connection's health, and which apps hold the most connections. Click any card for details.</sub></p>
 </div>
 
@@ -145,7 +145,7 @@ Double-click the widget (or pick **Show Monitor** from the right-click menu) for
   <summary>&nbsp;&nbsp;<b>🌐 Network</b> - history graph + per-app connections</summary>
   <br/>
   <div align="center">
-    <img src="screenshots/monitor_network_2.0.png" alt="NetSpeedTray Monitor - Network tab" width="820" />
+    <img src="screenshots/monitor_network_2.2.2.png" alt="NetSpeedTray Monitor - Network tab" width="820" />
     <p><sub>Up/down history over a live per-app <b>connection</b> list - how many each program holds, how many are active, and the distinct hosts it reaches - with an adapter filter that scopes the graph and the totals. Per-app <i>connections</i>, not per-app speeds - Windows can't split network bytes by app without a kernel driver.</sub></p>
   </div>
 </details>
@@ -154,7 +154,7 @@ Double-click the widget (or pick **Show Monitor** from the right-click menu) for
   <summary>&nbsp;&nbsp;<b>🖥️ Hardware</b> - combined CPU/GPU graph + per-process usage</summary>
   <br/>
   <div align="center">
-    <img src="screenshots/monitor_hardware_2.0.png" alt="NetSpeedTray Monitor - Hardware tab" width="820" />
+    <img src="screenshots/monitor_hardware_2.2.2.png" alt="NetSpeedTray Monitor - Hardware tab" width="820" />
     <p><sub>A combined CPU + GPU + RAM history graph (separate axes or one at a time, optional smoothing, fixed or auto scale) over a live per-process <b>CPU / RAM / GPU%</b> list, plus a telemetry band of temperatures, power, and memory.</sub></p>
   </div>
 </details>
