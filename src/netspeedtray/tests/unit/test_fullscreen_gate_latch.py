@@ -45,7 +45,7 @@ def gate(monkeypatch):
     world = {"fg": 0, "on_screen": {JAVA, NORMAL, DESKTOP}, "covering": {JAVA, INVISIBLE_FS}}
     monkeypatch.setattr(widget_main, "get_taskbar_info",
                         lambda preferred_screen_name=None: types.SimpleNamespace(hwnd=TB_HWND))
-    monkeypatch.setattr(widget_main, "is_taskbar_visible", lambda tb: True)
+    monkeypatch.setattr(widget_main, "is_taskbar_visible", lambda tb, **_: True)
     monkeypatch.setattr(widget_main, "is_taskbar_obstructed", lambda tb, h: h in world["covering"])
     monkeypatch.setattr(widget_main, "is_window_on_screen", lambda h: h in world["on_screen"],
                         raising=False)
