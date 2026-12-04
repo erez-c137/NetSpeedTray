@@ -33,6 +33,8 @@ try:
 except ImportError:  # pragma: no cover - non-Windows / missing pywin32
     win32pdh = None
 
+from netspeedtray.utils import pdh_counters
+
 _PID_RE = re.compile(r"pid_(\d+)_")
 _GPU_COUNTER_PATH = r"\GPU Engine(*)\Utilization Percentage"
 
@@ -158,7 +160,7 @@ class HardwareActivityWorker(QObject):
             return
         try:
             self._gpu_query = win32pdh.OpenQuery()
-            self._gpu_counter = win32pdh.AddCounter(self._gpu_query, _GPU_COUNTER_PATH)
+            self._gpu_counter = pdh_counters.add_counter(win32pdh, self._gpu_query, _GPU_COUNTER_PATH)   # English path (F1)
             win32pdh.CollectQueryData(self._gpu_query)   # prime (rate counters need two collects)
         except Exception as exc:
             self.logger.debug("Per-PID GPU PDH unavailable: %s", exc)

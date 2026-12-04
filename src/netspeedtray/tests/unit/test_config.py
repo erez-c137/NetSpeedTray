@@ -743,3 +743,25 @@ def test_unreadable_config_that_cannot_be_moved_or_copied_logs_that_a_save_repla
     assert not any("will not be overwritten" in m for m in messages)
     assert any("Failed to copy the config file to" in m and "next save will replace it" in m
                for m in messages)
+
+
+@pytest.mark.parametrize("bad", [[], ["bits"], {}, {"a": 1}])
+def test_non_string_unit_type_loads_as_default(tmp_path, bad):
+    """2.2.2 config fuzz: a hand-edited list/dict unit_type raised TypeError (unhashable) in the
+    unit migration and stopped startup. It must load and fall back to the default unit."""
+    path = _write_config_file(tmp_path, {"config_version": "1.5", "unit_type": bad, "font_size": 10})
+    cfg = ConfigManager(path).load()
+    assert cfg["unit_type"] == constants.config.defaults.DEFAULT_CONFIG["unit_type"]
+    assert cfg["font_size"] == 10
+
+
+def test_absurdly_nested_config_is_moved_aside(tmp_path):
+    """2.2.2 config fuzz: JSON nested ~5000 deep raised RecursionError out of load(), so the file
+    was neither loaded nor set aside. It is unusable: treat it like any corrupt file."""
+    path = tmp_path / "NetSpeedTray_Config.json"
+    path.write_text("[" * 5000 + "]" * 5000, encoding="utf-8")
+    broken = path.read_bytes()
+    cfg = ConfigManager(path).load()
+    assert cfg == constants.config.defaults.DEFAULT_CONFIG
+    assert path.with_name(f"{path.name}.corrupt").read_bytes() == broken
+    ConfigManager(path).save(dict(cfg))     # and a later save is not refused

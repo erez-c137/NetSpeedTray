@@ -15,6 +15,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+# C8 review #5: each test runs without a vendor library AND with a fake NVML present (conftest).
+pytestmark = pytest.mark.usefixtures("vendor_nvml_present")
+
 from netspeedtray import constants
 from netspeedtray.core import gpu_adapters
 from netspeedtray.core import monitor_thread as mt
@@ -558,3 +561,40 @@ def test_a_verdict_from_before_temp_and_power_were_off_is_not_reused(q_app, monk
     clock.t += 3600
     r = _blind_read_tick(t, clock)
     assert t._nvidia_gate_open is False and (r.temp, r.power) == (None, None)
+
+
+
+# --- C8: an NVML that MATCHES the hybrid dGPU (re-check #3) ------------------------------------------
+
+def test_a_matching_nvml_never_initialises_while_the_dgpu_sleeps(q_app, monkeypatch, clock, vendor_nvml_present):
+    """The dGPU carries the PCI identity the fake NVML (conftest) reports, so with NVML present it is
+    matched: nvmlInit never runs while the dGPU sleeps - not at start, not over a long idle, not after a
+    query rebuild on idle samples - and opens only on a clean sample of the dGPU's own activity, then
+    shuts down when the gate closes. Without a vendor library: 2.2.1's nvidia-smi path, unchanged."""
+    rtx = RTX._replace(device_id=0x2820, subsys_id=0x8A2C103C)
+    t = _thread([UHD, rtx, BRD], True, monkeypatch)
+    assert _spawn_times(t, clock, [IGPU_BUSY] * 60) == []        # asleep: no nvidia-smi either way
+    calls = vendor_nvml_present
+    if calls is None:
+        assert _spawn_times(t, clock, [DGPU_BUSY] * 11) == [0, 5, 10]
+        return
+    assert calls["init"] == 0
+    busy = [_tick(t, clock, DGPU_BUSY) for _ in range(4)]
+    assert calls["init"] == 1 and busy[-1].util_source == "nvidia" and busy[-1].temp == 77.0
+    for _ in range(30):
+        _tick(t, clock, IGPU_BUSY)
+    assert calls == {"init": 1, "shutdown": 1}
+    # Busy again, then the PC sleeps mid-game (monotonic time stands still) and resume rebuilds the
+    # query: the dGPU's 15 s hold is still "recent", but only idle samples follow - NVML stays closed.
+    for _ in range(4):
+        _tick(t, clock, DGPU_BUSY)
+    assert calls == {"init": 2, "shutdown": 1}
+    t._cleanup_gpu_query()
+    assert calls == {"init": 2, "shutdown": 2}
+    t._gpu_query, t._gpu_util_counter, t._gpu_vram_counter, t._gpu_shared_counter = 123, 1, 2, 3
+    t._gpu_util_settling = True
+    for _ in range(10):
+        _tick(t, clock, IGPU_BUSY)
+    assert calls == {"init": 2, "shutdown": 2}
+    # nvidia-smi ran at most once - at the first wake, before NVML had listed its devices.
+    assert t._run_child.call_count <= 1

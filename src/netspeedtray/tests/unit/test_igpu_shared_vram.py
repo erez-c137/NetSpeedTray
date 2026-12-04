@@ -159,7 +159,7 @@ def test_an_nvidia_driver_keeps_the_dedicated_path(thread):
 def test_query_init_reads_the_static_facts_and_a_rebuild_rereads_them(thread):
     thread._gpu_query = None
     with patch.object(gpu_adapters, "enumerate_adapters", side_effect=[[INTEL_UHD], [INTEL_UHD, ARC_DGPU]]), \
-         patch("win32pdh.OpenQuery", return_value=77), patch("win32pdh.AddCounter", return_value=5), \
+         patch("win32pdh.OpenQuery", return_value=77), patch("win32pdh.AddEnglishCounter", return_value=5), \
          patch("win32pdh.CollectQueryData"), patch("win32pdh.CloseQuery"):
         assert thread._init_gpu_query() is True
         assert thread._gpu_adapters == [INTEL_UHD]

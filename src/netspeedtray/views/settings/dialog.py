@@ -1319,6 +1319,12 @@ class SettingsDialog(QDialog):
             if hasattr(self.parent_widget, 'handle_settings_changed'):
                 self.parent_widget.handle_settings_changed(self._for_widget(final_settings), save_to_disk=True)
             self._refresh_metrics_status()
+            # "Get beta versions" turned on (off -> on only): check now rather than at the next due
+            # automatic check, up to 24 h away (review 2.2.3 S4). The widget keeps every other gate.
+            if (final_settings.get("beta_updates") is True
+                    and self.original_config.get("beta_updates", False) is not True
+                    and hasattr(self.parent_widget, "beta_updates_turned_on")):
+                self.parent_widget.beta_updates_turned_on()
             
             # Determine startup change
             requested_startup = final_settings.get("start_with_windows", False)

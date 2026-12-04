@@ -12,6 +12,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+# C8 review #5: each test runs without a vendor library AND with a fake NVML present (conftest).
+pytestmark = pytest.mark.usefixtures("vendor_nvml_present")
+
 from netspeedtray import constants
 from netspeedtray.constants.i18n import I18nStrings
 from netspeedtray.core import gpu_adapters
@@ -62,18 +65,20 @@ def _poll(t, util=NVIDIA_BUSIER, shared=None, dedicated=None):
 
 def test_balciseri_machine_lists_each_card_with_its_own_readings(thread):
     """The #236 machine: RTX 3 % / 26 °C / 17.5 W / 1.17 of 12 GiB; APU 0 % / 38 °C (its own VR SoC,
-    its only sensor) / 6 W - each from its OWN sensor group, discrete first."""
+    its only sensor) / 6 W - each from its OWN sensor group, discrete first.
+    C8: with no NVML for the RTX, its utilization is LHM's "GPU Core" load (2 %, NvAPI - NVML's number),
+    not PDH's 3 %; the APU stays on PDH (LHM's load is used for NVIDIA cards only)."""
     thread._lhm_http.get_snapshot.return_value = parse_snapshot(balciseri_data_json())
     shared = {f"luid_0x00000000_0x{APU_LUID:08X}_phys_0": 900 * MIB}
     r = _poll(thread, shared=shared)
-    assert (r.util, r.temp, r.power) == (3.0, 26.0, 17.5)    # the taskbar's Automatic: unchanged
+    assert (r.util, r.util_source, r.temp, r.power) == (2.0, "lhm", 26.0, 17.5)
     rtx, apu = thread._gpu_cards(include_temp=True, include_power=True)
-    assert (rtx.name, rtx.integrated, rtx.util, rtx.temp, rtx.power) == (
-        "NVIDIA GeForce RTX 5070", False, 3.0, 26.0, 17.5)
+    assert (rtx.name, rtx.integrated, rtx.util, rtx.util_source, rtx.temp, rtx.power) == (
+        "NVIDIA GeForce RTX 5070", False, 2.0, "lhm", 26.0, 17.5)   # the taskbar's value and source
     assert rtx.vram_used_gib == pytest.approx(1200 / 1024) and rtx.vram_total_gib == pytest.approx(12.0)
     assert not rtx.vram_shared
-    assert (apu.name, apu.integrated, apu.util, apu.temp, apu.power) == (
-        "AMD Radeon Graphics", True, 0.0, 38.0, 6.0)
+    assert (apu.name, apu.integrated, apu.util, apu.util_source, apu.temp, apu.power) == (
+        "AMD Radeon Graphics", True, 0.0, "pdh", 38.0, 6.0)
     # An iGPU's memory is its shared usage against its shared budget, like the picked-iGPU readout.
     assert apu.vram_shared and apu.vram_used_gib == pytest.approx(900 / 1024)
     assert apu.vram_total_gib == pytest.approx(15.0)
@@ -115,11 +120,13 @@ def test_one_gpu_lists_nothing(thread):
 def test_the_poll_reads_no_more_pdh_arrays_and_returns_the_same_tuple(thread):
     """Golden-test constraint: the list adds no GpuPollResult field and no PDH read (``_poll`` hands
     out exactly three arrays and would fail on a fourth). ``idle`` (2.2.1) is the picked card's
-    "Idle" verdict, not the list's - appended after the golden's fields, which it slices to."""
+    "Idle" verdict, not the list's, ``util_source`` (C8) where the utilization came from and
+    ``windows_note`` (F3, 2.2.3) the hover note's verdict - all appended after the golden's fields, which
+    it slices to."""
     thread._lhm_http.get_snapshot.return_value = parse_snapshot(balciseri_data_json())
     r = _poll(thread)
     assert type(r)._fields == ("util", "vram_used", "vram_total", "temp", "power", "vram_is_shared", "present",
-                              "idle")
+                              "idle", "util_source", "windows_note")
     with patch("win32pdh.GetFormattedCounterArray", side_effect=AssertionError("PDH read")):
         assert len(thread._gpu_cards(True, True)) == 2
 
@@ -218,7 +225,7 @@ def _one_tick(thread, config, cards):
     thread.stats_ready = types.SimpleNamespace(emit=emit)
     gpu = MagicMock(return_value=types.SimpleNamespace(
         util=40.0, vram_used=2048.0, vram_total=8192.0, temp=60.0, power=30.0,
-        vram_is_shared=False, present=True, idle=None))
+        vram_is_shared=False, present=True, idle=None, windows_note=False))
     with patch("netspeedtray.core.monitor_thread.is_rdp_session", return_value=False), \
          patch.object(thread, "_init_com"), patch.object(thread, "_cleanup_com"), \
          patch.object(thread, "_poll_gpu_hybrid", gpu), \

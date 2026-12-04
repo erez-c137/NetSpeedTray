@@ -22,7 +22,7 @@ cycler==0.12.1
     # via matplotlib
 execnet==2.1.2
     # via pytest-xdist
-fonttools==4.68.0
+fonttools==4.69.1
     # via
     #   -r requirements.in
     #   matplotlib

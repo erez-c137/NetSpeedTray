@@ -378,6 +378,12 @@ class UsageFlyout(QWidget):
                 grid.addWidget(lbl, row, 1 + i, 1, span)
                 self._hw_values[(key, col)] = lbl
             row += 1
+            if key == "gpu" and (hardware.get("gpu") or {}).get("windows_note"):
+                # F3 (2.2.3): this discrete NVIDIA/AMD reading is Windows' counter with HAGS on.
+                note = self._windows_note_label()
+                grid.addWidget(note, row, 0, 1, 1 + len(stat_cols))
+                self._hw_values[("gpu", "note")] = note
+                row += 1
         identity = hardware.get("identity")
         if identity:
             grid.addWidget(self._label(self._tr("NETWORK_IDENTITY_TITLE", "Network"), tokens.TYPE_BODY_STRONG,
@@ -400,6 +406,23 @@ class UsageFlyout(QWidget):
         tag.setSizePolicy(policy)
         tag.setVisible(False)
         return tag
+
+    def _windows_note_label(self, indent: int = 0) -> QLabel:
+        """F3 (2.2.3, #638): the muted note under a discrete NVIDIA/AMD GPU whose usage is Windows'
+        counter while hardware-accelerated GPU scheduling is on (gpu_vendor.windows_counter_caveat) -
+        that counter can read far below the card's own tools then. Built only when it shows, so no one
+        else's card changes. Wrapped at 300 px like the other text rows; start-aligned (mirrors under
+        RTL); its text is its accessible name, so Narrator reads it with the row above it."""
+        text = self._tr("GPU_SOURCE_WINDOWS_NOTE", "From Windows' counter - can read low while "
+                                                   "hardware-accelerated GPU scheduling is on.")
+        note = self._label(text, tokens.TYPE_CAPTION, self._c["text_secondary"])
+        note.setWordWrap(True)
+        note.setMaximumWidth(300)
+        note.setAccessibleName(text)
+        if indent:
+            note.setContentsMargins(indent, 0, 0, 0)
+        note.setObjectName("gpuWindowsNote")
+        return note
 
     def _gpu_list_rows(self, grid: QGridLayout, row: int, gpus: list, stat_cols: list, widths: dict) -> int:
         """One row per GPU - its name (in its own face when the UI face lacks a character of it,
@@ -440,6 +463,10 @@ class UsageFlyout(QWidget):
                 if col == "pct" or col in g:
                     self._hw_values[("gpus", gid, col)] = lbl
             row += 1
+            if g.get("windows_note"):
+                # F3 (2.2.3): under its card's name, like the VRAM row below it.
+                grid.addWidget(self._windows_note_label(indent=tokens.SPACE_M), row, 0, 1, 1 + len(stat_cols))
+                row += 1
             if "vram" in g:
                 label = (self._tr("VRAM_SHARED_LABEL", "VRAM (shared)") if g.get("vram_shared") else "VRAM")
                 sub = self._label(label, tokens.TYPE_BODY, self._c["text_secondary"])
@@ -461,6 +488,7 @@ class UsageFlyout(QWidget):
         if not gpus:
             return None
         return tuple((g.get("key"), g.get("name"), bool(g.get("on_taskbar")), bool(g.get("vram_shared")),
+                      bool(g.get("windows_note")),
                       tuple(k for k in ("temp", "power", "vram", "idle") if k in g)) for g in gpus)
 
     @property
@@ -490,6 +518,10 @@ class UsageFlyout(QWidget):
         if (("gpu", "pct") in self._hw_values
                 and (("gpu",) in tags) != ("idle" in (hardware.get("gpu") or {}))):
             return False   # the single GPU row gained or lost its "Idle" tag: other rows (2.2.1)
+        if (("gpu", "pct") in self._hw_values
+                and (("gpu", "note") in self._hw_values)
+                != bool((hardware.get("gpu") or {}).get("windows_note"))):
+            return False   # the F3 note came or went (a vendor library took over / failed): rebuilt
         dash = "—"
 
         def num(v: object) -> Optional[float]:

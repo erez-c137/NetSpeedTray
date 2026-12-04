@@ -206,6 +206,18 @@ Other locales (English, German, Spanish) are currently maintained by the project
 > - **Removed:** `FORCE_MB_LABEL`, `UNIT_TYPE_LABEL`, `UNIT_TYPE_BITS_DECIMAL`, `UNIT_TYPE_BITS_BINARY`, `UNIT_TYPE_BYTES_DECIMAL`, `UNIT_TYPE_BYTES_BINARY`.
 > - **Hebrew:** masculine singular; the description starts with a Hebrew word ("היישומון משתמש ...") so the line keeps its right-to-left direction.
 
+> 🆕 **Pending native review for 2.2.3 ("Get beta versions", C9, see #364):** every non-English value below is machine-drafted (AI-assisted) and not yet checked by a native speaker. All 16 translated locales. A new switch in Settings > General > Startup and updates, off by default: with it on, the app also offers beta versions as updates. Use your existing word for "beta" from `RUNNING_PANEL_BETA` and your "version" / "update" words from `UPDATE_SKIP_BUTTON` and `CHECK_FOR_UPDATES_AUTO_LABEL`.
+> - `BETA_UPDATES_LABEL` - the switch's title: "Get beta versions".
+> - `BETA_UPDATES_DESCRIPTION` - the line under it: "Try new features early. Betas can have bugs. Turning this off keeps your current version until a newer stable one is out." The last sentence matters: turning the switch off never goes back to an older version - the user stays on their beta until a newer stable (non-beta) release comes out.
+> - `UPDATE_BETA_NOTE` - in the update dialog, after your `RUNNING_PANEL_BETA` word and a " · ", when the offered update is a beta: "This is a beta version."
+> - `UPDATE_RELEASE_PAGE_LINK` - a link right after it that opens the beta's page on GitHub: "See the release page".
+> - **Hebrew:** masculine singular, like the rest of `he_IL` ("קבל גרסאות בטא", "נסה תכונות חדשות מוקדם").
+
+> 🆕 **Pending native review for 2.2.3 (see #364):** every non-English value below is machine-drafted (AI-assisted) and not yet checked by a native speaker - Hungarian, Bengali and Hebrew included. All 16 translated locales.
+> - `CONN_HEALTH_ROUTER_TOOLTIP` / `CONN_HEALTH_INTERNET_TOOLTIP` - **only the last sentence changed**: "Older history is per minute, so short drops there are estimated." is now "Drops recorded before version 2.2.3 are estimated, so the shortest ones may be missing." From 2.2.3 on, drops are recorded exactly; only history from older versions is estimated. The rest of each tooltip is your existing text - keep `{seconds}`, and keep the version number 2.2.3: in your own digits if your locale writes numbers in them, as Bengali does (`২.২.৩`); every other locale keeps `2.2.3` as written.
+> - `GPU_SOURCE_WINDOWS_NOTE` (new) - a small muted line in the hover card under a graphics card's row: "From Windows' counter - can read low while hardware-accelerated GPU scheduling is on." Shown only for an NVIDIA or AMD graphics card whose usage comes from Windows' own counter (the one Task Manager shows) while Windows' "Hardware-accelerated GPU scheduling" is on - that counter can then read far below the card's real load (#638). **Use the name your Windows shows for that setting** (Settings > System > Display > Graphics > Advanced graphics settings). Keep it to one or two short lines.
+> - **Hebrew:** masculine singular, like the rest of `he_IL`; the note starts with a Hebrew word so it keeps its right-to-left direction.
+
 ## How translation works in NetSpeedTray
 
 - Each locale lives in a single JSON file under [`src/netspeedtray/constants/locales/`](src/netspeedtray/constants/locales/)

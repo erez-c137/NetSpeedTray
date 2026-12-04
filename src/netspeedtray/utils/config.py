@@ -434,7 +434,9 @@ class ConfigManager:
             "bits": "bits_decimal"
         }
         current_unit = migrated.get("unit_type")
-        if current_unit in unit_migration:
+        # isinstance first: a hand-edited list/dict is unhashable and `in` would raise at startup;
+        # validation resets any non-string value to the default further on.
+        if isinstance(current_unit, str) and current_unit in unit_migration:
             migrated["unit_type"] = unit_migration[current_unit]
             self.logger.info(f"Migrated unit_type: '{current_unit}' -> '{migrated['unit_type']}'")
             changes_made = True
@@ -1068,7 +1070,9 @@ class ConfigManager:
             # Saves still write plain UTF-8 (_write_atomic), so the BOM goes on the next save.
             with self.config_path.open("r", encoding="utf-8-sig") as f:
                 config = json.load(f)
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+            # RecursionError: JSON nested thousands deep parses past the stack limit - still not a
+            # usable config, so it is set aside as .corrupt like any other unparseable file.
             config = None   # not JSON, or not UTF-8 text: handled with the non-object case below
         except PermissionError as e:
             # The file exists but its ACL denies us read (#307/#308: a config left writable only
@@ -1209,7 +1213,7 @@ class ConfigManager:
         try:
             if isinstance(json.loads(raw.decode("utf-8-sig")), dict):   # a BOM is fine, as in load()
                 return None
-        except ValueError:      # JSONDecodeError and UnicodeDecodeError
+        except (ValueError, RecursionError):      # JSONDecodeError, UnicodeDecodeError, absurd nesting
             pass
         try:
             if self.config_path.with_name(f"{self.config_path.name}.corrupt").read_bytes() == raw:

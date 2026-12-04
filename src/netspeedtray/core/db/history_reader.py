@@ -182,7 +182,8 @@ class HistoryReader(ABC):
     def metric_coverage(self, stat_type: str, start_time: datetime,
                         end_time: datetime) -> Tuple[int, Optional[datetime]]:
         """(rows, first row's time) of one hardware stat over [start, end] in the tiers
-        ``loss_history`` reads (raw + minute) - how much of the window a loss series covers. Never
+        ``loss_history`` counts (raw + minute; on v8 also hour rows from the first lost-run row of
+        that hop on) - how much of the window a loss series covers. Never
         derived from ``loss_history`` itself: on v8 that returns only BAD rows and their neighbours, so
         a clean hop read as "not covered" (2.2.2 live test F2: "Internet: checking…" forever)."""
         return 0, None
@@ -197,10 +198,12 @@ class HistoryReader(ABC):
         lost in it (``_loss_down_sql``). Binning chained adjacent bad bins into one long outage
         (60 s bins: "1 drop, 29 min down"; hour bins past 30 days: 327 drops read as 10).
 
-        The HOUR tier is not read: an hour row's estimate inflates (~1.8x the same time kept as
-        minutes) and adjacent bad hours chain into multi-day "drops" (386 h seen). Drop counts cover
-        minute-or-finer history only - about the last 30 days; the All window shows the drops of
-        its last ~30 days. (Rollups that store a bad-cycle count / longest run need a schema change.)
+        Each rollup row also carries ``run``: the longest run of lost cycles that ended in it, from the
+        hop's lost-run metric (constants LOST_RUN_FOR, recorded since 2.2.3 - F7), or None for rows
+        recorded before it. On v8 the HOUR tier is read too, but only its rows WITH a run: an older
+        hour row's estimate inflates (~1.8x the same time kept as minutes) and adjacent bad hours
+        chain into multi-day "drops" (386 h seen), so history older than ~30 days counts drops only
+        from 2.2.3 on. The v7 reader (no run metric) keeps raw + minute.
 
         The v8 reader reads only what ``outage_summary`` can tell apart: the BAD rows (peak >= 0.5)
         plus, for each, its previous and next row in the same tier (a clean row there ends the run;
@@ -298,6 +301,8 @@ class LossRow(NamedTuple):
     down: Optional[float]     # rollup bins: estimated seconds lost; raw rows: None (outage_summary
                               # measures a raw run: first bad row to last, plus one cycle)
     span: int                 # seconds the row stands for (1 raw, 60 minute, 3600 hour)
+    run: Optional[float] = None   # rollup rows: the longest run of lost cycles that ended in it
+                                  # (the lost-run metric, F7); None = raw, or recorded before 2.2.3
 
 
 def _loss_down_sql(avg: str, count: str, native: int) -> str:
@@ -309,12 +314,19 @@ def _loss_down_sql(avg: str, count: str, native: int) -> str:
     return f"MIN(COALESCE({avg}, 0) * COALESCE({count}, 1) * {cyc}, {native})"
 
 
-_LOSS_NATIVE_SPANS = (1, 60)   # raw, minute - the hour tier is never read for drops
+_LOSS_NATIVE_SPANS = (1, 60)   # raw, minute - the tiers the v7 reader reads for drops
+# v8: the hour tier too - only its rows that carry a lost-run value (F7; see loss_history).
+_LOSS_NATIVE_SPANS_V8 = (1, 60, 3600)
+_RUN_ONLY_SPANS = frozenset({3600})
 
 
-def _read_loss_rows(cur, stats: Sequence[str], st: int, et: int, tiers) -> Dict[str, List["LossRow"]]:
+def _read_loss_rows(cur, stats: Sequence[str], st: int, et: int, tiers,
+                    spans: Sequence[int] = _LOSS_NATIVE_SPANS) -> Dict[str, List["LossRow"]]:
     """``loss_history``'s shared core. ``tiers``: per tier (finest first)
-    (table, ts_col, key_col, {stat: key}, lo, hi_exclusive) - lo/hi None = unbounded. One statement
+    (table, ts_col, key_col, {stat: key}, lo, hi_exclusive[, {stat: run key}]) - lo/hi None =
+    unbounded; the optional run keys name each stat's lost-run metric (F7): a rollup row then
+    carries the run value at its own timestamp, and a tier in ``_RUN_ONLY_SPANS`` keeps only its
+    bad rows that have one. ``spans``: each tier's native seconds. One statement
     per hop per tier: the bad rows inside the tier's range, each with its previous / next row of the
     same hop and tier (correlated MIN/MAX on the (key, ts) index - never ORDER BY .. LIMIT 1, which
     measured 486 ms). The neighbour lookup takes ONE range bound so SQLite's MIN/MAX shortcut seeks
@@ -323,7 +335,9 @@ def _read_loss_rows(cur, stats: Sequence[str], st: int, et: int, tiers) -> Dict[
     the tier has no row on that side inside it."""
     per: Dict[str, Dict[int, tuple]] = {s_: {} for s_ in stats}
     neighbours: Dict[str, list] = {s_: [] for s_ in stats}
-    for (table, ts, key_col, keys, lo, hi), native in zip(tiers, _LOSS_NATIVE_SPANS):
+    for tier, native in zip(tiers, spans):
+        table, ts, key_col, keys, lo, hi = tier[:6]
+        run_keys = tier[6] if len(tier) > 6 else {}
         a = st if lo is None else max(st, int(lo))
         b = et if hi is None else min(et, int(hi) - 1)
         if a > b:
@@ -332,12 +346,22 @@ def _read_loss_rows(cur, stats: Sequence[str], st: int, et: int, tiers) -> Dict[
         down = "NULL" if native == 1 else _loss_down_sql("h.avg_value", "h.sample_count", native)
         nb = (f"(SELECT {{agg}}(n.{ts}) FROM {table} n WHERE n.{key_col} = h.{key_col} "
               f"AND n.{ts} {{op}} h.{ts})")
-        sql = (f"SELECT h.{ts}, {peak}, {down}, {nb.format(agg='MAX', op='<')}, "
-               f"{nb.format(agg='MIN', op='>')} FROM {table} h "
-               f"WHERE h.{key_col} = ? AND h.{ts} BETWEEN {a} AND {b} AND {peak} >= 0.5")
         for stat, key in keys.items():
-            for t, pk, dn, prev_ts, next_ts in cur.execute(sql, (key,)).fetchall():
-                per[stat][int(t)] = (float(pk), None if dn is None else float(dn), native)
+            run_key = run_keys.get(stat) if native > 1 else None
+            if native in _RUN_ONLY_SPANS and run_key is None:
+                continue   # no lost-run metric for this hop: nothing in this tier can count
+            # The run at the bad row's own timestamp (the (key, ts) primary key: one seek per bad row).
+            run = (f"(SELECT r.max_value FROM {table} r WHERE r.{key_col} = ? AND r.{ts} = h.{ts})"
+                   if run_key is not None else "NULL")
+            sql = (f"SELECT h.{ts}, {peak}, {down}, {run}, {nb.format(agg='MAX', op='<')}, "
+                   f"{nb.format(agg='MIN', op='>')} FROM {table} h "
+                   f"WHERE h.{key_col} = ? AND h.{ts} BETWEEN {a} AND {b} AND {peak} >= 0.5")
+            params = (run_key, key) if run_key is not None else (key,)
+            for t, pk, dn, rn, prev_ts, next_ts in cur.execute(sql, params).fetchall():
+                if native in _RUN_ONLY_SPANS and rn is None:
+                    continue   # an hour row from before the metric: never counted (see loss_history)
+                per[stat][int(t)] = (float(pk), None if dn is None else float(dn), native,
+                                     None if rn is None else float(rn))
                 for x in (prev_ts, next_ts):
                     if x is not None and a <= x <= b:
                         neighbours[stat].append((int(x), native))
@@ -346,9 +370,9 @@ def _read_loss_rows(cur, stats: Sequence[str], st: int, et: int, tiers) -> Dict[
         rows = per[stat]
         for x, native in neighbours[stat]:
             if x not in rows:   # a clean row next to a bad one: it ends the run
-                rows[x] = (0.0, None if native == 1 else 0.0, native)
-        out[stat] = [LossRow(datetime.fromtimestamp(t), pk, dn, sp)
-                     for t, (pk, dn, sp) in sorted(rows.items())]
+                rows[x] = (0.0, None if native == 1 else 0.0, native, None)
+        out[stat] = [LossRow(datetime.fromtimestamp(t), pk, dn, sp, rn)
+                     for t, (pk, dn, sp, rn) in sorted(rows.items())]
     return out
 
 
@@ -1906,12 +1930,31 @@ class V8HistoryReader(_ReaderBase):
         st, et = int(start_time.timestamp()), int(end_time.timestamp())
         bounds = self._tier_bounds(self._HW, "h")
 
+        run_stat = constants.network.latency.LOST_RUN_FOR.get(stat_type)
+
         def run(cur):
             count, first = 0, None
-            for k in range(len(_LOSS_NATIVE_SPANS)):   # raw, minute: the tiers loss_history reads
+            # Raw + minute: what loss_history counts for every row. The hour tier counts only from
+            # the hour the hop's lost-run metric was first recorded (F7: from then on an hour can
+            # be judged; a clean hour simply has no run row) - "steady since" must agree with the
+            # drops counted, and never speak for older hours that could not be counted (review S4).
+            k_tiers = list(range(len(_LOSS_NATIVE_SPANS)))
+            era = None
+            if run_stat is not None:
+                parts = [f"SELECT MIN(h.ts) AS m FROM {t} h WHERE {self._METRIC}" for t in self._HW]
+                era = cur.execute(f"SELECT MIN(m) FROM ({' UNION ALL '.join(parts)})",
+                                  (run_stat,) * len(self._HW)).fetchone()[0]
+                # The era starts at the hop's first lost cycle recorded since the upgrade, not at the
+                # upgrade itself (nothing marks that hour): conservative - a hop that never lost a
+                # cycle since keeps raw + minute coverage only, which claims less, never more.
+                if era is not None:
+                    k_tiers.append(len(_LOSS_NATIVE_SPANS))
+                    era = int(era) // 3600 * 3600
+            for k in k_tiers:
+                lo_ts = st if k < len(_LOSS_NATIVE_SPANS) else max(st, era)
                 n, lo = cur.execute(
                     f"SELECT COUNT(*), MIN(h.ts) FROM {self._HW[k]} h WHERE {self._METRIC} "
-                    f"AND h.ts BETWEEN ? AND ?{bounds[k][0]}", (stat_type, st, et) + bounds[k][1]).fetchone()
+                    f"AND h.ts BETWEEN ? AND ?{bounds[k][0]}", (stat_type, lo_ts, et) + bounds[k][1]).fetchone()
                 count += int(n or 0)
                 if lo is not None and (first is None or int(lo) < first):
                     first = int(lo)
@@ -1928,18 +1971,22 @@ class V8HistoryReader(_ReaderBase):
         exprs = self._tier_range_exprs(self._HW)
 
         def run(cur):
-            qs = ", ".join("?" * len(stats))
-            keys = {name: mid for mid, name in cur.execute(
-                f"SELECT metric_id, name FROM {S8.METRICS} WHERE name IN ({qs}) AND entity = ''", stats)}
+            run_for = constants.network.latency.LOST_RUN_FOR
+            wanted = tuple(dict.fromkeys(stats + tuple(run_for[s_] for s_ in stats if s_ in run_for)))
+            qs = ", ".join("?" * len(wanted))
+            ids = {name: mid for mid, name in cur.execute(
+                f"SELECT metric_id, name FROM {S8.METRICS} WHERE name IN ({qs}) AND entity = ''", wanted)}
+            keys = {s_: ids[s_] for s_ in stats if s_ in ids}
+            run_keys = {s_: ids[run_for[s_]] for s_ in keys if run_for.get(s_) in ids}
             # The tier ranges, evaluated ONCE (the same expressions as _tier_bounds).
             cols, params = [], []
             for lo_sql, lo_p, hi_sql, hi_p in exprs:
                 cols += [lo_sql or "NULL", hi_sql or "NULL"]
                 params += [*lo_p, *hi_p]
             bounds = cur.execute(f"SELECT {', '.join(cols)}", params).fetchone()
-            tiers = [(self._HW[k], "ts", "metric_id", keys, bounds[2 * k], bounds[2 * k + 1])
-                     for k in range(len(_LOSS_NATIVE_SPANS))]
-            return _read_loss_rows(cur, stats, st, et, tiers)
+            tiers = [(self._HW[k], "ts", "metric_id", keys, bounds[2 * k], bounds[2 * k + 1], run_keys)
+                     for k in range(len(_LOSS_NATIVE_SPANS_V8))]
+            return _read_loss_rows(cur, stats, st, et, tiers, _LOSS_NATIVE_SPANS_V8)
 
         return self._snapshot_call(run, lambda: {s_: [] for s_ in stats})
 

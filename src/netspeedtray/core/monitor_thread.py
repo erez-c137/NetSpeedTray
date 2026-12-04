@@ -31,6 +31,8 @@ except ImportError:
 # win32com.client (and wmi) load on first use, not here: see utils/com_utils.py (memory plan 2.5).
 # _com_client() is the one seam - the LHM/OHM WMI namespace and the ACPI fallback call it.
 from netspeedtray.utils.com_utils import import_wmi, win32com_client as _com_client
+# Every PDH counter is added by its ENGLISH path (F1): AddCounter wants the display-language names.
+from netspeedtray.utils import pdh_counters
 
 import subprocess
 import shutil
@@ -38,6 +40,8 @@ from functools import lru_cache
 
 from netspeedtray import constants
 from netspeedtray.core import gpu_adapters
+from netspeedtray.core import gpu_vendor
+from netspeedtray.core.gpu_vendor.reader import source_for_vendor
 from netspeedtray.core.lhm_http import LhmGpu, LhmHttpClient, LhmSensor, LhmSnapshot, SourceOutage, gpu_groups
 from netspeedtray.utils import secret_store
 from netspeedtray.utils.rdp_utils import is_rdp_session
@@ -260,6 +264,12 @@ class GpuPollResult(NamedTuple):
     # A PICKED NVIDIA dGPU on a hybrid laptop (2.2.1): True = idle by the Optimus gate AND its temperature /
     # power are "—" because of that (_gpu_idle_for), False = not that, None = not judged / not that case.
     idle: Optional[bool] = None
+    # Where ``util`` came from (C8): gpu_vendor.SOURCE_NVIDIA / _INTEL / _AMD / _LHM / _PDH, None = no
+    # reading. Internal for now - the hover card's "Usage from" line comes with the 2.3 string batch.
+    util_source: Optional[str] = None
+    # F3 (2.2.3): ``util`` is a discrete NVIDIA/AMD card's PDH fallback with HAGS on - the hover card's
+    # "From Windows' counter" note (gpu_vendor.windows_counter_caveat). False = no note.
+    windows_note: bool = False
 
 
 class GpuCard(NamedTuple):
@@ -279,6 +289,10 @@ class GpuCard(NamedTuple):
     # temperature / power blank because of it, False = judged but not that (awake, or another source such
     # as LHM still reads it), None = not judged (another GPU, a desktop, temperature and power both off).
     idle: Optional[bool] = None
+    # Where ``util`` came from (C8) - see GpuPollResult.util_source.
+    util_source: Optional[str] = None
+    # F3 (2.2.3) - see GpuPollResult.windows_note.
+    windows_note: bool = False
 
 
 class StatsMonitorThread(QThread):
@@ -422,6 +436,36 @@ class StatsMonitorThread(QThread):
         # not judge it (temperature / power off, no counter, a fail-open poll). A blip with None keeps
         # the gate closed: like the settling sample, a poll that cannot judge never wakes the dGPU.
         self._nvidia_gate_verdict: Optional[bool] = None
+
+        # C8 (2.3): the GPU makers' own libraries (core/gpu_vendor), one worker each, started only for a
+        # maker this PC has a GPU of and only while GPU utilization is monitored. Per GPU the reading is
+        # the maker's -> LibreHardwareMonitor's "GPU Core" load -> PDH (see _choose_gpu_utils).
+        self._vendor_gpu = gpu_vendor.VendorGpuReader()
+        self._vendor_adapters_key: Optional[tuple] = None
+        # The policy each library gets on the next tick (READ / HOLD / CLOSE; absent = READ). NVIDIA on
+        # a hybrid laptop follows the Optimus gate (_vendor_nvidia_gate).
+        self._vendor_policy: Dict[str, str] = {}
+        # Monotonic time of the last PDH sample the Optimus gate could judge (its window held none of our
+        # nvidia-smi / NVML calls) - the NVML probe gap is measured from it.
+        self._nvidia_clean_at: Optional[float] = None
+        # NVML's own gate verdict (None = not judged yet) and its blind-blip streak, like the nvidia-smi ones.
+        self._vendor_nv_verdict: Optional[bool] = None
+        self._vendor_blind_streak: int = 0
+        self._nvidia_fresh_activity: bool = False
+        # NVML closed because the gate cannot judge (unknown battery facts, a blind PDH), not because the
+        # dGPU sleeps: nvidia-smi keeps its 2.2.1 rules then (_nvml_serves).
+        self._vendor_nv_blocked: bool = False
+        # Per adapter LUID: the utilization the last poll chose and its source (gpu_vendor.SOURCE_*), and
+        # the total VRAM (MiB) a vendor library reported (NVML) - for the hover list and the picked card.
+        self._gpu_util_chosen: Dict[Tuple[int, int], float] = {}
+        self._gpu_util_sources: Dict[Tuple[int, int], str] = {}
+        self._vendor_totals: Dict[Tuple[int, int], float] = {}
+        # Whether the last poll may use NVIDIA's NVML readings (False while the Optimus gate is closed).
+        self._vendor_nv_ok: bool = True
+        # Hardware-accelerated GPU scheduling, read once (#638: PDH under-reads badly with it on). Kept
+        # beside the per-GPU source for the later hover-card line / support bundle.
+        self._hags_mode: Optional[int] = gpu_vendor.hags_mode()
+        self.logger.debug("Hardware GPU scheduling (HwSchMode): %s", self._hags_mode)
 
         # PDH Queries for GPU
         self._gpu_query: Optional[int] = None
@@ -719,23 +763,23 @@ class StatsMonitorThread(QThread):
             self._gpu_query_has_util = bool(self._gpu_util_wanted)
             if self._gpu_query_has_util:
                 try:
-                    self._gpu_util_counter = win32pdh.AddCounter(
-                        self._gpu_query, r"\GPU Engine(*)\Utilization Percentage")
+                    self._gpu_util_counter = pdh_counters.add_counter(
+                        win32pdh, self._gpu_query, r"\GPU Engine(*)\Utilization Percentage")
                 except Exception as e:
                     self.logger.debug("Failed to add GPU Engine wildcard counter: %s", e)
 
             # 2. VRAM (\GPU Adapter Memory(*)\Dedicated Usage)
             try:
-                self._gpu_vram_counter = win32pdh.AddCounter(
-                    self._gpu_query, r"\GPU Adapter Memory(*)\Dedicated Usage")
+                self._gpu_vram_counter = pdh_counters.add_counter(
+                    win32pdh, self._gpu_query, r"\GPU Adapter Memory(*)\Dedicated Usage")
             except Exception as e:
                 self.logger.debug("Failed to add GPU Adapter Memory wildcard counter: %s", e)
 
             # 3. Shared GPU memory (\\GPU Adapter Memory(*)\\Shared Usage) - what an integrated GPU
             # actually uses, since it has no dedicated memory. Only consulted when no adapter has any.
             try:
-                self._gpu_shared_counter = win32pdh.AddCounter(
-                    self._gpu_query, r"\GPU Adapter Memory(*)\Shared Usage")
+                self._gpu_shared_counter = pdh_counters.add_counter(
+                    win32pdh, self._gpu_query, r"\GPU Adapter Memory(*)\Shared Usage")
             except Exception as e:
                 self.logger.debug("Failed to add GPU Adapter Memory Shared Usage counter: %s", e)
 
@@ -750,7 +794,10 @@ class StatsMonitorThread(QThread):
             return False
 
     def _cleanup_gpu_query(self) -> None:
-        """Closes the PDH query handle."""
+        """Closes the PDH query handle - and the GPU vendor libraries (C8): a rebuild follows a resume, a
+        GPU change or a settings Apply, after which a library's old handles may be stale; the next poll
+        opens them afresh (on a hybrid, NVML again only once the Optimus gate has judged)."""
+        self._vendor_off()
         if self._gpu_query:
             try:
                 win32pdh.CloseQuery(self._gpu_query)
@@ -790,6 +837,15 @@ class StatsMonitorThread(QThread):
                 self._gpu_query_retry_after = 0.0
             else:
                 self._gpu_query_retry_after = now_mono + constants.gpu.QUERY_RETRY_SEC
+
+        # C8: the vendor libraries read in the background while PDH collects below. VRAM alone (no GPU
+        # monitoring) never starts one.
+        vendor_on = not memory_only and self._gpu_util_wanted
+        if vendor_on:
+            self._vendor_sync()
+            self._vendor_gpu.tick(self._vendor_policy, self._vendor_max_age())
+        else:
+            self._vendor_off()
 
         util_pct = 0.0
         vram_used = None   # None = no VRAM counter available -> N/A (not a misleading "0.0 GB used")
@@ -878,9 +934,12 @@ class StatsMonitorThread(QThread):
         if util_arr is not None:
             try:
                 engine_util = parse_gpu_engine_utilization(util_arr)
-                util_pct = engine_util.busiest(selected.luid if selected is not None else None)
             except Exception as e:
                 self.logger.debug("GPU utilization aggregation failed: %s", e)
+        # NVML on a hybrid laptop: only while the Optimus gate says the dGPU is awake (C8).
+        self._vendor_nv_ok = self._vendor_nvidia_gate(engine_util, window_start,
+                                                      settling) if vendor_on else False
+        vendor_max_age = self._vendor_max_age()
         if selected is not None and dedicated_read_ok:
             mine = [v for inst, v in dedicated_mib.items()
                     if gpu_adapters.pdh_instance_luid(inst) == selected.luid]
@@ -906,6 +965,31 @@ class StatsMonitorThread(QThread):
             lhm_gpu = (lhm_snapshot.gpu_for(selected.vendor_id, selected.name,
                                             gpu_adapters.is_integrated(selected))
                        if lhm_snapshot else None)
+
+        # Utilization per GPU: the maker's library -> LHM's "GPU Core" load -> PDH (C8). The taskbar,
+        # the hover list and the history all take it from here.
+        chosen, sources = self._choose_gpu_utils(engine_util, lhm_snapshot, vendor_on, vendor_max_age)
+        self._gpu_util_chosen, self._gpu_util_sources = chosen, sources
+        util_source: Optional[str] = None
+        util_luid: Optional[Tuple[int, int]] = None   # whose reading util_pct is (None = not one adapter's)
+        if selected is not None:
+            if selected.luid in chosen:
+                util_pct, util_source = chosen[selected.luid], sources[selected.luid]
+                util_luid = selected.luid
+            elif engine_util is not None:
+                util_pct, util_source = engine_util.busiest(selected.luid), gpu_vendor.SOURCE_PDH
+                util_luid = selected.luid
+        else:
+            # Automatic: the busiest GPU. PDH engines of no listed adapter (unparsed instances, a LUID
+            # DXGI does not list) still count, exactly as before C8.
+            pool = [(v, sources[luid], luid) for luid, v in chosen.items()]
+            if engine_util is not None:
+                pool += [(v, gpu_vendor.SOURCE_PDH, luid) for luid, v in engine_util.per_adapter.items()
+                         if luid not in chosen]
+                pool += [(v, gpu_vendor.SOURCE_PDH, None) for v in engine_util.unparsed]
+            if pool:
+                util_pct, util_source, util_luid = max(pool, key=lambda p: p[0])
+        windows_note = self._windows_note_for(util_luid, util_source)
         if lhm_gpu:
             source_gpu = lhm_gpu
             if include_temp and lhm_gpu.temperature is not None:
@@ -936,10 +1020,25 @@ class StatsMonitorThread(QThread):
                         self.logger.debug("LHM/OHM GPU power from sensor '%s': %.1fW",
                                           wmi_gpu.power_sensor, power_w)
 
+        # 3c. The GPU maker's library (C8): NVML / Level Zero / ADL, where LHM and WMI left a gap - the
+        #     same card only (see _vendor_temp_power).
+        if vendor_on and ((include_temp and temp_c is None) or (include_power and power_w is None)):
+            temp_c, power_w = self._vendor_temp_power(selected, source_gpu, temp_c, power_w,
+                                                      include_temp, include_power, vendor_max_age)
+
         # nvidia-smi is NVIDIA's: in Automatic without an adapter, it only fills in for a sensor group
         # that IS the NVIDIA card (or when there is no sensor group at all).
         if source_gpu is not None and not _is_nvidia_group(source_gpu):
             need_smi_temp = need_smi_power = False
+        # NVML replaces the nvidia-smi subprocess for temperature, power and the total (C8) - but only for
+        # the NVIDIA card(s) this readout is about, and only when NVML matched each of them for sure. A
+        # card NVML cannot match (identical twins, an unexpected subsystem id), a library that failed,
+        # or one that stays closed (a hybrid with unknown battery facts, a blind PDH) keeps 2.2.1's
+        # nvidia-smi path exactly (C8 review #1).
+        nvml_ok = vendor_on and smi_matches and self._nvml_serves(selected)
+        if nvml_ok:
+            need_smi_temp = need_smi_power = False
+            self._apply_vendor_vram_total(selected)
 
         # 4. nvidia-smi fallback for temp/power (vram_total comes as bonus). The subprocess
         #    runs on a slow sub-cadence; values are cached and reused on intervening polls so
@@ -954,7 +1053,7 @@ class StatsMonitorThread(QThread):
         # asked only while it is awake anyway (_nvidia_awake) - asleep, they are N/A. Desktops and
         # NVIDIA-only laptops: unchanged.
         smi_pick: Tuple[Optional[float], Optional[float], Optional[float]] = (None, None, None)
-        hybrid = bool(self._nvidia_smi_path) and smi_matches and self._is_hybrid_laptop()
+        hybrid = (bool(self._nvidia_smi_path) or nvml_ok) and smi_matches and self._is_hybrid_laptop()
         gate_open = may_query = True
         gate_luids: List[Tuple[int, int]] = []   # the NVIDIA adapters the gate judged this poll
         self._nvidia_interval_now = self._NVIDIA_POLL_INTERVAL_SEC
@@ -1017,7 +1116,8 @@ class StatsMonitorThread(QThread):
         if selected is None:
             # On a hybrid the total alone is never a reason to call (owner decision 2026-11-11: zero
             # wakes at app start): DXGI's below until a temperature / power query brings nvidia-smi's.
-            need_smi_vram_total = self._nvidia_cache_vram_total is None and not hybrid and not memory_only
+            need_smi_vram_total = (self._nvidia_cache_vram_total is None and not hybrid and not memory_only
+                                   and not nvml_ok)
             if self._nvidia_smi_path and (need_smi_temp or need_smi_power or need_smi_vram_total):
                 now_mono = time.monotonic()
                 if ((now_mono - self._nvidia_last_poll) >= self._nvidia_interval_now
@@ -1050,6 +1150,9 @@ class StatsMonitorThread(QThread):
                     temp_c = self._nvidia_cache_temp
                 if need_smi_power and power_w is None and self._nvidia_cache_power is not None:
                     power_w = self._nvidia_cache_power
+        elif nvml_ok and smi_matches:
+            # A picked NVIDIA card read through NVML (C8): its total from NVML, matched by PCI identity.
+            smi_pick = (None, None, self._vendor_totals.get(selected.luid))
         elif smi_matches and self._nvidia_smi_path and not memory_only:
             # A picked NVIDIA card: its OWN nvidia-smi line (by name), never the first line. On a
             # hybrid, only while it is awake: asleep, its cached total (if any) and DXGI's below.
@@ -1138,7 +1241,8 @@ class StatsMonitorThread(QThread):
         nvidia_listed = (self._gpu_adapters is None or any(
             a.vendor_id == constants.gpu.VENDOR_NVIDIA
             for a in gpu_adapters.hardware_adapters(self._gpu_adapters)))
-        smi_serves = (bool(self._nvidia_smi_path) and smi_matches and not memory_only and nvidia_listed
+        smi_serves = ((bool(self._nvidia_smi_path) or nvml_ok) and smi_matches and not memory_only
+                      and nvidia_listed
                       and (source_gpu is None or _is_nvidia_group(source_gpu)))
         self._gpu_source_serves = (smi_serves, bool(rapl_matches and self._power_pp1_counter is not None
                                                     and self._rapl_pp1_read_ok))
@@ -1157,7 +1261,330 @@ class StatsMonitorThread(QThread):
                              vram_is_shared=vram_is_shared,
                              present=self._gpu_engine_seen or self._lhm_gpu_seen,
                              idle=(self._gpu_idle_for(selected.luid, temp_c, power_w)
-                                   if selected is not None else None))
+                                   if selected is not None else None),
+                             util_source=util_source if util is not None else None,
+                             windows_note=windows_note and util is not None)
+
+    # --- C8: GPU readings from the GPU maker's own library ---------------------------------------------
+
+    @property
+    def gpu_util_sources(self) -> Dict[Tuple[int, int], str]:
+        """{adapter LUID: where its utilization came from} on the last poll (gpu_vendor.SOURCE_*).
+        For the hover card's later "Usage from" line and the support bundle - see also hags_mode."""
+        return dict(self._gpu_util_sources)
+
+    def _windows_note_for(self, luid: Optional[Tuple[int, int]], util_source: Optional[str]) -> bool:
+        """F3: the hover card's "From Windows' counter" note for this adapter's reading - a discrete
+        NVIDIA/AMD card on the PDH fallback with HAGS on (gpu_vendor.windows_counter_caveat)."""
+        if luid is None:
+            return False
+        adapter = next((a for a in gpu_adapters.hardware_adapters(self._gpu_adapters or [])
+                        if a.luid == luid), None)
+        if adapter is None:
+            return False
+        return self._windows_note(adapter, util_source)
+
+    def _windows_note(self, adapter: gpu_adapters.AdapterInfo, util_source: Optional[str]) -> bool:
+        """F3's gate for one adapter's reading (the single row and the hover list alike)."""
+        return gpu_vendor.windows_counter_caveat(adapter.vendor_id, self._vendor_integrated(adapter),
+                                                 util_source, self._hags_mode,
+                                                 deliberate=self._pdh_on_purpose(adapter))
+
+    def _vendor_integrated(self, adapter: gpu_adapters.AdapterInfo) -> bool:
+        """Integrated, for F3's note and C8's AMD handling only (review 2.2.3 S2). gpu_adapters.is_integrated
+        (under 512 MiB dedicated) everywhere; for AMD also an APU whose BIOS UMA frame buffer is 512 MiB or
+        more (the common laptop default; GiBs on handhelds / mini PCs): ADL's ASIC family when ADL has
+        listed and matched it (never a new ADL call), or LHM's AMD iGPU name rule. The shared-VRAM readout
+        and the hover list keep is_integrated."""
+        if gpu_adapters.is_integrated(adapter):
+            return True
+        if adapter.vendor_id not in (constants.gpu.VENDOR_AMD, constants.gpu.VENDOR_AMD_ALT):
+            return False
+        if self._vendor_gpu.integrated(adapter.luid):
+            return True
+        from netspeedtray.core.lhm_http import _is_amd_igpu
+        return _is_amd_igpu(adapter.name.casefold())
+
+    def _pdh_on_purpose(self, adapter: gpu_adapters.AdapterInfo) -> bool:
+        """Windows' counter is this adapter's source ON PURPOSE (review 2.2.3 S1): a hybrid laptop's
+        NVIDIA dGPU that the Optimus gate judged asleep (NVML kept closed - its PDH ~0 % is right), with
+        NVML matched to it or able to read it once awake (never listed yet). Not with NVML missing or
+        unmatched: then the counter is all there is, awake or not. ``idle`` stays out (it needs
+        temperature / power on)."""
+        if adapter.vendor_id != constants.gpu.VENDOR_NVIDIA or self._vendor_nv_verdict is not False:
+            return False
+        return self._vendor_gpu.may_serve(gpu_vendor.SOURCE_NVIDIA, [adapter.luid])
+
+    @property
+    def hags_mode(self) -> Optional[int]:
+        """HwSchMode read at start (2 = hardware GPU scheduling on, which makes the PDH fallback
+        under-read - #638), None = not set / unreadable."""
+        return self._hags_mode
+
+    def _nvml_serves(self, selected: Optional[gpu_adapters.AdapterInfo]) -> bool:
+        """NVML stands in for nvidia-smi for this readout's NVIDIA card(s): the picked one, or in
+        Automatic every NVIDIA adapter (nvidia-smi's first line could be any of them). Matched for sure
+        by NVML's device list - this worker's, or one from earlier in the session while NVML is closed
+        (an Optimus gate cycle, a query rebuild): asleep, NVML - not nvidia-smi - reads it once it wakes.
+        A card NVML has not matched (never listed yet, identical twins, a subsystem id it disagrees on),
+        or NVML closed because the gate cannot judge (unknown battery facts, a blind PDH): nvidia-smi's
+        2.2.1 rules, exactly (C8 review #1/#2)."""
+        src = gpu_vendor.SOURCE_NVIDIA
+        if selected is not None:
+            luids = [selected.luid] if selected.vendor_id == constants.gpu.VENDOR_NVIDIA else []
+        else:
+            luids = [a.luid for a in gpu_adapters.hardware_adapters(self._gpu_adapters or [])
+                     if a.vendor_id == constants.gpu.VENDOR_NVIDIA]
+        if not luids or self._vendor_nv_blocked:
+            return False
+        return self._vendor_gpu.serves(src, luids)
+
+    @staticmethod
+    def _maybe_hybrid(adapters: List[gpu_adapters.AdapterInfo]) -> bool:
+        """The adapter shape of a hybrid: an NVIDIA GPU with no display of its own beside another GPU."""
+        nvidia = [a for a in adapters if a.vendor_id == constants.gpu.VENDOR_NVIDIA]
+        return bool(nvidia) and len(nvidia) < len(adapters) and not any(a.outputs > 0 for a in nvidia)
+
+    def _vendor_max_age(self) -> float:
+        """How old a vendor reading may be: VENDOR_READING_STALE_SEC, or VENDOR_READING_STALE_POLLS poll
+        intervals at slow update rates."""
+        return max(constants.gpu.VENDOR_READING_STALE_SEC, constants.gpu.VENDOR_READING_STALE_POLLS * self.interval)
+
+    def _vendor_sync(self) -> None:
+        """Start / stop the vendor libraries for the makers in the DXGI list - once per change of that list
+        or of the laptop-with-battery verdict: unknown battery facts keep a hybrid's AMD / Intel library
+        blocked (_vendor_blocked), and the verdict arriving later (early boot) re-decides - a laptop keeps
+        it blocked, a desktop lets it start."""
+        adapters = gpu_adapters.hardware_adapters(self._gpu_adapters or [])
+        if len(adapters) >= 2 and self._mobile_battery is None:
+            self._mobile_battery_pc()   # caches the verdict once Windows can say (cheap otherwise)
+        key = tuple((a.vendor_id, a.device_id, a.subsys_id, a.luid, a.outputs, a.dedicated_video_bytes)
+                    for a in adapters) + (self._mobile_battery,)
+        if key == self._vendor_adapters_key:
+            return
+        self._vendor_adapters_key = key
+        blocked = self._vendor_blocked(adapters)
+        self._vendor_gpu.sync_adapters(self._vendor_library_adapters(adapters), blocked=blocked)
+        # NVML starts CLOSED wherever the PC may be a hybrid (an NVIDIA GPU without a display of its own
+        # beside another GPU): it opens only once _vendor_nvidia_gate has judged a sample - on a hybrid
+        # laptop, once the dGPU is awake (never at app start - owner decision 2026-11-11: zero wakes).
+        self._vendor_nv_verdict = None
+        self._vendor_policy[gpu_vendor.SOURCE_NVIDIA] = (gpu_vendor.CLOSE if self._maybe_hybrid(adapters)
+                                                         else gpu_vendor.READ)
+
+    def _close_vendor_libraries(self) -> None:
+        """The monitor thread is ending: close every vendor library, waiting briefly for a call in
+        flight; a worker stuck in the driver is handed to thread_reaper (the quit never waits on it)."""
+        self._vendor_gpu.close(wait_sec=0.5)
+
+    @staticmethod
+    def _vendor_library_adapters(adapters: List[gpu_adapters.AdapterInfo]) -> List[gpu_adapters.AdapterInfo]:
+        """The adapters a vendor library may read. An INTEGRATED Intel GPU is left out (owner decision
+        2026-11-30): PDH reads it within ~1 point of Intel's own counter (measured on a UHD 770), and
+        Level Zero (pyzes) costs ~+10 MiB USS - so pyzes is neither imported nor started unless DXGI lists
+        a discrete Intel GPU (Arc), and then it is matched to the Arc only; an iGPU beside it stays on PDH.
+        Integrated = gpu_adapters.is_integrated: less DXGI dedicated video memory than
+        DEDICATED_VIDEO_MEMORY_MIN_MIB (512 MiB) - the same static fact the shared-VRAM readout and the
+        hover list use (an iGPU's BIOS carve-out is 32-256 MiB, an Arc has GiBs)."""
+        return [a for a in adapters
+                if not (a.vendor_id == constants.gpu.VENDOR_INTEL and gpu_adapters.is_integrated(a))]
+
+    def _vendor_off(self) -> None:
+        """GPU utilization not monitored (or VRAM alone): every vendor library is closed."""
+        if self._vendor_adapters_key is not None:
+            self._vendor_gpu.close()
+            self._vendor_adapters_key = None
+            self._vendor_policy = {}
+            self._vendor_nv_verdict = None
+            self._vendor_nv_blocked = False
+            self._vendor_totals = {}
+        self._gpu_util_chosen, self._gpu_util_sources = {}, {}
+
+    def _vendor_blocked(self, adapters: List[gpu_adapters.AdapterInfo]) -> Tuple[str, ...]:
+        """Vendor libraries not started on this PC: Intel's / AMD's on a laptop where that maker has a
+        discrete GPU with no display of its own beside another GPU - a hybrid whose dGPU may sleep. The
+        Optimus gate is NVIDIA's (2.2.1) and nobody has measured whether Level Zero / ADL wake such a dGPU,
+        so those keep LHM / PDH until a tester has (C8). Desktops and single-GPU laptops are unaffected.
+        Battery facts Windows cannot give yet (early in a boot) count as a laptop: blocked until known
+        (_vendor_sync re-decides then) - the AMD / Intel twin of NVML's unknown-battery rule."""
+        if len(adapters) < 2 or not (self._mobile_battery_pc() or self._mobile_battery is None):
+            return ()
+        out = []
+        for source in (gpu_vendor.SOURCE_AMD, gpu_vendor.SOURCE_INTEL):
+            # An AMD APU with a 512 MiB+ carve-out is not a dGPU (review 2.2.3 S2): _vendor_integrated.
+            if any(source_for_vendor(a.vendor_id) == source and not self._vendor_integrated(a)
+                   and a.outputs == 0 for a in adapters):
+                out.append(source)
+                self.logger.info("%s GPU library not used: a hybrid laptop's discrete GPU may be asleep.", source)
+        return tuple(out)
+
+    def _vendor_nvidia_gate(self, engine_util: Optional[GpuEngineUtilization], window_start: Optional[float],
+                            settling: bool) -> bool:
+        """Whether this poll may use NVML's readings, and NVML's policy for the next tick (C8).
+
+        A desktop, or a laptop that is not a hybrid: always (READ). A hybrid laptop: the 2.2.1 Optimus
+        gate, exactly - NVML is opened only once the dGPU is awake by its own PDH engine activity and
+        closed (nvmlShutdown, CLOSE) as soon as the gate closes; asleep, the dGPU's utilization is PDH's
+        (~0) and its temperature / power "-". While NVML is open, a tick is skipped (HOLD) whenever the
+        gate has not had a clean sample - one whose window holds none of our calls - for
+        NVML_HYBRID_PROBE_GAP_SEC, so our own NVML calls can never keep the gate open. A blind blip (the
+        engine array could not be read) keeps an open verdict without a call, up to
+        HYBRID_BLIND_FAIL_OPEN_AFTER polls; no counter at all closes NVML (no fail-open for NVML: the
+        nvidia-smi path keeps its own blind rule)."""
+        g = constants.gpu
+        src = gpu_vendor.SOURCE_NVIDIA
+        if not self._vendor_gpu.has(src):
+            return False
+        real = gpu_adapters.hardware_adapters(self._gpu_adapters or [])
+        nvidia = [a.luid for a in real if a.vendor_id == g.VENDOR_NVIDIA]
+        self._vendor_nv_blocked = False
+        if not nvidia:
+            self._vendor_policy[src] = gpu_vendor.READ
+            return True
+        if self._vendor_gpu.listed(src) and not any(self._vendor_gpu.serves(src, [x]) for x in nvidia):
+            # NVML listed its devices and matched none of the NVIDIA cards (or is backing off after
+            # failures): no point calling it - closed, and nvidia-smi keeps its 2.2.1 path. A backed-off
+            # NVML that matched before is asked again once its retry time has come (available again).
+            self._vendor_policy[src] = gpu_vendor.CLOSE
+            self._vendor_nv_verdict = None
+            self._vendor_nv_blocked = True
+            return False
+        if not self._is_hybrid_laptop():
+            if self._maybe_hybrid(real) and self._mobile_battery is None:
+                # Hybrid shape, but Windows cannot say yet whether this is a laptop with a battery (early
+                # in a boot): NVML stays CLOSED - nvidia-smi's 2.2.1 rule at worst (C8 review #2).
+                self._vendor_policy[src] = gpu_vendor.CLOSE
+                self._vendor_nv_verdict = None
+                self._vendor_nv_blocked = True
+                return False
+            self._vendor_policy[src] = gpu_vendor.READ
+            return True
+        now = time.monotonic()
+        if engine_util is not None:
+            self._vendor_blind_streak = 0
+            awake, _clean = self._nvidia_awake(engine_util.per_adapter, nvidia, window_start, settling=settling)
+            if awake and self._vendor_nv_verdict is not True and not self._nvidia_fresh_activity:
+                # Closed NVML opens only on fresh evidence: a CLEAN sample showing the dGPU's own
+                # activity. The gate's 15 s hold alone is not enough - after a query rebuild (resume,
+                # Apply, a display change) the hold still dates from before, and monotonic time does
+                # not advance across sleep (C8 review #3).
+                awake = False
+            if self._vendor_nv_verdict is not True and awake:
+                self._nvidia_clean_at = now   # just opened: the probe gap counts from here
+            self._vendor_nv_verdict = awake
+            if not awake:
+                policy = gpu_vendor.CLOSE
+            elif self._nvidia_clean_at is None or now - self._nvidia_clean_at >= g.NVML_HYBRID_PROBE_GAP_SEC:
+                policy = gpu_vendor.HOLD
+            else:
+                policy = gpu_vendor.READ
+        elif self._gpu_util_counter is not None:
+            self._vendor_blind_streak += 1
+            keep = bool(self._vendor_nv_verdict) and self._vendor_blind_streak < g.HYBRID_BLIND_FAIL_OPEN_AFTER
+            policy = gpu_vendor.HOLD if keep else gpu_vendor.CLOSE
+            if not keep:
+                self._vendor_nv_verdict = False
+                self._vendor_nv_blocked = True
+        else:
+            policy = gpu_vendor.CLOSE
+            self._vendor_nv_verdict = None
+            self._vendor_nv_blocked = True
+        self._vendor_policy[src] = policy
+        return policy != gpu_vendor.CLOSE
+
+    def _vendor_reading(self, adapter: gpu_adapters.AdapterInfo, max_age: float):
+        """(sample, source) from the adapter's maker's library, or None (none, stale, or NVIDIA's while
+        the Optimus gate is closed). Also remembers a total VRAM the library reported."""
+        got = self._vendor_gpu.reading(adapter.luid, max_age)
+        if got is None:
+            return None
+        if got[1] == gpu_vendor.SOURCE_NVIDIA and not self._vendor_nv_ok:
+            return None
+        if got[0].vram_total_mib is not None:
+            self._vendor_totals[adapter.luid] = got[0].vram_total_mib
+        return got
+
+    def _choose_gpu_utils(self, engine_util: Optional[GpuEngineUtilization], snapshot: Optional[LhmSnapshot],
+                          vendor_on: bool, max_age: float) -> Tuple[Dict[Tuple[int, int], float],
+                                                                    Dict[Tuple[int, int], str]]:
+        """({LUID: utilization %}, {LUID: source}) for every real adapter that has a reading (C8):
+        1. the GPU maker's library (NVML / Level Zero / ADL) - what the vendor's own tool shows;
+        2. NVIDIA only, when NVML is unavailable or cannot match the card: LibreHardwareMonitor's "GPU
+           Core" load (NvAPI - the number NVML would give), when its web server is being read anyway
+           (temperatures or power on) and names this card for sure (LhmSnapshot.gpu_for). Not for AMD /
+           Intel: unproven against the vendor tools, and an APU's reads 0.0 % (C8 review);
+        3. PDH's busiest engine (= Task Manager), the last fallback. #638: on an RTX 3070 laptop under
+           FurMark PDH averaged 16 % with hardware GPU scheduling (HAGS) on against nvidia-smi's 100 %,
+           and 99.1 % vs 96.5 % with HAGS off - accurate without HAGS, badly low with it. Hence last.
+        Clamped to [0, 100]."""
+        vals: Dict[Tuple[int, int], float] = {}
+        srcs: Dict[Tuple[int, int], str] = {}
+        pdh = engine_util.per_adapter if engine_util is not None else {}
+        for a in gpu_adapters.hardware_adapters(self._gpu_adapters or []):
+            got: Optional[Tuple[float, str]] = None
+            if vendor_on:
+                r = self._vendor_reading(a, max_age)
+                if r is not None and r[0].util is not None:
+                    got = (r[0].util, r[1])
+            if (got is None and snapshot is not None and a.vendor_id == constants.gpu.VENDOR_NVIDIA
+                    and not self._vendor_gpu.serves(gpu_vendor.SOURCE_NVIDIA, [a.luid])):
+                group = snapshot.gpu_for(a.vendor_id, a.name, gpu_adapters.is_integrated(a))
+                if group is not None and group.load is not None:
+                    got = (group.load, gpu_vendor.SOURCE_LHM)
+            if got is None and a.luid in pdh:
+                got = (pdh[a.luid], gpu_vendor.SOURCE_PDH)   # see the #638 / HAGS note above
+            if got is not None:
+                vals[a.luid] = max(constants.gpu.UTIL_MIN_PERCENT, min(constants.gpu.UTIL_MAX_PERCENT, got[0]))
+                srcs[a.luid] = got[1]
+        return vals, srcs
+
+    def _vendor_card_order(self) -> List[gpu_adapters.AdapterInfo]:
+        """Automatic's order for taking temperature / power from a vendor library - LHM's own ranking:
+        NVIDIA, then other discrete GPUs, then integrated ones; DXGI order within each."""
+        real = gpu_adapters.hardware_adapters(self._gpu_adapters or [])
+
+        def rank(a: gpu_adapters.AdapterInfo) -> int:
+            if a.vendor_id == constants.gpu.VENDOR_NVIDIA:
+                return 0
+            return 2 if gpu_adapters.is_integrated(a) else 1
+        return sorted(real, key=rank)
+
+    def _vendor_temp_power(self, selected: Optional[gpu_adapters.AdapterInfo], source_gpu: Optional[LhmGpu],
+                           temp_c: Optional[float], power_w: Optional[float], include_temp: bool,
+                           include_power: bool, max_age: float) -> Tuple[Optional[float], Optional[float]]:
+        """Fill the temperature / power LHM and WMI left empty from a vendor library - one card only:
+        the picked one, or (Automatic) the first card in _vendor_card_order with a reading. When LHM/WMI
+        already gave one reading, only that same card's library may complete it (#236: never two cards'
+        readings side by side)."""
+        cards = [selected] if selected is not None else self._vendor_card_order()
+        for a in cards:
+            if source_gpu is not None and selected is None:
+                if not (gpu_adapters.sensor_matches_vendor(source_gpu.hardware_id, a.vendor_id)
+                        or gpu_adapters.sensor_matches_vendor(source_gpu.hardware_name, a.vendor_id)):
+                    continue
+                from netspeedtray.core.lhm_http import lhm_gpu_is_integrated
+                if lhm_gpu_is_integrated(source_gpu) != gpu_adapters.is_integrated(a):
+                    continue
+            r = self._vendor_reading(a, max_age)
+            if r is None:
+                continue
+            sample = r[0]
+            new_temp = sample.temp if include_temp and temp_c is None else None
+            new_power = sample.power if include_power and power_w is None else None
+            if new_temp is None and new_power is None:
+                continue
+            return (temp_c if new_temp is None else new_temp), (power_w if new_power is None else new_power)
+        return temp_c, power_w
+
+    def _apply_vendor_vram_total(self, selected: Optional[gpu_adapters.AdapterInfo]) -> None:
+        """NVML's total VRAM where nvidia-smi's used to land: Automatic's cached total (the first NVIDIA
+        card with one, as nvidia-smi's first line was). A picked card reads _vendor_totals directly."""
+        if selected is not None:
+            return
+        for a in gpu_adapters.hardware_adapters(self._gpu_adapters or []):
+            if a.vendor_id == constants.gpu.VENDOR_NVIDIA and a.luid in self._vendor_totals:
+                self._nvidia_cache_vram_total = self._vendor_totals[a.luid]
+                return
 
     def _dxgi_vram_total(self) -> Optional[float]:
         """Total VRAM (MiB) from DXGI's static adapter facts, for VRAM shown without GPU monitoring in
@@ -1267,6 +1694,8 @@ class StatsMonitorThread(QThread):
         auto_smi_fresh = (selected is None and len(nvidia) == 1 and self._nvidia_last_poll > 0.0
                           and self._nvidia_gate_open and now - self._nvidia_last_poll <= fresh_window)
         mib = 1024.0 * 1024.0
+        vendor_age = max(constants.gpu.VENDOR_READING_STALE_SEC,
+                         constants.gpu.VENDOR_READING_STALE_POLLS * self.interval)
         out = []
         for a, name in zip(cards, gpu_adapters.numbered_display_names(c.name for c in cards)):
             integrated = gpu_adapters.is_integrated(a)
@@ -1275,6 +1704,9 @@ class StatsMonitorThread(QThread):
             if utils is not None:
                 util = max(constants.gpu.UTIL_MIN_PERCENT,
                            min(constants.gpu.UTIL_MAX_PERCENT, utils.get(a.luid, 0.0)))
+            util_source = gpu_vendor.SOURCE_PDH if util is not None else None
+            if a.luid in self._gpu_util_chosen:   # C8: the same value and source as the taskbar's
+                util, util_source = self._gpu_util_chosen[a.luid], self._gpu_util_sources.get(a.luid)
 
             # Memory: an iGPU's shared usage (no shared reading: "—" - its tiny dedicated carve-out
             # would read as a misleading "VRAM 0.0 / 0.1 GB"); any other GPU's own dedicated usage.
@@ -1290,8 +1722,8 @@ class StatsMonitorThread(QThread):
                 mine = [v for inst, v in dedicated_mib.items() if gpu_adapters.pdh_instance_luid(inst) == a.luid]
                 if mine:
                     used = sum(mine)
-                    smi_total = None
-                    if a.vendor_id == constants.gpu.VENDOR_NVIDIA:
+                    smi_total = self._vendor_totals.get(a.luid)   # NVML's (C8)
+                    if smi_total is None and a.vendor_id == constants.gpu.VENDOR_NVIDIA:
                         if picked and self._nvidia_pick_cache[0] == a.name.strip().casefold():
                             smi_total = self._nvidia_pick_cache[1][2]
                         elif selected is None and len(nvidia) == 1:
@@ -1305,6 +1737,11 @@ class StatsMonitorThread(QThread):
                 group = sensors.gpu_for(a.vendor_id, a.name, integrated) if sensors is not None else None
                 if group is not None:
                     temp, power = group.temperature, group.power
+                # The card's own vendor library where LHM has nothing (C8) - its reading of the last poll.
+                vend = self._vendor_reading(a, vendor_age) if (temp is None or power is None) else None
+                if vend is not None:
+                    temp = temp if temp is not None else vend[0].temp
+                    power = power if power is not None else vend[0].power
                 if a is rapl_card:
                     power = rapl_w
                 if auto_smi_fresh and a is nvidia[0]:
@@ -1316,7 +1753,9 @@ class StatsMonitorThread(QThread):
                 luid=a.luid, name=name, integrated=integrated, util=util,
                 vram_used_gib=used / 1024.0 if used is not None else None,
                 vram_total_gib=total / 1024.0 if total else None, vram_shared=shared,
-                temp=temp, power=power, picked=picked, idle=self._gpu_idle_for(a.luid, temp, power)))
+                temp=temp, power=power, picked=picked, idle=self._gpu_idle_for(a.luid, temp, power),
+                util_source=util_source,
+                windows_note=util is not None and self._windows_note(a, util_source)))
 
         sig = tuple((hex(a.vendor_id), gpu_adapters.is_integrated(a)) for a in cards)
         if sig != self._gpu_cards_sig:
@@ -1489,6 +1928,11 @@ class StatsMonitorThread(QThread):
         nvidia = [a for a in real if a.vendor_id == constants.gpu.VENDOR_NVIDIA]
         if not nvidia or len(nvidia) == len(real) or any(a.outputs > 0 for a in nvidia):
             return False
+        return self._mobile_battery_pc()
+
+    def _mobile_battery_pc(self) -> bool:
+        """A PC the firmware calls mobile, with a battery (cached once Windows can say; "unknown" is
+        False and asked again on a later poll)."""
         if self._mobile_battery is None:
             try:
                 from netspeedtray.utils import power_utils
@@ -1528,12 +1972,22 @@ class StatsMonitorThread(QThread):
         like an ambiguous one (not counted, no new call), and its length does not shrink the hold."""
         g = constants.gpu
         now = time.monotonic()
+        # Our own NVML calls are as ambiguous as an nvidia-smi run (C8): either may wake the dGPU.
         ran = self._nvidia_smi_ran_at
+        nvml_at = self._vendor_gpu.last_activity_at(gpu_vendor.SOURCE_NVIDIA)
+        if nvml_at is not None and (ran is None or nvml_at > ran):
+            ran = nvml_at
         clean = not settling and (ran is None or (window_start is not None and window_start > ran))
+        if clean:
+            self._nvidia_clean_at = now
+        # This very sample shows the dGPU's own activity (clean, above the threshold) - what a closed
+        # NVML needs to open (_vendor_nvidia_gate).
+        self._nvidia_fresh_activity = False
         if not settling:
             self._gpu_window_sec = now - window_start if window_start is not None else 0.0
         if clean and any(utils.get(luid, 0.0) > g.HYBRID_DGPU_AWAKE_MIN_UTIL_PERCENT for luid in luids):
             self._nvidia_active_at = now
+            self._nvidia_fresh_activity = True
         hold = max(g.HYBRID_DGPU_AWAKE_HOLD_SEC, g.HYBRID_DGPU_AWAKE_HOLD_WINDOWS * self._gpu_window_sec)
         awake = self._nvidia_active_at is not None and now - self._nvidia_active_at <= hold
         return awake, clean
@@ -1684,18 +2138,20 @@ class StatsMonitorThread(QThread):
             self._thermal_hp_counters = []
 
             try:
-                _, instances = win32pdh.EnumObjectItems(None, None, "Thermal Zone Information", win32pdh.PERF_DETAIL_WIZARD)
+                # English object name on any display language (F1): EnumObjectItems alone wants the
+                # localized one ("Thermozoneninformationen"), so on German Windows it found no zone at all.
+                instances = pdh_counters.object_instances(win32pdh, "Thermal Zone Information", "Temperature")
                 for instance in instances:
                     # High Precision Temperature (preferred - higher resolution)
                     try:
                         hp_path = f"\\Thermal Zone Information({instance})\\High Precision Temperature"
-                        handle = win32pdh.AddCounter(self._thermal_query, hp_path)
+                        handle = pdh_counters.add_counter(win32pdh, self._thermal_query, hp_path)
                         self._thermal_hp_counters.append(handle)
                     except: pass
                     # Standard Temperature (fallback)
                     try:
                         counter_path = f"\\Thermal Zone Information({instance})\\Temperature"
-                        handle = win32pdh.AddCounter(self._thermal_query, counter_path)
+                        handle = pdh_counters.add_counter(win32pdh, self._thermal_query, counter_path)
                         self._thermal_counters.append(handle)
                     except: continue
             except Exception as e:
@@ -1741,12 +2197,13 @@ class StatsMonitorThread(QThread):
             self._power_pp1_counter = None
 
             try:
-                _, instances = win32pdh.EnumObjectItems(None, None, "Energy Meter", win32pdh.PERF_DETAIL_WIZARD)
+                # F1, as above. Discovered via "Energy" (a raw total): "Power" is a rate and needs two samples.
+                instances = pdh_counters.object_instances(win32pdh, "Energy Meter", "Energy")
                 for instance in instances:
                     instance_lower = instance.lower()
                     try:
                         path = f"\\Energy Meter({instance})\\Power"
-                        handle = win32pdh.AddCounter(self._power_query, path)
+                        handle = pdh_counters.add_counter(win32pdh, self._power_query, path)
                         if 'pkg' in instance_lower and self._power_pkg_counter is None:
                             self._power_pkg_counter = handle
                         elif 'pp1' in instance_lower and self._power_pp1_counter is None:
@@ -2426,6 +2883,8 @@ class StatsMonitorThread(QThread):
                     'hover_list_all_gpus', constants.config.defaults.DEFAULT_HOVER_LIST_ALL_GPUS))
                 if not list_gpus:
                     stats['gpu_cards'] = ()   # GPU collection or the list switched off: clear it
+                if not _collect_gpu or _in_rdp:
+                    self._vendor_off()        # C8: no GPU utilization wanted - no vendor library open
                 if (_collect_gpu or _collect_vram) and not _in_rdp:
                     try:
                         if self._gpu_query and self._gpu_query_has_util != _collect_gpu:
@@ -2446,6 +2905,8 @@ class StatsMonitorThread(QThread):
                             # The picked dGPU's "Idle" verdict for the single GPU row (2.2.1) - not on a
                             # held tick either: its gate verdict comes from the same sliver of a sample.
                             stats['gpu_idle'] = gpu.idle
+                            # F3: the single GPU row's "From Windows' counter" note (live display only).
+                            stats['gpu_windows_note'] = gpu.windows_note
                         stats['gpu_present'] = gpu.present   # lets the Monitor hide GPU tiles on no-GPU boxes
                         if include_temp:
                             stats['gpu_temp'] = gpu.temp
@@ -2513,7 +2974,7 @@ class StatsMonitorThread(QThread):
     def _release_thread_resources(self) -> None:
         """End-of-thread cleanup, on this thread: every step runs even if an earlier one fails, and
         COM is uninitialized last (after the WMI objects that need it are gone)."""
-        for step in (self._network_identity_monitor.close, self._cleanup_gpu_query,
+        for step in (self._network_identity_monitor.close, self._cleanup_gpu_query, self._close_vendor_libraries,
                      self._cleanup_thermal_query, self._cleanup_power_query, self._cleanup_ohm_wmi,
                      self._cleanup_com):
             try:
