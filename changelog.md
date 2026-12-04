@@ -281,6 +281,9 @@ temperature setup matches today's LibreHardwareMonitor, and Settings uses cleare
   published as Latest. ([#642])
 - `tools/diagnostics/gpu_dump.ps1`: a read-only script testers can run to compare Windows' GPU counters with
   the GPU maker's own number ([#639], [#640]; for Discussion [#638]).
+- Two test-suite fixes: a DB-worker shutdown test times the worker's wake-up instead of the whole shutdown,
+  so a busy CI runner no longer fails it ([#645]), and no test may leave a `WinEventHook` thread running - leaked
+  system-wide hooks from tests using a fake taskbar handle could crash a full run ([#646]).
 - Tests: N passed - the full suite on the release commit (2.2.1: 8,923).
 
 [#364]: https://github.com/erez-c137/NetSpeedTray/issues/364
@@ -312,6 +315,8 @@ temperature setup matches today's LibreHardwareMonitor, and Settings uses cleare
 [#640]: https://github.com/erez-c137/NetSpeedTray/pull/640
 [#641]: https://github.com/erez-c137/NetSpeedTray/pull/641
 [#642]: https://github.com/erez-c137/NetSpeedTray/pull/642
+[#645]: https://github.com/erez-c137/NetSpeedTray/pull/645
+[#646]: https://github.com/erez-c137/NetSpeedTray/pull/646
 [#577]: https://github.com/erez-c137/NetSpeedTray/issues/577
 [#578]: https://github.com/erez-c137/NetSpeedTray/pull/578
 [#633]: https://github.com/erez-c137/NetSpeedTray/issues/633
