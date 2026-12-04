@@ -33,7 +33,7 @@ winget install --id erez-c137.NetSpeedTray
 
 **Deploying to several PCs?** Silent install, per-machine and per-user details, the update policy and every network connection the app makes are in [DEPLOYING.md](DEPLOYING.md).
 
-> 🎉 **New in 2.2.2:** simpler speed units, **Lock position**, and **Check connection** in the right-click menu. [Release notes →](https://github.com/erez-c137/NetSpeedTray/releases/latest)
+> 🎉 **New in 2.2.2:** simpler speed units, **Check connection** in the right-click menu, and an optional **Lock position**. [Release notes →](https://github.com/erez-c137/NetSpeedTray/releases/latest)
 
 ---
 
@@ -59,7 +59,7 @@ So I built NetSpeedTray: live up/down speeds, CPU and GPU utilization, temperatu
 
 🌐 **Network on your taskbar.** Live upload and download speeds, updated every second by default - twice a second if you want it, or every 2, 5 or 10 seconds to save battery. Auto-detects your primary internet connection or lets you pick specific adapters. Color-code Low / Medium / High speeds so heavy traffic stands out at a glance. The readout is docked into the taskbar itself, so it stays put through the Start menu, Quick Settings, and the tray overflow instead of disappearing.
 
-📍 **Every taskbar, every position.** Bottom, top, left or right, and Windows 11's Small taskbar - move or resize the taskbar and the widget follows, no restart. When your app buttons reach the widget it steps aside and comes back when there's room. With "Show my taskbar on all displays" on, it can put a copy on every taskbar.
+📍 **Every taskbar, every position.** Bottom, top, left or right, and Windows 11's Small taskbar - move or resize the taskbar and the widget follows, no restart. When your app buttons reach the widget it steps aside and comes back when there's room. Turn on **Show on all taskbars** for a copy on every taskbar (it needs Windows' "Show my taskbar on all displays").
 
 🖥️ **Hardware stats too.** CPU and GPU utilization beside your network speeds, with optional temperature (°C or °F), power (Watts), RAM, and VRAM. Vendor-agnostic GPU support - NVIDIA, AMD, and Intel. On a PC with two or more GPUs you pick the one the taskbar shows, and the hover card lists them all. RAM and VRAM can show without CPU or GPU, too. ([When do temps need a helper? →](#temperatures))
 
@@ -69,7 +69,7 @@ So I built NetSpeedTray: live up/down speeds, CPU and GPU utilization, temperatu
 
 📈 **Usage & data caps.** Usage by day, month and year, a settable monthly cap with a billing reset day, and 80% / 100% alerts - shown as a quiet flyout above the widget, no extra tray icon. Your history is exact bytes in a local SQLite file you can back up, query or wipe from Settings.
 
-🩺 **Network latency & packet loss.** A light probe of your own router shows a plain-word verdict - **Router: Good / OK / Slow** - with the milliseconds as quiet subtext, and it normally stays on your LAN - your real router, even with a VPN up. One click (**Also check your internet**) adds a public host (1.1.1.1 unless you pick another), and the verdict reads **Internet: ...** then. **Check connection** tells you whether packet loss starts on your Wi-Fi or beyond it.
+🩺 **Network latency & packet loss.** A light probe of your own router shows a plain-word verdict - **Router: Good / OK / Slow** - with the milliseconds as quiet subtext. It normally stays on your LAN and finds your real router even with a VPN up. One click (**Also check your internet**) adds a public host (1.1.1.1 unless you pick another), and the verdict becomes **Internet: ...**. **Check connection** tells you whether packet loss starts on your Wi-Fi or beyond it.
 
 🎨 **Make it yours.** Layout modes, fonts, decimals, arrow styles, color thresholds, a mini graph (Trend or Detailed, your colors, or split upload/download), one color scheme that switches with Windows' light/dark mode, and a live preview in Settings that shows the exact effect before you commit.
 
@@ -90,7 +90,7 @@ So I built NetSpeedTray: live up/down speeds, CPU and GPU utilization, temperatu
     </tr>
     <tr>
       <td align="right"><img src="screenshots/widget_hardware_2.2.png" alt="Widget - with CPU, GPU and RAM stats" width="245" /></td>
-      <td align="left">&nbsp;&nbsp;+ CPU &amp; GPU, in brand colors</td>
+      <td align="left">&nbsp;&nbsp;+ CPU, GPU &amp; RAM, in brand colors</td>
     </tr>
     <tr>
       <td align="right"><img src="screenshots/widget_full_2.2.png" alt="Widget - everything at once, with temperatures, power, RAM and VRAM" width="334" /></td>
@@ -146,7 +146,7 @@ Double-click the widget (or pick **Show Monitor** from the right-click menu) for
   <br/>
   <div align="center">
     <img src="screenshots/monitor_network_2.2.2.png" alt="NetSpeedTray Monitor - Network tab" width="820" />
-    <p><sub>Up/down history over a live per-app <b>connection</b> list - how many each program holds, how many are active, and the distinct hosts it reaches - with an adapter filter that scopes the graph and the totals. Per-app <i>connections</i>, not per-app speeds - Windows can't split network bytes by app without a kernel driver.</sub></p>
+    <p><sub>Up/down history over a live per-app <b>connection</b> list - how many each program holds and how many are active (click one for the hosts it reaches) - with an adapter filter that scopes the graph and the totals. Per-app <i>connections</i>, not per-app speeds - Windows can't split network bytes by app without a kernel driver.</sub></p>
   </div>
 </details>
 
@@ -204,7 +204,7 @@ On a hybrid (Optimus) laptop, the NVIDIA GPU's temperature and power show while 
 <details>
 <summary><b>Will it slow down my PC?</b></summary>
 
-No. It idles at about **40-50 MB** of RAM and near-zero CPU (~0.1-0.2% at the default 1 s update), waking only to take its readings, so it's easy on a laptop battery. Opening the Monitor's Network or Hardware **charts** adds roughly **50-60 MB** until you close the Monitor; the Overview tab stays light. (40-50 MB is the figure Task Manager shows; the full working set, which counts shared Windows and Qt libraries, is about 100 MB.)
+No. It idles at about **40-50 MB** of RAM and near-zero CPU (~0.1-0.2% at the default 1 s update, a bit more at 0.5 s), waking only to take its readings, so it's easy on a laptop battery. Opening the Monitor's Network or Hardware **charts** adds roughly **50-60 MB** until you close the Monitor; the Overview tab stays light. (40-50 MB is the figure Task Manager shows; the full working set, which counts shared Windows and Qt libraries, is about 100 MB.)
 
 </details>
 
@@ -327,7 +327,7 @@ You probably grabbed an unsigned dev build. The official releases ([Setup.exe / 
 - **Open it from Start while it runs** for a small panel - version, live speeds, Monitor, Settings, Check connection, Check for updates and Exit
 - **Preferred monitor** - pin to a specific display (auto free-floats on a taskbar-less screen)
 - **Survives** sleep/resume, monitor add/remove/primary-swap, Explorer restarts, and Remote Desktop sessions
-- **Stays off Windows 10-style taskbar toolbars** (Desktop, Links) when it steps aside for your app buttons
+- **Every taskbar** - bottom, top, left, right and Small (32 px), docked so it stays put through the Start menu and flyouts; steps aside for your app buttons and stays off Windows 10-style toolbars (Desktop, Links); **Show on all taskbars** puts a copy on every display (opt-in)
 - **Reset position** in the right-click menu, and **high-DPI** aware, including scale changes while it runs
 - **Helpful, not pushy** - a one-time first-run tip, a "what's new" card after an update, and notices that open the right setting for you
 
