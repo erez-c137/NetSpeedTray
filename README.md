@@ -13,9 +13,9 @@ Free and open source, signed, no ads, no telemetry. The feature Windows forgot.
 
 </div>
 
-> 🎉 **New in 2.2.1:** an optional 0.5 s update rate, every GPU listed when you hover the widget, a hybrid
-> laptop's NVIDIA GPU left to sleep, the Wi-Fi name without Location access, and a quiet notice by the widget
-> when an update is out. [Read the release notes →](https://github.com/erez-c137/NetSpeedTray/releases/latest)
+> 🎉 **New in 2.2.2:** one simple **Speed units** choice, **Lock position**, **Check connection** in the right-click
+> menu, a temperature setup that matches today's LibreHardwareMonitor, and a small "NetSpeedTray is running" panel
+> when you open it from Start. [Read the release notes →](https://github.com/erez-c137/NetSpeedTray/releases/latest)
 
 ---
 
@@ -39,11 +39,12 @@ Also on the [**Microsoft Store**](https://apps.microsoft.com/detail/XP9MHWQZJPLQ
 
 ## Quick Start
 
-1. **Right-click the widget** for **Settings**, the **Monitor**, **Check for Updates**, or **Exit**. Add **Pause / Resume**, or hide items you don't use, under **Settings → General → Right-click menu items**.
+1. **Right-click the widget** for **Settings**, the **Monitor**, **Check connection**, **Check for Updates**, or **Exit**. Add **Pause / Resume**, **Usage history** or **Lock position**, or hide items you don't use, under **Settings → General → Right-click menu items**.
 2. **Double-click the widget** to open the **Monitor** (history, per-app activity, hardware, statistics).
 3. **Hover over it** for the hover card - the data you've used today and this month (and your cap, if you set one), plus CPU, GPU, memory and, on a laptop, battery if you turn them on. Click to pin it open.
-4. **Drag it to reposition** - grab the widget and drag it along the taskbar to wherever you like; it remembers the spot. Turn on **Free move (no snapping)** in **Settings → Widget** to place it anywhere, including off the taskbar.
-5. **Want temperatures?** Many NVIDIA and Intel PCs show some out of the box; for the rest, see [Do I need LibreHardwareMonitor?](#hardware-monitoring---do-i-need-librehardwaremonitor)
+4. **Drag it to reposition** - grab the widget and drag it along the taskbar to wherever you like; it remembers the spot. Turn on **Free move (no snapping)** in **Settings → Widget** to place it anywhere, including off the taskbar, or **Lock position** so a stray drag never moves it.
+5. **Can't find it?** Open NetSpeedTray from the Start menu while it's running: a small panel shows your live speeds and opens the Monitor, Settings or Check connection.
+6. **Want temperatures?** Many NVIDIA and Intel PCs show some out of the box; for the rest, see [Do I need LibreHardwareMonitor?](#hardware-monitoring---do-i-need-librehardwaremonitor)
 
 ---
 
@@ -124,7 +125,7 @@ So I built NetSpeedTray: live up/down speeds, CPU and GPU utilization, temperatu
     <p><sub><b>Appearance</b> - fonts, colors, and arrow-style presets, with a live widget preview at the bottom that updates as you change things.</sub></p>
     <br/>
     <img src="screenshots/settings_general_2.2.1.png" alt="NetSpeedTray Settings - General page" width="780" />
-    <p><sub><b>General</b> - language, update rate, startup, automatic update checks, double-/middle-click actions and what the right-click menu shows. Six pages in all: General · Widget · Appearance · Hardware · Network interfaces · Advanced.</sub></p>
+    <p><sub><b>General</b> - language, update rate, startup, automatic update checks, double-/middle-click actions and what the right-click menu shows. Six pages in all: General · Widget · Appearance · Hardware · Network · Advanced.</sub></p>
   </div>
 </details>
 
@@ -179,7 +180,7 @@ Double-click the widget (or pick **Show Monitor** from the right-click menu) for
 | **CPU temperature** | ⚠️ only if your board exposes ACPI thermal zones | AMD Ryzen, and boards without usable zones |
 | **CPU power** | ✅ Intel (RAPL) | AMD CPUs |
 
-**In plain terms:** on a typical **NVIDIA + Intel** PC you'll see most temps and power without installing anything. If you have an **AMD CPU**, accurate CPU temperature and power realistically need LHM. To enable it, install **[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest)**, run it **as Administrator**, and turn on **Options → Remote Web Server** (v0.9.5 and newer; port 8085) - NetSpeedTray detects it automatically and temps and power across all vendors light up. NetSpeedTray only ever asks `127.0.0.1`, but LHM up to v0.9.6 listens on every interface, so **don't open its port in your firewall**, and pick 127.0.0.1 once a newer LHM offers it. If you turn on its authentication, enter the same user name and password in **Settings → Hardware**. On a PC with two or more GPUs, pick the one to show in **Settings → Hardware** (Automatic follows the busiest); its temperature and power then come only from a sensor of that GPU's maker, and the hover card lists every GPU from its own sensors ([#236](https://github.com/erez-c137/NetSpeedTray/issues/236)).
+**In plain terms:** on a typical **NVIDIA + Intel** PC you'll see most temps and power without installing anything. If you have an **AMD CPU**, accurate CPU temperature and power realistically need LHM. To enable it, install **[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest)**, run it **as Administrator**, and turn on **Options → Remote Web Server** (v0.9.5 and newer; port 8085) - **Settings → Hardware** walks you through both steps and ticks them off as you go. NetSpeedTray detects it automatically and temps and power across all vendors light up. NetSpeedTray only ever asks `127.0.0.1`, but LHM up to v0.9.6 listens on every interface, so **don't open its port in your firewall**, and pick 127.0.0.1 once a newer LHM offers it. If you turn on its authentication, enter the same user name and password in **Settings → Hardware**. On a PC with two or more GPUs, pick the one to show in **Settings → Hardware** (Automatic follows the busiest); its temperature and power then come only from a sensor of that GPU's maker, and the hover card lists every GPU from its own sensors ([#236](https://github.com/erez-c137/NetSpeedTray/issues/236)).
 
 On a hybrid (Optimus) laptop, the NVIDIA GPU's temperature and power show while it's awake - NetSpeedTray lets it sleep rather than wake it to read them.
 
@@ -196,6 +197,13 @@ On a hybrid (Optimus) laptop, the NVIDIA GPU's temperature and power show while 
 <summary><b>Will it slow down my PC?</b></summary>
 
 Idle RAM is about **40-50 MB** - that's the number Windows Task Manager shows you (its *full* working set, which counts the shared Windows/Qt DLLs it maps, is ~100 MB), and CPU sits near zero between updates (~0.1-0.2% at the default 1 s; a bit more at 0.5 s). It wakes only to take its readings, so it's easy on a laptop battery. The Monitor's Overview tab is deliberately chart-free and re-reads long time ranges only every so often, so glancing at it - or leaving it open - stays light; opening the Network or Hardware **charts** loads the plotting library for the session, which adds roughly **50-60 MB** while the Monitor is open - close the Monitor and it eases back down. The widget polls every ~1 second (0.5 s if you choose it) using the same Windows APIs Task Manager uses.
+
+</details>
+
+<details>
+<summary><b>Why does it show 0.0 when something is downloading?</b></summary>
+
+With the default **Mbps · Gbps** units and one decimal place, anything under 0.05 Mbps (light background traffic) reads a steady **0.0** instead of jumping between units every second. To see small speeds, pick **Kbps · Mbps · Gbps** under **Settings → Appearance → Speed units** - the automatic units step up right away and only step back down after 5 seconds, so they stay calm too. Bytes (MB/s) and binary units (MiB/s) are in the same list.
 
 </details>
 
@@ -237,7 +245,7 @@ Often no - see the [hardware table above](#hardware-monitoring---do-i-need-libre
 <details>
 <summary><b>Can I set a data limit and get warned?</b></summary>
 
-Yes - **Settings → Network interfaces → Data usage**. Set a monthly cap and a billing reset day, and you get 80% / 100% alerts (you can turn them off). The alert is a quiet flyout above the widget, and the hover card and the Monitor show how much of the cap you've used. The cap counts what the **Monitoring mode** counts, on this PC only: **Auto** meters just the adapter your traffic is routed through (with a VPN connected that is usually the VPN's, so its overhead and any traffic that bypasses it are left out), while **Physical adapters only** adds up every real adapter and leaves VPN, tunnel and virtual adapters out so nothing is counted twice - the closer match to your provider's bill.
+Yes - **Settings → Network → Data usage**. Set a monthly cap and a billing reset day, and you get 80% / 100% alerts (you can turn them off). The alert is a quiet flyout above the widget, and the hover card and the Monitor show how much of the cap you've used. The cap counts what the **Monitoring mode** counts, on this PC only: **Auto** meters just the adapter your traffic is routed through (with a VPN connected that is usually the VPN's, so its overhead and any traffic that bypasses it are left out), while **Physical adapters only** adds up every real adapter and leaves VPN, tunnel and virtual adapters out so nothing is counted twice - the closer match to your provider's bill.
 
 </details>
 
@@ -316,14 +324,15 @@ You probably grabbed an unsigned dev build. The official releases ([Setup.exe / 
 - **Arrow styles** - Classic ↑↓, Solid ▲▼, Compact ▴▾, Outline △▽, Outline Compact ▵▿, Double ⇑⇓, or Custom
 - **Live settings preview** - see the exact widget effect (font/color/arrows/layout/mode) before you commit
 - **Configurable click actions** - reassign double-click / middle-click on the widget (Open Monitor, Settings, Pause/Resume, or nothing)
-- **Choose the right-click menu** - show or hide Show Monitor, Pause / Resume, Reset Position, Check for Updates and Support this Project; Settings and Exit always stay
+- **Choose the right-click menu** - show or hide Show Monitor, Check connection, Reset Position, Check for Updates and Support this Project, and add Pause / Resume, Usage history and Lock position; Settings and Exit always stay
 - **One color scheme for light and dark** - switches with Windows' mode, accent-colored taskbars kept readable, **font & precision** control, **fixed-width** values to prevent jitter
-- **Units** - bits or bytes, decimal (Mbps, MB/s) or binary (Mibps, MiB/s), with toggleable suffixes
+- **Speed units** - one choice that shows the units themselves: fixed **Mbps · Gbps** (the default) or automatic **Kbps · Mbps · Gbps**, in bits or bytes, decimal or binary (MiB/s); toggleable suffixes and short labels
 - **Line spacing** between the upload and download rows, up to 4 px tighter or looser than the default
 
 ### Positioning & Integration
 - **Taskbar-docked** - stays above the taskbar through the Start menu, flyouts, and the tray overflow
-- **Drag to reposition** - drag the widget to move it along the taskbar; your spot is remembered. **Free move (no snapping)** lets you place it anywhere, including off the taskbar
+- **Drag to reposition** - drag the widget to move it along the taskbar; your spot is remembered. **Free move (no snapping)** lets you place it anywhere, including off the taskbar, and **Lock position** keeps it where it is
+- **Open it from Start while it runs** for a small panel - version, live speeds, Monitor, Settings, Check connection, Check for updates and Exit
 - **Preferred monitor** - pin to a specific display (auto free-floats on a taskbar-less screen)
 - **Survives** sleep/resume, monitor add/remove/primary-swap, Explorer restarts, and Remote Desktop sessions
 - **Every Windows 11 taskbar position** - bottom, top, left, right and Small (32 px); follows moves and resizes without a restart, with a compact layout on side taskbars
