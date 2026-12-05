@@ -75,6 +75,133 @@ ALSO
 
 ---
 
+## [2.2.3-alpha.1] - December 6, 2026
+
+*A test build. Install it by hand from the release page - WinGet and the Store never offer
+prereleases, and the in-app updater only offers them if you turn on **Get beta versions**
+(Settings → General).*
+
+The first build of 2.2.3, "Right readings": the GPU number comes from the card maker's own driver
+library, so it matches NVIDIA's, AMD's and Intel's tools, temperatures and power can show on
+non-English Windows, connection history stops counting a wake from sleep as a drop, and testers can
+get betas from inside the app.
+
+> **Upgrading:** a few readings will change, all on purpose.
+>
+> - **GPU usage can jump, mostly on NVIDIA.** It now comes from the maker's library (NVIDIA, AMD,
+>   discrete Intel Arc), so it matches the NVIDIA app, nvidia-smi, Adrenalin or Intel Graphics
+>   Software - and no longer matches Task Manager. With hardware-accelerated GPU scheduling on, Task
+>   Manager's counter can read far too low (16 % against NVIDIA's 100 % in [#638]); your GPU history
+>   shows that step on the day you update. Intel integrated graphics read as before.
+> - **nvidia-smi starts far less often.** Where NVIDIA's library can read the card, temperature and
+>   power come from it inside the app instead of starting `nvidia-smi.exe` every few seconds. A card
+>   the library can't match keeps the old nvidia-smi path. On hybrid laptops the NVIDIA GPU is still
+>   only asked while it's already awake, so it can sleep as before.
+> - **Connection history counts drops more honestly.** Waking from sleep no longer records the Wi-Fi
+>   reconnect as an internet drop, a router that never answers ping is "not checked" instead of
+>   "down", and a real outage that removes the network (a pulled cable, a Wi-Fi drop) is recorded
+>   instead of reading healthy. Drops from 2.2.3 on are counted exactly; older history keeps its
+>   estimate.
+> - **Going back to 2.2.2?** Reinstall it over this build. Your settings carry over; at most one "Not
+>   now" on an update offer is forgotten.
+
+### Added
+
+- **Get beta versions.** A new switch in Settings → General, off by default. When it's on, the update
+  check also looks at alphas, betas and release candidates and offers the newest; a stable release
+  still outranks its own prereleases, so a tester moves on to the final. Turning it on checks right
+  away. Turning it off never downgrades: you keep your build until a newer stable release is out. The
+  update dialog marks a prerelease "Beta" and links its release page. IT can force the switch off with
+  the `DisableBetaUpdates` policy (see [DEPLOYING.md](DEPLOYING.md)). ([#652])
+
+  *Under the hood: with the switch off the check reads `/releases/latest` exactly as before; with it on,
+  the first page of `/releases`. Tags whose stage the version ordering can't place (`2.3.0b1`,
+  `0.0.1-test`) are never offered. "Skip this version" and "Not now" never hide a newer stable release
+  behind a skipped beta.*
+- **AMD and Intel Arc GPU temperature and power without LibreHardwareMonitor,** where the driver
+  provides them (AMD: Overdrive 8 or later; Intel: discrete Arc). LibreHardwareMonitor still comes
+  first when it's running. ([#638], [#652])
+- **A note when a GPU reading may be low.** If a discrete NVIDIA or AMD card's usage has to fall back to
+  Windows' counter while hardware-accelerated GPU scheduling is on, the hover card says so under that
+  GPU. Never for integrated graphics, and never for a hybrid laptop's sleeping NVIDIA GPU, whose 0 % is
+  right. ([#638], [#652])
+
+### Changed
+
+- **GPU usage, temperature and power come from the GPU maker** - NVIDIA's NVML, AMD's ADL, Intel's Level
+  Zero for discrete Arc - then LibreHardwareMonitor's load (NVIDIA cards the library can't read), then
+  Windows' counter. Each library runs on its own thread with a deadline, so a slow driver can't freeze
+  the widget, and is loaded only when the PC has that maker's GPU and GPU monitoring is on. ([#638],
+  thanks [@bungyblue]; [#652])
+
+  *Under the hood: with HAGS on, PDH's "GPU Engine" counter under-reads badly on NVIDIA (16 % vs 100 %
+  under FurMark), so it's now the last fallback. On hybrid laptops NVML is opened only while the 2.2.1
+  Optimus gate says the dGPU is awake, and shut when it sleeps. Intel integrated GPUs stay on PDH (within
+  ~1 point of Level Zero, and Level Zero costs ~10 MiB). An AMD APU counts as integrated by ADL's ASIC
+  family or its name, not only by a < 512 MiB carve-out, and reports GFX power only - ASIC power can be
+  the whole SoC there.*
+- **The Router and Internet tooltips** now say only drops recorded before 2.2.3 are estimated. ([#652])
+
+### Fixed
+
+- **CPU temperature and Intel power were empty on non-English Windows.** The thermal-zone and Intel
+  energy-meter counters have translated names, so adding them by their English path failed. Every
+  performance counter is now added by its English name, which works in any display language. ([#652])
+
+  *Under the hood: `AddEnglishCounter` first, `AddCounter` as the fallback, in one helper
+  (`utils/pdh_counters.py`) used at every PDH site. `EnumObjectItems` has no English twin, so instances
+  are found through an English wildcard counter. Reproduced on a German-UI VM; GPU Engine and GPU Adapter
+  Memory are not translated, so GPU % and VRAM were never affected.*
+- **Waking from sleep no longer counts as an internet drop.** For 20 seconds after a wake, a check that
+  loses replies while the Wi-Fi reconnects isn't recorded; a real outage that outlasts the wake is
+  still recorded. ([#652])
+- **A router outage no longer reads as "healthy" in history.** A cycle that sent nothing writes nothing,
+  and a route that vanishes while the router had been answering is recorded as a drop - so a pulled
+  cable or a dropped Wi-Fi counts once, as does a router reboot. ([#652])
+- **Routers and networks that block ping aren't counted as down** in history and summaries - the same
+  "has it answered since the network changed?" rule the live display already used. ([#652])
+- **Short drops stay countable in older history.** Each check now records how many checks in a row were
+  lost, so a 6-second drop is still counted after it rolls up into minutes and hours; history from
+  before 2.2.3 keeps its estimate. ([#652])
+- **A hand-edited settings file can't stop the app from starting.** A list or object where the speed
+  unit belongs now falls back to the default, and absurdly nested JSON is set aside as `.corrupt` like
+  any other unreadable file. ([#652])
+- **The Overview's network graph keeps its scale labels clear.** The line's first point showed beside the
+  "0", so it read ".0", and in Hebrew both labels were drawn on the right edge over the newest data. The
+  labels stay on the left in every language now, with a little space before the line. ([#655])
+
+### Localization
+
+- 7 new or changed strings (Get beta versions, the GPU note, the tooltip sentence) in all 17 languages.
+  Hungarian is reviewed (thanks [@cscsanaki]); the rest are machine-drafted, and corrections in [#364]
+  are very welcome. Bengali writes the version number in its own digits.
+
+### Developer notes
+
+- New dependencies: `nvidia-ml-py` 13.615.71 (BSD-3-Clause) and `pyzes` 0.1.4 (MIT), both pure Python,
+  imported only when that maker's GPU is present; AMD is a small ctypes layer over the driver's
+  `atiadlxx.dll` (ADL SDK headers, MIT). The app now loads `nvml.dll`, `atiadlxx.dll` and `ze_loader.dll`
+  by absolute path from the driver's own folders. All three are in THIRD-PARTY-NOTICES.txt, and the spec
+  fails the build if a provider module is missing.
+- New metrics `latency_gw_lost_run` / `latency_anchor_lost_run` - no schema change ([DATABASE.md](DATABASE.md)).
+- `WinEventHook` now stops with its QObject, never emits through a deleted one, and never hooks thread
+  id 0 (a dead window); an autouse test guard fails any test that leaves a hook running. This was the
+  native crash in the full suite - tests passed a fake taskbar HWND, so hooks leaked. No effect on the
+  real app is known. ([#646], [#652])
+- fonttools 4.68.0 -> 4.69.1, by hand (Dependabot [#637] dropped the win32 pins).
+- Tests: 10,417 passed, 46 skipped - the full suite on the release commit (2.2.2: 9,974).
+
+[#364]: https://github.com/erez-c137/NetSpeedTray/issues/364
+[#637]: https://github.com/erez-c137/NetSpeedTray/pull/637
+[#638]: https://github.com/erez-c137/NetSpeedTray/discussions/638
+[#646]: https://github.com/erez-c137/NetSpeedTray/pull/646
+[#652]: https://github.com/erez-c137/NetSpeedTray/pull/652
+[#655]: https://github.com/erez-c137/NetSpeedTray/pull/655
+[@bungyblue]: https://github.com/bungyblue
+[@cscsanaki]: https://github.com/cscsanaki
+
+---
+
 ## [2.2.2] - December 4, 2026
 
 The "discoverable" release: NetSpeedTray teaches itself in the first minute, opening it from Start
