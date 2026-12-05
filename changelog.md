@@ -189,7 +189,7 @@ get betas from inside the app.
   native crash in the full suite - tests passed a fake taskbar HWND, so hooks leaked. No effect on the
   real app is known. ([#646], [#652])
 - fonttools 4.68.0 -> 4.69.1, by hand (Dependabot [#637] dropped the win32 pins).
-- Tests: N passed.
+- Tests: 10,417 passed, 46 skipped - the full suite on the release commit (2.2.2: 9,974).
 
 [#364]: https://github.com/erez-c137/NetSpeedTray/issues/364
 [#637]: https://github.com/erez-c137/NetSpeedTray/pull/637
