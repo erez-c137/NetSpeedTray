@@ -721,11 +721,12 @@ def test_pinned_render_puts_slack_on_the_right(q_app):
 
     def paint_bounds(slack_on_right: bool, display_mode: str = "side_by_side") -> QRect:
         renderer.config.widget_display_mode = display_mode
-        img = QImage(460, 48, QImage.Format.Format_ARGB32_Premultiplied)
+        slot_w = renderer.network_panel_width(0.1, 1.2, renderer.config) + 40
+        img = QImage(480, 48, QImage.Format.Format_ARGB32_Premultiplied)
         p = QPainter(img)
-        render_widget(p, QRect(0, 0, 460, 48), renderer, renderer.config, metrics,
+        render_widget(p, QRect(0, 0, 480, 48), renderer, renderer.config, metrics,
                       layout_mode="horizontal", cycle_mode="network_only",
-                      network_width=130, slack_on_right=slack_on_right)
+                      network_width=slot_w, slack_on_right=slack_on_right)
         p.end()
         return QRect(renderer.get_content_bounds())
 
@@ -733,12 +734,105 @@ def test_pinned_render_puts_slack_on_the_right(q_app):
     pin_bounds = paint_bounds(True, "side_by_side")
     assert tray_bounds.left() > margin + 20      # tray side pushed slack onto the left
     assert pin_bounds.left() == margin           # pinned side starts right at the left margin
-    assert pin_bounds.right() < 460 - margin     # spare width sits on the right
+    assert pin_bounds.right() < 480 - margin     # spare width sits on the right
 
     cycle_tray = paint_bounds(False, "cycle")
     cycle_pin = paint_bounds(True, "cycle")
     assert cycle_tray.left() > margin + 20
     assert cycle_pin.left() == margin
+
+
+def test_draw_network_speeds_right_align_controls_in_slot_slack(q_app):
+    """In-slot alignment in WidgetRenderer.draw_network_speeds: right_align=True (tray side) puts
+    spare slot_width on the left; right_align=False (left-anchored pin) keeps it on the right."""
+    from PyQt6.QtGui import QImage, QPainter
+    from netspeedtray.constants.i18n import I18nStrings
+    from netspeedtray.utils.widget_renderer import WidgetRenderer
+
+    cfg = dict(constants.config.defaults.DEFAULT_CONFIG)
+    cfg.update({"speed_display_mode": "always_mbps"})
+    renderer = WidgetRenderer(cfg, I18nStrings("en_US"))
+    margin = constants.renderer.TEXT_MARGIN
+    slot_w = renderer.network_panel_width(0.1, 1.2, renderer.config) + 40
+
+    def draw_slot(right_align: bool) -> QRect:
+        img = QImage(slot_w + 20, 48, QImage.Format.Format_ARGB32_Premultiplied)
+        p = QPainter(img)
+        renderer.draw_network_speeds(p, 0.1, 1.2, slot_w + 20, 48, renderer.config,
+                                     layout_mode="horizontal", slot_width=slot_w,
+                                     right_align=right_align)
+        p.end()
+        return QRect(renderer.get_last_text_rect())
+
+    tray_rect = draw_slot(True)
+    pin_rect = draw_slot(False)
+    assert tray_rect.left() == margin + 40
+    assert pin_rect.left() == margin
+
+
+def test_widget_and_mirror_paintevent_pass_slack_on_right(monkeypatch, q_app):
+    """Both NetworkSpeedWidget.paintEvent and MirrorWidget.paintEvent wire the cached left-anchored
+    state into render_widget(..., slack_on_right=...) without re-reading the registry/tray."""
+    from netspeedtray.views.widget.main import NetworkSpeedWidget
+    from netspeedtray.views.widget.mirror import MirrorWidget
+
+    scr = _screen(0, 1920)
+    tb = _taskbar(scr, widgets_extent=(6, 1032, 158, 1080))
+    _pin_alignment(monkeypatch, 1)
+    pm, _w = _manager({"pin_left_edge": True}, scr, taskbar=tb)
+    with patch("netspeedtray.core.position_manager.QApplication.screenAt", return_value=scr):
+        pm._apply_geometry(1500, 600)
+    assert pm.is_left_anchored() is True
+
+    # Cached on placement: reading is_left_anchored() during paint must not re-query alignment/tray.
+    monkeypatch.setattr(PositionManager, "_read_taskbar_alignment",
+                        staticmethod(lambda: (_ for _ in ()).throw(AssertionError("read on paint"))))
+    assert pm.is_left_anchored() is True
+
+    renderer = types.SimpleNamespace(config=object())
+    layout_mgr = types.SimpleNamespace(paint_config=lambda c: c, _network_width=110)
+
+    def paint_flag(cls, mod_name: str, cfg: dict) -> bool:
+        seen = []
+        fake = types.SimpleNamespace(
+            isVisible=lambda: True,
+            dead=False,
+            rect=lambda: QRect(0, 0, 200, 48),
+            renderer=renderer,
+            current_metrics=object(),
+            current_font=None,
+            layout_manager=layout_mgr,
+            position_manager=pm,
+            config=cfg,
+            is_paused=False,
+            _cached_layout_mode="horizontal",
+            _current_cycle_mode="network_only",
+            _layout_mode="horizontal",
+            _tag="DISPLAY2",
+            _build_metrics=lambda: object(),
+            _sync_renderer=lambda: None,
+            logger=MagicMock(),
+        )
+        fake._main = fake
+        with patch(f"{mod_name}.QPainter") as qp_cls, \
+                patch(f"{mod_name}.render_widget", side_effect=lambda *_a, **kw: seen.append(kw["slack_on_right"])):
+            qp_cls.return_value.isActive.return_value = False
+            cls.paintEvent(fake, None)
+        assert len(seen) == 1
+        return seen[0]
+
+    assert paint_flag(NetworkSpeedWidget, "netspeedtray.views.widget.main", {"pin_left_edge": True}) is True
+    assert paint_flag(MirrorWidget, "netspeedtray.views.widget.mirror", {"pin_left_edge": True}) is True
+    assert paint_flag(NetworkSpeedWidget, "netspeedtray.views.widget.main", {"pin_left_edge": False}) is False
+    assert paint_flag(MirrorWidget, "netspeedtray.views.widget.mirror", {"pin_left_edge": False}) is False
+
+    # Placement on a left-aligned bar clears the cached state back to False.
+    _pin_alignment(monkeypatch, 0)
+    with patch("netspeedtray.core.position_manager.QApplication.screenAt", return_value=scr):
+        pm._apply_geometry(1500, 600)
+    assert pm.is_left_anchored() is False
+    assert paint_flag(NetworkSpeedWidget, "netspeedtray.views.widget.main", {"pin_left_edge": True}) is False
+    assert paint_flag(MirrorWidget, "netspeedtray.views.widget.mirror", {"pin_left_edge": True}) is False
 
 
 def test_pinned_context_falls_back_when_the_pin_does_not_apply(monkeypatch):
@@ -1288,7 +1382,7 @@ def test_pin_card_uses_the_review_copy():
 
 def test_pin_description_copy_mirrored_to_every_locale():
     """Every locale carries a non-empty PIN_LEFT_EDGE_DESC entry (kept flexible so native
-    translations pass once they replace the English placeholder)."""
+    translations pass once they replace the English placeholder, and future locales work too)."""
     import json
     locales = Path(__file__).parents[3] / "netspeedtray" / "constants" / "locales"
     checked = 0
@@ -1297,7 +1391,7 @@ def test_pin_description_copy_mirrored_to_every_locale():
         val = data.get("PIN_LEFT_EDGE_DESC")
         assert isinstance(val, str) and val.strip(), p.name
         checked += 1
-    assert checked == 17
+    assert checked > 0
 
 
 def test_pin_grey_reason_copy_uses_the_fourth_round_wording():

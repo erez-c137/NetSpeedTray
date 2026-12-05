@@ -1114,6 +1114,9 @@ class PositionManager(QObject):
         # Taskbar HWNDs whose one-shot 250 ms first-sight layout wait already ran, so a bar whose
         # probe keeps failing retries in the background without stalling the UI every 30 s.
         self._left_anchor_waited_hwnds: set[int] = set()
+        # Cached left-anchored state from the last placement (_apply_geometry), so paintEvent does
+        # not re-read the taskbar alignment registry or tray rect on every repaint.
+        self._left_anchored: bool = False
         # The last GOOD anchor the pin computed for a bar: (the bar SCREEN's device name, base x in
         # logical px, the taskbar's DPI scale, the screen geometry it was read at) - kept while the
         # Widgets button is enabled but its span is still unknown (an Explorer restart, or a
@@ -1557,8 +1560,8 @@ class PositionManager(QObject):
         return base + constants.layout.LEFT_ANCHOR_GAP_PX
 
     def is_left_anchored(self) -> bool:
-        """Whether the widget is currently docked at the left end (`pin_left_edge` applying)."""
-        return bool(self._state.config.get('pin_left_edge', False)) and self.left_anchor_spot_x() is not None
+        """Whether the widget was placed at the left end (`pin_left_edge` applying)."""
+        return bool(self._state.config.get('pin_left_edge', False)) and self._left_anchored
 
     def _left_anchor_drag_dx(self) -> int:
         """The user's drag offset from the left anchor (``left_anchor_drag_dx``, clamped >= 0)."""
@@ -1670,6 +1673,7 @@ class PositionManager(QObject):
         # screen's bar. When the pin does not apply to this bar (a side bar, or a bar whose left
         # end is not free: left-aligned / Win10-style), it is IGNORED for placement and the
         # path's own spot - the normal tray spot - stands.
+        anchored = False
         if self._state.config.get('pin_left_edge', False):
             try:
                 widget_w = self._state.widget.width()
@@ -1682,8 +1686,10 @@ class PositionManager(QObject):
                 spot = self.left_anchor_spot_x(screen=screen)
                 if spot is not None:
                     x = self._left_anchor_drag_x(spot, screen) if use_left_anchor_drag else spot
+                    anchored = True
             except Exception:
                 self._logger.debug("Left-anchor pin could not resolve an anchor; keeping x=%s", x)
+        self._left_anchored = anchored
         new_rect = QRect(x, y, self._state.widget.width(), self._state.widget.height())
 
         # A drag owns the position until its drop saves the new spot. Not every reposition path checks
