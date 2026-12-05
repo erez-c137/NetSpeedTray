@@ -75,7 +75,7 @@ ALSO
 
 ---
 
-## [2.2.3-alpha.1] - December 6, 2026
+## [2.2.3-alpha.1] - December 5, 2026
 
 *A test build. Install it by hand from the release page - WinGet and the Store never offer
 prereleases, and the in-app updater only offers them if you turn on **Get beta versions**
