@@ -23,6 +23,13 @@ Regenerated 2.2.2 (fix/combined-reserves-only-shown-rows) for one reviewed chang
 in its segment paints its memory BELOW the percent, and the width now reserves it there instead of
 inline - 32 horizontal entries got narrower (sbs_cpu_ram / sbs_gpu_vram / sbs_cpu_ram_text, cycle_*),
 every other entry is byte-identical. test_hw_suffix_no_source.py proves each new width still fits.
+
+Regenerated for the memory icon (#662), one reviewed change: in icon style the memory row under a
+lone CPU/GPU row paints the memory icon in the (already reserved) icon column - sbs_cpu_ram /
+sbs_gpu_vram / cycle_cpu_ram, pixels only, same widths - and with the memory labels on the icon
+replaces the "RAM"/"VRAM" word in a narrower cell: sbs_all_temps_power_labels and cycle_all_labels
+got narrower. Text-style, labels-off-inline, side-bar and network entries are byte-identical;
+test_memory_icon.py covers the new widths.
 """
 import hashlib
 import json
