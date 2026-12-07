@@ -42,29 +42,27 @@ MEMORY_ONLY_LABELS: Tuple[str, str] = ("RAM", "VRAM")
 
 def compact_hw_label_width(fm, labels: List[str], style: str) -> int:
     """Width of the label column of the compact side-bar hardware rows (draw_hardware_compact; the
-    side-bar fit sizes from it too): the CPU/GPU/memory icon, or in text style the text label - a
-    memory-only stat's "RAM" / "VRAM" word included."""
-    widths = [fm.horizontalAdvance(s) if style == "text"
+    side-bar fit sizes from it too): the CPU/GPU icon or text label, and the "RAM" / "VRAM" word of a
+    memory-only stat - the word in icon style too: it is the row's only identifier (an icon alone
+    could not tell RAM from VRAM in High Contrast's single colour, or for colour-blind users)."""
+    widths = [fm.horizontalAdvance(s) if (style == "text" or s in MEMORY_ONLY_LABELS)
               else constants.renderer.HW_ICON_SIZE_PX for s in labels]
     return max(widths, default=constants.renderer.HW_ICON_SIZE_PX)
 
 
-def memory_only_label_width(fm, lone_label: Optional[str] = None, style: str = "text") -> int:
-    """The label cell of a memory-only row. Icon style: the memory icon's cell (memory_label_width),
-    as wide as the CPU/GPU icon column. Text style: stacked with another row it is the shared cell
-    sized for "VRAM " (memory_label_width), so RAM and VRAM line up; a row alone in its segment (RAM
-    alone or VRAM alone) sizes it for its own word, ``lone_label`` - a fixed string, never a live value."""
-    if style != "text":
-        return memory_label_width(fm, style)
+def memory_only_label_width(fm, lone_label: Optional[str] = None) -> int:
+    """The label cell of a memory-only row. Stacked with another row it is the shared cell sized for
+    "VRAM " (memory_label_width), so RAM and VRAM line up; a row alone in its segment (RAM alone or
+    VRAM alone) sizes it for its own word, ``lone_label`` - a fixed string, never a live value. The
+    word in either label style (see compact_hw_label_width)."""
     return fm.horizontalAdvance(lone_label + " ") if lone_label else memory_label_width(fm)
 
 
-def memory_only_row_width(fm, mem_num_col: int, lone_label: Optional[str] = None, style: str = "text") -> int:
-    """Width of a memory-only hardware row (draw_hardware_stats): its RAM/VRAM label cell (the word,
-    or the memory icon in icon style), always drawn - a bare "9.2/16.0G" would not say what it is -
-    plus the memory number column. The side-bar fit and the layout size from this too, so the paint
-    and the reservation cannot drift apart."""
-    return memory_only_label_width(fm, lone_label, style) + mem_num_col
+def memory_only_row_width(fm, mem_num_col: int, lone_label: Optional[str] = None) -> int:
+    """Width of a memory-only hardware row (draw_hardware_stats): its RAM/VRAM label cell, always
+    drawn - a bare "9.2/16.0G" would not say what it is - plus the memory number column. The side-bar
+    fit and the layout size from this too, so the paint and the reservation cannot drift apart."""
+    return memory_only_label_width(fm, lone_label) + mem_num_col
 
 
 def identity_pill_width(fm, text: str) -> int:
@@ -1236,8 +1234,8 @@ class WidgetRenderer:
         read as a percent under its CPU/GPU icon, and whole instead of clipped at both ends.
 
         A stat labelled 'RAM' / 'VRAM' is memory shown without its CPU / GPU monitor (2.2.1): its value
-        is the memory's percent used, beside / under the memory icon (icon style) or the "RAM" / "VRAM"
-        word (text style), the word stepped down to fit the bar when it is wider than it."""
+        is the memory's percent used, under the "RAM" / "VRAM" word in either label style (the word is
+        the row's only identifier), stepped down to fit the bar when the word is wider than it."""
         try:
             if not stats:
                 return
@@ -1264,7 +1262,7 @@ class WidgetRenderer:
                 if not percent_sign:
                     pct = pct.rstrip("%")
                 icon_x = x0 if inline else (width - icon_w) // 2
-                if label in MEMORY_ONLY_LABELS and style == "text":
+                if label in MEMORY_ONLY_LABELS:
                     painter.setPen(QPen(color))
                     label_w = fm.horizontalAdvance(label)
                     if not inline and label_w > avail:
@@ -1623,11 +1621,11 @@ class WidgetRenderer:
             below_label_col = memory_below_label_width(self.metrics, style, show_mem_labels) if any_mem else 0
             icon_style = style != "text"
             # A memory-only row alone in the segment sizes its label cell for its own word (see
-            # memory_only_label_width); stacked with another row it keeps the shared cell.
+            # memory_only_label_width); stacked with another row it keeps the shared cell. It keeps
+            # the word in icon style too: the word is the row's only identifier.
             lone_label = rows[0]['mem_label'] if (mem_only_rows and len(rows) == 1) else None
-            mem_only_label_w = memory_only_label_width(self.metrics, lone_label, style)
-            mem_only_w = (memory_only_row_width(self.metrics, mem_num_col, lone_label, style)
-                          if mem_only_rows else 0)
+            mem_only_label_w = memory_only_label_width(self.metrics, lone_label)
+            mem_only_w = memory_only_row_width(self.metrics, mem_num_col, lone_label) if mem_only_rows else 0
 
             extra_rows = 0 if inline_mem else sum(1 for r in stat_rows if r['mem'])
             total_height = line_height * (len(rows) + extra_rows)
@@ -1645,10 +1643,7 @@ class WidgetRenderer:
             for r in rows:
                 if r['mem_only']:
                     mem_right = current_x + seg_w
-                    if icon_style:   # in the icon column, under / over a CPU/GPU row's icon
-                        self._draw_icon(painter, r['label'], current_x, y, QColor(r['color']))
-                    else:
-                        self._draw_memory_label(painter, mem_right - mem_num_col - mem_only_label_w, y, r)
+                    self._draw_memory_label(painter, mem_right - mem_num_col - mem_only_label_w, y, r)
                     draw_text(painter, mem_right - self.metrics.horizontalAdvance(r['mem']), y, r['mem'])
                     y += line_height
                     continue
@@ -1754,6 +1749,11 @@ class WidgetRenderer:
     def _draw_icon(self, painter: QPainter, icon_type: str, x: int, y_ascent: int, color: Optional[QColor] = None) -> None:
         """Draws a tiny symbolic icon for CPU, GPU or memory ('RAM' / 'VRAM')."""
         painter.save()
+        # The widget paints antialiased; on these whole-pixel 1 px lines that smears every stroke into
+        # two half-tone pixels (the memory icon's pins merge into a bar). Draw the primitives aliased -
+        # crisp. Text keeps its own TextAntialiasing hint, so the GPU card's 'G' stays smooth;
+        # restore() puts the painter's hint back.
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
 
         # Icon box size
         size = constants.renderer.HW_ICON_SIZE_PX

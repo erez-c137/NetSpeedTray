@@ -70,34 +70,24 @@ SCENARIOS = {
                                             "gpu_only": ({"VRAM", "3.1/8.0G"}, {"RAM"})}),
 }
 HORIZONTAL = [t for t in TASKBARS if t[1] == BOTTOM]
-# The word-cell tests below are about text style; icon style (the memory icon) is test_memory_icon.
-TEXT_STYLE = dict(hardware_label_style="text")
 
 
 def _paint(cfg, w, h, network_width, layout_mode, phase, metrics=METRICS, *, canvas_pad=0):
     """Paint the widget like paintEvent does; returns (strings drawn, alpha array, pad). With
-    ``canvas_pad`` the widget sits in a larger canvas with clipping off, so overflow is visible.
-    A memory icon (icon style, #662) counts as its word: "RAM" / "VRAM" - what the row says it is."""
+    ``canvas_pad`` the widget sits in a larger canvas with clipping off, so overflow is visible."""
     drawn = []
     real = wr.draw_text
-    real_icon = WidgetRenderer._draw_icon
 
     def spy(painter, x, y, text, *a, **k):
         drawn.append(str(text))
         return real(painter, x, y, text, *a, **k)
-
-    def icon_spy(self, painter, icon_type, *a, **k):
-        if icon_type in wr.MEMORY_ONLY_LABELS:
-            drawn.append(icon_type)
-        return real_icon(self, painter, icon_type, *a, **k)
 
     renderer = WidgetRenderer(cfg, EN)
     img = QImage(w + 2 * canvas_pad, h + 2 * canvas_pad, QImage.Format.Format_ARGB32_Premultiplied)
     img.fill(QColor(0, 0, 0, 0))
     p = QPainter(img)
     p.translate(canvas_pad, canvas_pad)
-    with patch.object(wr, "draw_text", spy), patch.object(WidgetRenderer, "_draw_icon", icon_spy), \
-            contextlib.ExitStack() as stack:
+    with patch.object(wr, "draw_text", spy), contextlib.ExitStack() as stack:
         if canvas_pad:   # the paint path clips to the widget rect; a clip would hide the overflow
             stack.enter_context(patch.object(QPainter, "setClipRect", lambda *a, **k: None))
         render_widget(p, QRect(0, 0, w, h), renderer, renderer.config, metrics, layout_mode=layout_mode,
@@ -194,7 +184,7 @@ def test_a_lone_memory_row_sizes_its_label_cell_for_its_own_word(q_app, word, kw
     """RAM alone (or VRAM alone): no wide shared "VRAM " cell between the word and its number - the
     cell is the word's own, from the fixed label string; the layout reserves the same."""
     from netspeedtray.utils.widget_renderer import memory_only_row_width
-    xs, seg, fm = _row_cells(_config(TEXT_STYLE), **kw)
+    xs, seg, fm = _row_cells(_config({}), **kw)
     t = 16.0 if word == "RAM" else 8.0
     num_col = fm.horizontalAdvance(f"{t:.1f}/{t:.1f}G")
     margin = constants.renderer.TEXT_MARGIN
@@ -205,7 +195,7 @@ def test_a_lone_memory_row_sizes_its_label_cell_for_its_own_word(q_app, word, kw
 
 def test_stacked_memory_rows_share_the_label_cell_so_they_line_up(q_app):
     from netspeedtray.utils.helpers import memory_label_width
-    xs, seg, fm = _row_cells(_config(TEXT_STYLE), ram_info=(9.2, 16.0), vram_info=(3.1, 8.0),
+    xs, seg, fm = _row_cells(_config({}), ram_info=(9.2, 16.0), vram_info=(3.1, 8.0),
                              ram_only=True, vram_only=True)
     assert xs["RAM"] == xs["VRAM"]                                    # labels aligned
     num_col = fm.horizontalAdvance("16.0/16.0G")

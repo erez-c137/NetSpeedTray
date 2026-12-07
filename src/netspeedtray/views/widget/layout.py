@@ -373,7 +373,7 @@ class WidgetLayoutManager:
                     cpu_width = 0
                     if "cpu" in display_order and cpu_slot and not monitor_cpu:
                         cpu_width = memory_only_row_width(self.metrics, self.metrics.horizontalAdvance(mem_ref),
-                                                          lone_ram, _hw_label_style) + margin
+                                                          lone_ram) + margin
                     elif "cpu" in display_order and monitor_cpu:
                         cpu_width = label_offset + self.metrics.horizontalAdvance(" 100%")
                         cpu_width += cpu_suffix_w
@@ -389,7 +389,7 @@ class WidgetLayoutManager:
                     gpu_width = 0
                     if "gpu" in display_order and gpu_slot and not monitor_gpu:
                         gpu_width = memory_only_row_width(self.metrics, self.metrics.horizontalAdvance(mem_ref),
-                                                          lone_vram, _hw_label_style) + margin
+                                                          lone_vram) + margin
                     elif "gpu" in display_order and monitor_gpu:
                         gpu_width = label_offset + self.metrics.horizontalAdvance(" 100%")
                         gpu_width += gpu_suffix_w
@@ -439,7 +439,7 @@ class WidgetLayoutManager:
 
                     def mem_only_w(lone_label):
                         return (memory_only_row_width(self.metrics, self.metrics.horizontalAdvance(inline_mem_ref),
-                                                      lone_label if lone_row else None, _hw_label_style)
+                                                      lone_label if lone_row else None)
                                 + 2 * margin)
 
                     def with_mem(row_w, word):   # a usage row plus its memory: inline, or below when alone
@@ -490,8 +490,7 @@ class WidgetLayoutManager:
                                         (gpu_slot and not monitor_gpu, constants.renderer.MEMORY_LABEL_VRAM)):
                         if alone:
                             calculated_width = max(calculated_width, memory_only_row_width(
-                                self.metrics, self.metrics.horizontalAdvance(inline_mem_ref), word,
-                                _hw_label_style) + 2 * margin)
+                                self.metrics, self.metrics.horizontalAdvance(inline_mem_ref), word) + 2 * margin)
                 
                 
                 if float_screen is not None:

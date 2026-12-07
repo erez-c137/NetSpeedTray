@@ -6,10 +6,12 @@ memory-module icon where text style paints the "RAM" / "VRAM" word, in the row's
   which is the icon's width (icon + gap, like the CPU/GPU icon column) instead of the word's;
 - memory BELOW its row (the row alone in its segment): always, in the icon column under the CPU/GPU
   icon - space the row already reserves, so it costs no width, and labels on adds none;
-- a memory-only row (RAM without CPU, VRAM without GPU): the icon instead of the word, always;
-- the compact side-bar rows: the icon instead of the word.
+- a memory-only row (RAM without CPU, VRAM without GPU) and the compact side-bar rows KEEP the word
+  in icon style: there it is the row's only identifier (High Contrast paints both slots one colour,
+  red/green CPU/GPU colours fail colour-blind users, and a lone VRAM row could pass for RAM).
 
-Text style is unchanged.
+Text style is unchanged. All the hardware icons draw their primitives aliased, though the widget
+paints antialiased: whole-pixel 1 px lines would otherwise smear into 2 px half-tones.
 """
 from unittest.mock import patch
 
@@ -85,14 +87,13 @@ def test_label_cell_is_the_icon_column_in_icon_style(q_app):
     fm = WidgetRenderer(themed(dict(constants.config.defaults.DEFAULT_CONFIG)), I18nStrings("en_US")).metrics
     assert memory_label_width(fm, "icons") == ICON_COL
     assert memory_label_width(fm, "text") == memory_label_width(fm) == fm.horizontalAdvance("VRAM ")
-    assert memory_only_label_width(fm, "RAM", "icons") == ICON_COL
-    assert memory_only_label_width(fm, "RAM", "text") == fm.horizontalAdvance("RAM ")
+    assert memory_only_label_width(fm, "RAM") == fm.horizontalAdvance("RAM ")   # the word, any style
     # below a row: icon style rides the row's icon column; text style keeps the word's cell when on
     assert memory_below_label_width(fm, "icons", True) == memory_below_label_width(fm, "icons", False) == 0
     assert memory_below_label_width(fm, "text", True) == fm.horizontalAdvance("VRAM ")
     assert memory_below_label_width(fm, "text", False) == 0
-    assert compact_hw_label_width(fm, ["RAM", "VRAM"], "icons") == SIZE
-    assert compact_hw_label_width(fm, ["RAM"], "text") == fm.horizontalAdvance("RAM")
+    assert compact_hw_label_width(fm, ["RAM", "VRAM"], "icons") == fm.horizontalAdvance("VRAM")
+    assert compact_hw_label_width(fm, ["CPU"], "icons") == SIZE
 
 
 # ------------------------------------------------------------------------- what is painted
@@ -138,47 +139,65 @@ def test_icon_style_memory_below_costs_no_width(renderer):
     assert _paint(renderer, **CPU_ALONE)[2] == off
 
 
-def test_icon_style_memory_only_rows_paint_the_icon(renderer):
-    _set(renderer, "icons", False)
+@pytest.mark.parametrize("style", ["icons", "text"])
+def test_memory_only_rows_keep_the_word_in_both_styles(renderer, style):
+    """The word is a memory-only row's only identifier - icon style must not swap it for the icon."""
+    _set(renderer, style, False)
     words, icons, width = _paint(renderer, **MEM_ONLY)
-    assert "RAM" not in words and "VRAM" not in words, words
-    assert [t for t, _ in _mem_icons(icons)] == ["RAM", "VRAM"], icons
-    # both in the icon column, and the row is the icon cell plus the memory number - no word cell
-    assert len({x for _, x in _mem_icons(icons)}) == 1
+    assert "RAM" in words and "VRAM" in words and not _mem_icons(icons), (words, icons)
     fm = renderer.metrics
-    assert width - constants.renderer.TEXT_MARGIN == ICON_COL + fm.horizontalAdvance("16.0/16.0G")
+    assert width - constants.renderer.TEXT_MARGIN == fm.horizontalAdvance("VRAM ") + fm.horizontalAdvance("16.0/16.0G")
 
 
-def test_compact_side_bar_paints_the_icon_in_icon_style(renderer):
-    _set(renderer, "icons", False)
+@pytest.mark.parametrize("style", ["icons", "text"])
+def test_compact_side_bar_keeps_the_word_in_both_styles(renderer, style):
+    _set(renderer, style, False)
     words, icons, _ = _paint(renderer, compact=True, stats=[("RAM", 57.0), ("VRAM", 39.0)])
-    assert "RAM" not in words and [t for t, _ in _mem_icons(icons)] == ["RAM", "VRAM"], (words, icons)
-    _set(renderer, "text", False)
-    words, icons, _ = _paint(renderer, compact=True, stats=[("RAM", 57.0), ("VRAM", 39.0)])
-    assert "RAM" in words and not _mem_icons(icons), (words, icons)
+    assert "RAM" in words and "VRAM" in words and not _mem_icons(icons), (words, icons)
 
 
 # ------------------------------------------------------------------------- the icon itself
 
-@pytest.mark.parametrize("ink", ["#FFFFFF", "#000000", "#4FA3E8"])
-def test_memory_icon_stays_in_its_box_in_the_row_colour(renderer, ink):
-    """Drawn inside the same HW_ICON_SIZE_PX box as the CPU/GPU icons, standing on the baseline, in
-    exactly the colour asked for (aliased: no blended edge pixels); VRAM is the same module."""
-    def paint(kind):
-        img = QImage(30, 30, QImage.Format.Format_ARGB32)
-        img.fill(QColor(0, 0, 0, 0))
-        p = QPainter(img)
-        renderer._draw_icon(p, kind, 5, 20, QColor(ink))
-        p.end()
-        return {(x, y): QColor(img.pixel(x, y)).name() for x in range(30) for y in range(30)
-                if QColor.fromRgba(img.pixel(x, y)).alpha()}
+def _paint_icon(renderer, kind, ink, x=5, y=20):
+    """One icon on a transparent canvas, painted like the widget paints: Antialiasing ON
+    (views/widget/main.py paintEvent). Returns {(x, y): (name, alpha)} of the inked pixels."""
+    img = QImage(30, 30, QImage.Format.Format_ARGB32)
+    img.fill(QColor(0, 0, 0, 0))
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    renderer._draw_icon(p, kind, x, y, QColor(ink))
+    p.end()
+    return {(px, py): (QColor(img.pixel(px, py)).name(), QColor.fromRgba(img.pixel(px, py)).alpha())
+            for px in range(30) for py in range(30) if QColor.fromRgba(img.pixel(px, py)).alpha()}
 
-    ram = paint("RAM")
-    assert ram and ram == paint("VRAM")
+
+@pytest.mark.parametrize("ink", ["#FFFFFF", "#000000", "#4FA3E8"])
+def test_memory_icon_stays_in_its_box_crisp_in_the_row_colour(renderer, ink):
+    """Drawn inside the same HW_ICON_SIZE_PX box as the CPU/GPU icons, standing on the baseline, in
+    exactly the colour asked for - every pixel fully opaque even on an antialiased painter (no
+    half-tone smear: the pins would merge into a bar); VRAM is the same module."""
+    ram = _paint_icon(renderer, "RAM", ink)
+    assert ram and ram == _paint_icon(renderer, "VRAM", ink)
     xs, ys = {x for x, _ in ram}, {y for _, y in ram}
     assert min(xs) >= 5 and max(xs) <= 5 + SIZE - 1, xs
     assert min(ys) >= 20 - SIZE + 1 and max(ys) == 20, ys        # pins touch the baseline row
-    assert set(ram.values()) == {QColor(ink).name()}
+    assert set(ram.values()) == {(QColor(ink).name(), 255)}
+    # the five pins stay five separate pins on the baseline row
+    assert sorted(x - 5 for x, y in ram if y == 20) == [1, 3, 5, 7, 9]
+
+
+def test_cpu_icon_is_crisp_on_an_antialiased_painter(renderer):
+    """The CPU chip's lines and package too (pre-2.2.3 they smeared on the antialiased widget)."""
+    cpu = _paint_icon(renderer, "CPU", "#4FA3E8")
+    assert {a for _, a in cpu.values()} == {255}, sorted({a for _, a in cpu.values()})
+
+
+def test_gpu_icon_lines_are_crisp_on_an_antialiased_painter(renderer):
+    """The GPU card's outline and bracket are opaque 1 px lines (its tiny 'G' is text and keeps
+    the text antialiasing): the bracket column is solid ink."""
+    gpu = _paint_icon(renderer, "GPU", "#76B900")
+    bracket = [gpu.get((5, y)) for y in range(20 - SIZE + 1, 21)]
+    assert all(b is not None and b[1] == 255 for b in bracket), bracket
 
 
 # ------------------------------------------------------------------------- the layout reserves the same
