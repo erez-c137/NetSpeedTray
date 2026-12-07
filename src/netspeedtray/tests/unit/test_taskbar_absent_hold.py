@@ -129,7 +129,7 @@ def _widget_self(holding, visible=True):
 def _patched(monkeypatch, hwnd):
     monkeypatch.setattr(widget_main, "get_taskbar_info",
                         lambda preferred_screen_name=None: SimpleNamespace(hwnd=hwnd))
-    monkeypatch.setattr(widget_main, "is_taskbar_visible", lambda tb: True)
+    monkeypatch.setattr(widget_main, "is_taskbar_visible", lambda tb, **_: True)
     monkeypatch.setattr(widget_main, "is_taskbar_obstructed", lambda tb, hwnd: False)
     monkeypatch.setattr(widget_main.win32gui, "GetForegroundWindow", lambda: 0)
 
