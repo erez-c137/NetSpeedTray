@@ -75,6 +75,81 @@ ALSO
 
 ---
 
+## [2.2.3-alpha.2] - December 8, 2026
+
+*A test build. Install it by hand from the release page, or let the app offer it if you turned on
+**Get beta versions** (Settings → General) in alpha.1. WinGet and the Store never offer prereleases.*
+
+The second build of 2.2.3: fixes for what testers found in alpha.1 and the week's reports - clicking
+the widget no longer takes the keyboard from a game, a fullscreen video's own controls keep the widget
+hidden, a lone spike stays inside the Detailed graph - plus a memory icon for RAM and VRAM.
+
+### Added
+
+- **A memory icon for RAM and VRAM** when the indicator style is icons. CPU and GPU had icons and memory
+  had an empty cell; now a small memory-module icon fills it, drawn like the others and in its row's
+  color. Under a CPU/GPU row it uses space that was already there, so the widget keeps its width;
+  next to the percent it replaces the word "RAM"/"VRAM" when **Show RAM/VRAM labels** is on. A RAM-only
+  or VRAM-only row and the side-taskbar compact rows keep the word - there it's the only thing that
+  says what the row is. ([#662], [#668])
+
+### Changed
+
+- **The CPU and GPU icons are crisp.** The widget paints antialiased, which blurred their 1 px lines
+  into soft two-pixel smudges; all three icons now draw sharp at every scale. ([#668])
+- **The LibreHardwareMonitor note on the Hardware page** now says NVIDIA, recent AMD and Intel Arc GPU
+  temperatures work without it - it used to name only NVIDIA. ([#656], [#665])
+
+### Fixed
+
+- **Clicking the widget took the keyboard from the app in front.** A click made the widget the active
+  window for a moment, so a game lost its keyboard. The widget never takes focus now - a click, a
+  double-click, a drag or a tap. The right-click menu still works with the keyboard, the windows it
+  opens (Settings, the Monitor, Usage history, Check connection, the update dialogs) still come to the
+  front, and a pinned hover card still closes when you click somewhere else. ([#648], [#667])
+
+  *Under the hood: `WindowDoesNotAcceptFocus` (native `WS_EX_NOACTIVATE`), set before the native window
+  exists. Answering `WM_MOUSEACTIVATE` with `MA_NOACTIVATE` alone was not enough - the app in front
+  lost the foreground and nothing got it. Windows opened from a click are brought forward with
+  `SetForegroundWindow` (`utils/foreground.py`); a pinned card closes on an outside click by polling the
+  mouse buttons every 50 ms, only while pinned - no global hook. A touch or pen drag that loses its
+  capture now ends as a drop, since the old `WindowDeactivate` route no longer fires.*
+- **The widget showed over a fullscreen video when you used its controls.** In fullscreen VLC, clicking
+  the timeline brought the widget up over the video until the controls hid. A window now counts as
+  covering the taskbar when a window it belongs to (same app, same monitor) is fullscreen, so any
+  player that puts its controls in a window of their own is covered, not just VLC. Switching apps, a
+  fullscreen window on another monitor and a dialog over a merely maximized window work as before.
+  ([#659], thanks [@bungyblue]; [#669])
+- **A lone spike ran off the top of the Detailed graph.** The automatic scale leaves one short burst out
+  on purpose, so it doesn't flatten the rest of the graph, but the burst itself now stops at the top
+  edge. ([#649], [#666])
+
+### Localization
+
+- The LibreHardwareMonitor note is machine-drafted in every language; corrections in [#364] are very
+  welcome. The Bengali GPU-source note is now [@Askeleid]'s own wording. ([#664], [#665])
+
+### Developer notes
+
+- Tests: 10,489 passed, 46 skipped - the full suite on the release commit (2.2.3-alpha.1: 10,417 passed, 46 skipped).
+
+[#364]: https://github.com/erez-c137/NetSpeedTray/issues/364
+[#648]: https://github.com/erez-c137/NetSpeedTray/issues/648
+[#649]: https://github.com/erez-c137/NetSpeedTray/issues/649
+[#656]: https://github.com/erez-c137/NetSpeedTray/pull/656
+[#659]: https://github.com/erez-c137/NetSpeedTray/issues/659
+[#662]: https://github.com/erez-c137/NetSpeedTray/discussions/662
+[#664]: https://github.com/erez-c137/NetSpeedTray/pull/664
+[#665]: https://github.com/erez-c137/NetSpeedTray/pull/665
+[#666]: https://github.com/erez-c137/NetSpeedTray/pull/666
+[#667]: https://github.com/erez-c137/NetSpeedTray/pull/667
+[#668]: https://github.com/erez-c137/NetSpeedTray/pull/668
+[#669]: https://github.com/erez-c137/NetSpeedTray/pull/669
+[@Askeleid]: https://github.com/Askeleid
+[@bungyblue]: https://github.com/bungyblue
+
+---
+
 ## [2.2.3-alpha.1] - December 5, 2026
 
 *A test build. Install it by hand from the release page - WinGet and the Store never offer
