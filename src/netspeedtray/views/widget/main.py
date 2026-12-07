@@ -36,7 +36,7 @@ from netspeedtray.core.position_manager import PositionManager, WindowState
 from netspeedtray.core.input_handler import InputHandler
 from netspeedtray.utils.taskbar_utils import (
     get_taskbar_info, is_taskbar_obstructed, is_taskbar_visible,
-    get_process_name_from_hwnd, dock_signature, is_window_on_screen
+    get_process_name_from_hwnd, dock_signature, is_window_on_screen, fullscreen_cover_window
 )
 from netspeedtray.core.fullscreen_gate import FullscreenLatch
 
@@ -281,7 +281,7 @@ def _judge_fullscreen(widget: Any, taskbar_info: Any, hwnd_hint: int) -> bool:
     latch = _fullscreen_latch(widget)
     covered = latch.judge(fg, on_screen=is_window_on_screen,
                           obstructs=lambda h: is_taskbar_obstructed(taskbar_info, h),
-                          is_desktop=_is_desktop_window)
+                          is_desktop=_is_desktop_window, cover_of=fullscreen_cover_window)
     if latch.recheck_wanted and getattr(widget, "_fs_recheck_pending", False) is not True:
         widget._fs_recheck_pending = True
         QTimer.singleShot(latch.confirm_ms, Qt.TimerType.PreciseTimer, widget._fullscreen_recheck)
@@ -704,6 +704,8 @@ class NetworkSpeedWidget(QWidget):
             fg = int(win32gui.GetForegroundWindow() or 0)
             if not is_window_on_screen(fg):   # the hand-off moved on: latch the window that was judged
                 fg = int(self.system_event_handler.fullscreen_hwnd())
+            else:
+                fg = fullscreen_cover_window(fg) or fg   # the video, not its controls (#659)
         except Exception:
             fg = 0
         _fullscreen_latch(self).note_covered(fg)

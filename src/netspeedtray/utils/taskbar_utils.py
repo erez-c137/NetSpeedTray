@@ -1917,6 +1917,69 @@ def is_window_on_screen(hwnd: int) -> bool:
     return not dwm.is_cloaked(int(hwnd))
 
 
+def _fills_its_monitor(hwnd: int) -> bool:
+    """True when ``hwnd``'s rect is exactly its monitor's rect (the fullscreen test)."""
+    monitor_rect = win32api.GetMonitorInfo(
+        win32api.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)).get('Monitor')
+    return bool(monitor_rect) and tuple(win32gui.GetWindowRect(hwnd)) == tuple(monitor_rect)
+
+
+def _is_passive_overlay(hwnd: int) -> bool:
+    """
+    True for a window that can never be the foreground or is see-through: click-through
+    (WS_EX_TRANSPARENT), no-activate (WS_EX_NOACTIVATE) or layered at alpha 0. A monitor-sized one
+    of those (a screen-share border, a recorder's region frame) covers nothing - the taskbar shows
+    through it - so it must not turn the small toolbar it owns into a "fullscreen" cover (#659).
+    """
+    try:
+        ex = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
+        if ex & (win32con.WS_EX_TRANSPARENT | win32con.WS_EX_NOACTIVATE):
+            return True
+        if ex & win32con.WS_EX_LAYERED:
+            try:
+                _key, alpha, flags = win32gui.GetLayeredWindowAttributes(hwnd)
+            except Exception:
+                return False   # drawn with UpdateLayeredWindow: no attributes to read
+            return bool(flags & win32con.LWA_ALPHA) and alpha == 0
+    except Exception:
+        return False
+    return False
+
+
+def fullscreen_cover_window(hwnd: int) -> int:
+    """
+    The fullscreen window ``hwnd`` belongs to, or 0: ``hwnd`` itself when it fills its monitor,
+    otherwise the nearest window up its OWNER chain, of the same process and on screen, that does.
+
+    A video player's fullscreen controls (VLC's timeline bar) are a small window owned by the
+    fullscreen video. Clicking them makes them the foreground, yet Windows keeps the taskbar under
+    the video - the window that owns the foreground is still fullscreen - so the widget must stay
+    hidden too (#659). Owned windows only: an unrelated window of the same app (a second browser
+    window) is a real switch away, and Windows brings the taskbar back for it.
+    """
+    try:
+        if not is_window_on_screen(hwnd):
+            return 0
+        if _fills_its_monitor(hwnd):
+            return int(hwnd)
+        pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+        seen = {int(hwnd)}
+        current = hwnd
+        for _ in range(constants.shell.shell.FULLSCREEN_OWNER_CHAIN_MAX_DEPTH):
+            owner = win32gui.GetWindow(current, win32con.GW_OWNER)
+            if not isinstance(owner, int) or not owner or owner in seen:
+                return 0
+            seen.add(owner)
+            if win32process.GetWindowThreadProcessId(owner)[1] != pid:
+                return 0
+            if is_window_on_screen(owner) and not _is_passive_overlay(owner) and _fills_its_monitor(owner):
+                return owner
+            current = owner
+    except Exception:
+        return 0
+    return 0
+
+
 def is_taskbar_obstructed(taskbar_info: Optional[TaskbarInfo], hwnd_to_check: int) -> bool:
     """
     Checks if the taskbar is obstructed by a specific window.
@@ -1957,6 +2020,9 @@ def is_taskbar_obstructed(taskbar_info: Optional[TaskbarInfo], hwnd_to_check: in
                     is_rdp_client_covering_monitor(hwnd_to_check, class_name,
                                                    win32api.GetMonitorInfo(tb_monitor).get('Monitor')):
                 return True
+            # Judged by the FOREGROUND window's monitor, before the owner check below: a video
+            # fullscreen on our monitor with its controls in front on ANOTHER monitor still shows
+            # the widget (as before #659; players keep their controls on the video's monitor).
             if fg_monitor != tb_monitor:
                 return False
 
@@ -1972,6 +2038,16 @@ def is_taskbar_obstructed(taskbar_info: Optional[TaskbarInfo], hwnd_to_check: in
         # This catches fullscreen games, F11 browser mode, fullscreen videos, etc.
         if window_rect == monitor_rect:
             return True
+
+        # A fullscreen window's own controls in front (a player's timeline bar, #659): judged by the
+        # fullscreen window that owns them - on OUR taskbar's monitor, or another monitor's
+        # fullscreen video would hide this widget.
+        cover = fullscreen_cover_window(hwnd_to_check)
+        if cover and cover != hwnd_to_check:
+            try:
+                return win32api.MonitorFromWindow(cover, MONITOR_DEFAULTTONEAREST) == tb_monitor
+            except win32gui.error:
+                return False
 
         # All other cases: NOT an obstruction (maximized apps, snapped windows, etc.)
         return False

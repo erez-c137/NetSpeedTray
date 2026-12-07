@@ -20,7 +20,7 @@ from netspeedtray.constants import timeouts
 from netspeedtray.constants.shell import shell as shell_constants
 from netspeedtray.utils.taskbar_utils import _NativeMSG
 from netspeedtray.utils.taskbar_utils import (
-    get_taskbar_info, is_taskbar_obstructed, is_window_on_screen, TaskbarInfo
+    fullscreen_cover_window, get_taskbar_info, is_taskbar_obstructed, is_window_on_screen, TaskbarInfo
 )
 from netspeedtray.utils.styles import read_system_uses_light_theme
 from netspeedtray.utils import color_scheme
@@ -336,7 +336,9 @@ class SystemEventHandler(QObject):
                 return
             is_fs = self._is_fullscreen_obstruction(probe)
             if is_fs:
-                self._fs_hwnd = probe
+                # The fullscreen window itself, not its controls (#659): they come and go, and a
+                # hidden one would read as "the cover is gone" while the video still covers.
+                self._fs_hwnd = fullscreen_cover_window(probe) or probe
             if is_fs == self._was_fullscreen:
                 return
             self._was_fullscreen = is_fs
@@ -376,10 +378,12 @@ class SystemEventHandler(QObject):
             window_rect = win32gui.GetWindowRect(hwnd)
             monitor_info = win32api.GetMonitorInfo(win32api.MonitorFromWindow(hwnd))
             if window_rect != monitor_info.get('Monitor') and \
-                    win32gui.GetClassName(hwnd) not in shell_constants.shell.RDP_CLIENT_WINDOW_CLASSES:
-                # Not fullscreen on its monitor - no taskbar query needed. The exception is a
+                    win32gui.GetClassName(hwnd) not in shell_constants.shell.RDP_CLIENT_WINDOW_CLASSES \
+                    and not fullscreen_cover_window(hwnd):
+                # Not fullscreen on its monitor - no taskbar query needed. The exceptions are a
                 # multi-monitor Remote Desktop session (#132): one window spanning every monitor,
-                # judged against our taskbar's monitor by is_taskbar_obstructed below.
+                # and a fullscreen window's own controls in front of it (a player's timeline bar,
+                # #659) - both judged against our taskbar's monitor by is_taskbar_obstructed below.
                 return False
             # Check obstruction against the widget's OWN taskbar (preferred monitor), not
             # always the primary - otherwise a fullscreen app on another monitor would
@@ -421,7 +425,7 @@ class SystemEventHandler(QObject):
                 return
 
             if self._is_fullscreen_obstruction(hwnd):
-                self._fs_hwnd = hwnd
+                self._fs_hwnd = fullscreen_cover_window(hwnd) or hwnd
                 self.immediate_hide_requested.emit()
 
         except (win32gui.error, AttributeError):
