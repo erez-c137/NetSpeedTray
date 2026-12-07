@@ -282,7 +282,9 @@ def test_memory_labels_absent_by_default(renderer):
 
 
 def test_no_label_for_a_hidden_igpu_vram(renderer):
-    """The iGPU's VRAM is blank, not "0.0G" - its label must not appear on its own either."""
+    """The iGPU's VRAM is blank, not "0.0G" - its label must not appear on its own either. (Text
+    style - the words; test_memory_icon covers the icon style's memory icon.)"""
+    renderer.config.hardware_label_style = "text"
     renderer.config.show_memory_labels = True
     drawn = _drawn_strings(renderer, cpu_usage=8.0, gpu_usage=3.0, ram_info=(9.2, 15.7),
                            vram_info=(0.0, 0.0), layout_mode="horizontal")
@@ -297,10 +299,13 @@ def _content_width(renderer, labels_on):
 
 def test_labels_widen_the_segment_by_exactly_the_shared_label_cell(renderer):
     """The layout reserves memory_label_width() for the labels; the renderer must paint into exactly
-    that much extra, or the widget clips (too little reserved) or gains dead space (too much)."""
+    that much extra, or the widget clips (too little reserved) or gains dead space (too much). Both
+    styles: the word's cell in text style, the memory icon's cell in icon style."""
     from netspeedtray.utils.helpers import memory_label_width
-    off, on = _content_width(renderer, False), _content_width(renderer, True)
-    assert on - off == memory_label_width(renderer.metrics), (off, on)
+    for style in ("text", "icons"):
+        renderer.config.hardware_label_style = style
+        off, on = _content_width(renderer, False), _content_width(renderer, True)
+        assert on - off == memory_label_width(renderer.metrics, style), (style, off, on)
 
 
 def test_memory_label_positions_stay_fixed_across_value_width_changes(renderer):

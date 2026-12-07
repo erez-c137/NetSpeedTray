@@ -273,11 +273,24 @@ def get_reference_value_string(force_mega_unit: bool, decimal_places: int, unit_
     return integer_part
 
 
-def memory_label_width(metrics) -> int:
-    """Width of the RAM/VRAM label cell (#250): the widest label plus a space. The renderer paints
-    into it and the layout reserves it, so both call this - the reserved and the painted width
-    cannot drift apart."""
+def memory_label_width(metrics, style: str = "text") -> int:
+    """Width of the RAM/VRAM label cell (#250) in front of a memory value. Text style: the widest
+    label plus a space. Icon style (any style but "text", like the renderer's CPU/GPU check): the
+    memory icon's cell, as wide as the CPU/GPU icon column. The renderer paints into it and the layout
+    reserves it, so both call this - the reserved and the painted width cannot drift apart."""
+    if style != "text":
+        return constants.renderer.HW_ICON_LABEL_COL_PX
     return metrics.horizontalAdvance(constants.renderer.MEMORY_LABEL_VRAM + " ")
+
+
+def memory_below_label_width(metrics, style: str, show_labels: bool) -> int:
+    """The label cell of a memory row painted BELOW its CPU/GPU row (the row is alone in its segment).
+    Text style: the "RAM"/"VRAM" word's cell when the labels are on, else nothing. Icon style: always
+    0 - the memory icon sits in the icon column the CPU/GPU row above already reserves, so it costs no
+    width (and shows whether or not the labels are on)."""
+    if style != "text":
+        return 0
+    return memory_label_width(metrics) if show_labels else 0
 
 
 def _speed_tier_value(speed: float, force_mega_unit: bool, decimal_places: int,

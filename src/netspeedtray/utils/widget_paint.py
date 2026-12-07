@@ -350,24 +350,25 @@ def _hw_rows_width(config: RenderConfig, fm: Any, stats: List[str], memory_below
     'RAM' / 'VRAM' stat is a memory-only row (side_hardware_stats)."""
     if not stats:
         return 0
-    from netspeedtray.utils.helpers import memory_label_width, hw_suffix_reference
+    from netspeedtray.utils.helpers import memory_label_width, memory_below_label_width, hw_suffix_reference
     style = config.hardware_label_style
     stat_rows = [s for s in stats if s not in MEMORY_ONLY_LABELS]
     mem_only = len(stat_rows) < len(stats)
     if not stat_rows:
         label_col = 0
     else:
-        label_col = (_max_w(fm, stat_rows) + 4) if style == "text" else 14
+        label_col = (_max_w(fm, stat_rows) + 4) if style == "text" else constants.renderer.HW_ICON_LABEL_COL_PX
     pct_col = fm.horizontalAdvance("100%")
     temps, power = config.show_hardware_temps, config.show_hardware_power
     suffix_ref = hw_suffix_reference(temps, power, config.temperature_unit)
     suffix_col = (fm.horizontalAdvance(" ") + fm.horizontalAdvance(suffix_ref)) if suffix_ref else 0
     any_mem = ("CPU" in stats and config.monitor_ram_enabled) or ("GPU" in stats and config.monitor_vram_enabled)
     mem_num = fm.horizontalAdvance(mem_ref) if (any_mem or mem_only) else 0
-    mem_label = memory_label_width(fm) if (config.show_memory_labels and any_mem) else 0
+    mem_label = memory_label_width(fm, style) if (config.show_memory_labels and any_mem) else 0
+    below_label = memory_below_label_width(fm, style, config.show_memory_labels) if any_mem else 0
     inline = len(stats) > 1 and not memory_below
     mem_col = (fm.horizontalAdvance("  ") + mem_label + mem_num) if (any_mem and inline) else 0
-    below = (label_col + mem_label + mem_num) if (any_mem and not inline) else 0
+    below = (label_col + below_label + mem_num) if (any_mem and not inline) else 0
     stat_col = (label_col + pct_col + suffix_col + mem_col) if stat_rows else 0
     return max(stat_col, below, memory_only_row_width(fm, mem_num, _lone_memory_label(stats)) if mem_only else 0)
 

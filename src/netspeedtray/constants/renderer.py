@@ -102,6 +102,9 @@ class RendererConstants:
     # between the upload and download rows, and the CPU/GPU icon box (drawn up from the baseline).
     TWO_ROW_GAP_PX: Final[int] = 1
     HW_ICON_SIZE_PX: Final[int] = 11
+    # The label column a hardware row reserves for its icon in icon style: the icon plus a 3 px gap to
+    # the value. The CPU/GPU icons and the RAM/VRAM memory icon all sit in a cell this wide.
+    HW_ICON_LABEL_COL_PX: Final[int] = 14
     # Rows of clear space the fit check keeps above the measured ink (hinting at 125/150% DPI).
     INK_FIT_TOP_MARGIN_PX: Final[int] = 1
     # Display scales the fit check must hold at (Windows' standard 100-250% steps).
