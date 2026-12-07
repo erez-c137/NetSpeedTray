@@ -78,8 +78,12 @@ class FullscreenLatch:
         self.recheck_wanted = False
 
     def judge(self, foreground: int, *, on_screen: Callable[[int], bool],
-              obstructs: Callable[[int], bool], is_desktop: Callable[[int], bool]) -> bool:
-        """One reading. True = treat the taskbar as covered by a fullscreen window now."""
+              obstructs: Callable[[int], bool], is_desktop: Callable[[int], bool],
+              cover_of: Optional[Callable[[int], int]] = None) -> bool:
+        """One reading. True = treat the taskbar as covered by a fullscreen window now.
+
+        ``cover_of`` maps a covering window to the fullscreen window it belongs to (a player's
+        controls -> the video, #659), so the latch holds on the video, not on controls that hide."""
         self.recheck_wanted = False
         foreground = int(foreground or 0)
         if on_screen(foreground):
@@ -102,7 +106,13 @@ class FullscreenLatch:
 
         if on_screen(probe) and obstructs(probe):
             self.reason = "covered" if not self.covered else "still-covered"
-            self.covered, self.cover_hwnd, self._exit_first_at = True, probe, None
+            cover = probe
+            if cover_of is not None:
+                try:
+                    cover = int(cover_of(probe) or 0) or probe
+                except Exception:
+                    cover = probe
+            self.covered, self.cover_hwnd, self._exit_first_at = True, cover, None
             # Held on no information: re-check soon, so the hold releases when it runs out rather
             # than at whatever reading comes next (the 1 s tick).
             self.recheck_wanted = probe != foreground

@@ -58,7 +58,7 @@ from netspeedtray.utils import taskbar_utils
 from netspeedtray.utils.config import stable_pseudonym
 from netspeedtray.utils.helpers import effective_display_mode
 from netspeedtray.utils.taskbar_utils import (dock_signature, is_taskbar_obstructed, is_taskbar_visible,
-                                             is_window_on_screen)
+                                             is_window_on_screen, fullscreen_cover_window)
 from netspeedtray.utils.widget_paint import render_widget
 from netspeedtray.utils.widget_renderer import WidgetRenderer
 from netspeedtray.views.widget.layout import WidgetLayoutManager
@@ -306,7 +306,8 @@ class MirrorWidget(QWidget):
             self._obstructed = bool(tb.hwnd) and latch.judge(
                 fg_hwnd, on_screen=is_window_on_screen,
                 obstructs=lambda h: is_taskbar_obstructed(tb, h),
-                is_desktop=lambda h: _window_class(h) in constants.shell.shell.DESKTOP_WINDOW_CLASSES)
+                is_desktop=lambda h: _window_class(h) in constants.shell.shell.DESKTOP_WINDOW_CLASSES,
+                cover_of=fullscreen_cover_window)
             self.fs_recheck_wanted = bool(tb.hwnd) and latch.recheck_wanted
             keep_visible = main.config.get("keep_visible_fullscreen",
                                            constants.config.defaults.DEFAULT_KEEP_VISIBLE_FULLSCREEN)

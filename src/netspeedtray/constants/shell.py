@@ -29,6 +29,11 @@ class ShellConstants:
     # wallpaper) is a deliberate exit from a fullscreen app, so the widget returns without the
     # two-reading confirmation other exits need (#503).
     DESKTOP_WINDOW_CLASSES: Final[Set[str]] = {"Progman", "WorkerW"}
+    # How far up a foreground window's owner chain the fullscreen test looks for the fullscreen
+    # window it belongs to (#659): a player's on-screen controls are an owned window of the
+    # fullscreen video, and Windows keeps the taskbar under the video while they are in front. A
+    # bound, so a malformed (cyclic) owner chain can never spin.
+    FULLSCREEN_OWNER_CHAIN_MAX_DEPTH: Final[int] = 8
 
 
     def __init__(self) -> None:
