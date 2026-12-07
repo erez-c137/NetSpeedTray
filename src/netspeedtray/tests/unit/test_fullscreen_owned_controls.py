@@ -26,8 +26,10 @@ CONTROLS = 0x200                   # the timeline bar, owned by VIDEO
 PLAYER_PID = 4321
 
 
-def _win(rect, pid=PLAYER_PID, owner=0, visible=True, monitor=1, cls="Qt5QWindowToolSaveBits"):
-    return SimpleNamespace(rect=rect, pid=pid, owner=owner, visible=visible, monitor=monitor, cls=cls)
+def _win(rect, pid=PLAYER_PID, owner=0, visible=True, monitor=1, cls="Qt5QWindowToolSaveBits", ex=0,
+         layered=None):
+    return SimpleNamespace(rect=rect, pid=pid, owner=owner, visible=visible, monitor=monitor, cls=cls, ex=ex,
+                           layered=layered)
 
 
 def _vlc(overrides=None):
@@ -51,7 +53,14 @@ def _desktop(windows):
     gui.GetClassName.side_effect = lambda h: windows[h].cls
     gui.GetWindowRect.side_effect = lambda h: windows[h].rect
     gui.GetWindow.side_effect = lambda h, cmd: windows[h].owner if cmd == win32con.GW_OWNER else 0
-    gui.GetWindowLong.return_value = 0
+    gui.GetWindowLong.side_effect = lambda h, i: windows[h].ex if i == win32con.GWL_EXSTYLE else 0
+
+    def layered(h):
+        if windows[h].layered is None:
+            raise Exception("drawn with UpdateLayeredWindow")
+        return windows[h].layered
+    gui.GetLayeredWindowAttributes.side_effect = layered
+    gui.GetForegroundWindow.return_value = 0
     api = MagicMock()
     api.MonitorFromWindow.side_effect = lambda h, flags=0: windows[h].monitor
     api.GetMonitorInfo.side_effect = lambda m: {"Monitor": MON1 if m == 1 else MON2}
@@ -150,3 +159,137 @@ def test_latch_holds_on_the_video_when_the_controls_hide():
         windows[CONTROLS].visible = False      # the bar hides; the foreground is NULL for a moment
         assert judge(0) is True
         assert latch.reason == "still-covered"
+
+
+# --- review follow-ups ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("case, overlay", [
+    ("click-through", {"ex": win32con.WS_EX_TRANSPARENT}),
+    ("no-activate", {"ex": win32con.WS_EX_NOACTIVATE}),
+    ("layered at alpha 0", {"ex": win32con.WS_EX_LAYERED, "layered": (0, 0, win32con.LWA_ALPHA)}),
+])
+def test_a_passive_monitor_sized_overlay_does_not_make_its_toolbar_a_cover(case, overlay):
+    """A screen-share border / recorder frame: a monitor-sized overlay that can never be the
+    foreground, owning a small toolbar. The taskbar shows through it, so the toolbar in front must not
+    hide the widget."""
+    with _desktop(_vlc({VIDEO: overlay})):
+        assert tu.fullscreen_cover_window(CONTROLS) == 0, case
+        assert tu.is_taskbar_obstructed(_taskbar(), CONTROLS) is False, case
+
+
+@pytest.mark.parametrize("layered", [(0, 255, win32con.LWA_ALPHA), (0, 0, 0), None])
+def test_a_visible_layered_fullscreen_owner_still_covers(layered):
+    """Layered but drawn (alpha > 0, a colour key only, or UpdateLayeredWindow): still a cover."""
+    with _desktop(_vlc({VIDEO: {"ex": win32con.WS_EX_LAYERED, "layered": layered}})):
+        assert tu.is_taskbar_obstructed(_taskbar(), CONTROLS) is True
+
+
+def test_controls_on_another_monitor_than_their_video_still_show_the_widget():
+    """Documents the unchanged edge: the foreground's own monitor is checked first, so a video
+    fullscreen on OUR monitor with its controls in front on the other one does not hide the widget."""
+    with _desktop(_vlc({CONTROLS: {"rect": (2480, 1376, 3280, 1440), "monitor": 2}})):
+        assert tu.fullscreen_cover_window(CONTROLS) == VIDEO
+        assert tu.is_taskbar_obstructed(_taskbar(), CONTROLS) is False
+
+
+class _Clock:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+def _controls_hide_then_two_readings(windows, judge, clock):
+    """The controls hide and the foreground reads NULL twice, a confirmation apart (within the no-
+    foreground hold): a latch holding on the controls releases, one holding on the video does not."""
+    windows[CONTROLS].visible = False
+    results = []
+    for _ in range(2):
+        clock.t += 0.4
+        results.append(judge())
+    return results
+
+
+def test_main_widget_stays_hidden_when_the_controls_hide(q_app):
+    """The main widget's gate (_judge_fullscreen, cover_of=) end to end."""
+    from netspeedtray.views.widget import main as main_mod
+    windows = _vlc()
+    clock = _Clock()
+    stub = SimpleNamespace(_fs_latch=FullscreenLatch(clock=clock), _fs_recheck_pending=True)
+    with _desktop(windows), patch.object(main_mod, "win32gui", tu.win32gui):
+        tu.win32gui.GetForegroundWindow.return_value = CONTROLS
+        assert main_mod._judge_fullscreen(stub, _taskbar(), 0) is True
+        tu.win32gui.GetForegroundWindow.return_value = 0
+        results = _controls_hide_then_two_readings(
+            windows, lambda: main_mod._judge_fullscreen(stub, _taskbar(), 0), clock)
+    assert results == [True, True], stub._fs_latch.reason
+    assert stub._fs_latch.cover_hwnd == VIDEO
+
+
+def test_immediate_hide_latches_the_video_not_its_controls(q_app):
+    """_on_immediate_hide_requested with the controls in front latches the VIDEO."""
+    from netspeedtray.views.widget import main as main_mod
+    windows = _vlc()
+    clock = _Clock()
+    stub = SimpleNamespace(
+        _fs_latch=FullscreenLatch(clock=clock), _fs_recheck_pending=True, _startup_notices=None,
+        config={"keep_visible_fullscreen": False},
+        position_manager=MagicMock(is_free_float_active=MagicMock(return_value=False)),
+        system_event_handler=MagicMock(fullscreen_hwnd=MagicMock(return_value=0)),
+        dismiss_hover_card=MagicMock(), isVisible=MagicMock(return_value=True), setVisible=MagicMock(),
+        logger=MagicMock())
+    with _desktop(windows), patch.object(main_mod, "win32gui", tu.win32gui):
+        tu.win32gui.GetForegroundWindow.return_value = CONTROLS
+        main_mod.NetworkSpeedWidget._on_immediate_hide_requested(stub)
+        stub.setVisible.assert_called_once_with(False)
+        assert stub._fs_latch.cover_hwnd == VIDEO
+        tu.win32gui.GetForegroundWindow.return_value = 0
+        results = _controls_hide_then_two_readings(
+            windows, lambda: main_mod._judge_fullscreen(stub, _taskbar(), 0), clock)
+    assert results == [True, True], stub._fs_latch.reason
+
+
+def test_mirror_stays_hidden_when_the_controls_hide(q_app):
+    """A secondary-taskbar mirror's refresh (cover_of=) end to end."""
+    from netspeedtray.views.widget import mirror as mirror_mod
+    windows = _vlc()
+    clock = _Clock()
+    m = MagicMock()
+    m.dead = False
+    m.native_alive.return_value = True
+    m.owner_lost.return_value = False
+    m._main = SimpleNamespace(config={"keep_visible_fullscreen": False}, _is_context_menu_visible=False)
+    m.isVisible.return_value = True
+    m._fs_latch = FullscreenLatch(clock=clock)
+    m.position_manager.is_yielding_to_apps.return_value = False
+    tb = _taskbar()
+
+    def refresh(fg):
+        mirror_mod.MirrorWidget.refresh(m, tb, fg)
+        return m._obstructed
+
+    with _desktop(windows), patch.object(mirror_mod, "is_taskbar_visible", return_value=True), \
+            patch.object(mirror_mod, "win32gui", tu.win32gui):
+        assert refresh(CONTROLS) is True
+        results = _controls_hide_then_two_readings(windows, lambda: refresh(0), clock)
+    assert results == [True, True], m._fs_latch.reason
+    assert m._fs_latch.cover_hwnd == VIDEO
+
+
+def test_foreground_event_records_the_video_not_its_controls(q_app):
+    """The raw foreground hook path (_on_foreground_change_immediate) stores the video as _fs_hwnd."""
+    from netspeedtray.core import system_events as se
+    with patch("netspeedtray.core.system_events.WinEventHook"):
+        handler = se.SystemEventHandler()
+    try:
+        with _desktop(_vlc()), \
+                patch.object(se, "win32gui", tu.win32gui), patch.object(se, "win32api", tu.win32api), \
+                patch.object(se, "get_taskbar_info", return_value=_taskbar()):
+            fired = []
+            handler.immediate_hide_requested.connect(lambda: fired.append(1))
+            handler._on_foreground_change_immediate(CONTROLS)
+        assert fired == [1]
+        assert handler.fullscreen_hwnd() == VIDEO
+    finally:
+        handler.stop()

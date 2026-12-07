@@ -1924,6 +1924,28 @@ def _fills_its_monitor(hwnd: int) -> bool:
     return bool(monitor_rect) and tuple(win32gui.GetWindowRect(hwnd)) == tuple(monitor_rect)
 
 
+def _is_passive_overlay(hwnd: int) -> bool:
+    """
+    True for a window that can never be the foreground or is see-through: click-through
+    (WS_EX_TRANSPARENT), no-activate (WS_EX_NOACTIVATE) or layered at alpha 0. A monitor-sized one
+    of those (a screen-share border, a recorder's region frame) covers nothing - the taskbar shows
+    through it - so it must not turn the small toolbar it owns into a "fullscreen" cover (#659).
+    """
+    try:
+        ex = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
+        if ex & (win32con.WS_EX_TRANSPARENT | win32con.WS_EX_NOACTIVATE):
+            return True
+        if ex & win32con.WS_EX_LAYERED:
+            try:
+                _key, alpha, flags = win32gui.GetLayeredWindowAttributes(hwnd)
+            except Exception:
+                return False   # drawn with UpdateLayeredWindow: no attributes to read
+            return bool(flags & win32con.LWA_ALPHA) and alpha == 0
+    except Exception:
+        return False
+    return False
+
+
 def fullscreen_cover_window(hwnd: int) -> int:
     """
     The fullscreen window ``hwnd`` belongs to, or 0: ``hwnd`` itself when it fills its monitor,
@@ -1950,7 +1972,7 @@ def fullscreen_cover_window(hwnd: int) -> int:
             seen.add(owner)
             if win32process.GetWindowThreadProcessId(owner)[1] != pid:
                 return 0
-            if is_window_on_screen(owner) and _fills_its_monitor(owner):
+            if is_window_on_screen(owner) and not _is_passive_overlay(owner) and _fills_its_monitor(owner):
                 return owner
             current = owner
     except Exception:
@@ -1998,6 +2020,9 @@ def is_taskbar_obstructed(taskbar_info: Optional[TaskbarInfo], hwnd_to_check: in
                     is_rdp_client_covering_monitor(hwnd_to_check, class_name,
                                                    win32api.GetMonitorInfo(tb_monitor).get('Monitor')):
                 return True
+            # Judged by the FOREGROUND window's monitor, before the owner check below: a video
+            # fullscreen on our monitor with its controls in front on ANOTHER monitor still shows
+            # the widget (as before #659; players keep their controls on the video's monitor).
             if fg_monitor != tb_monitor:
                 return False
 
