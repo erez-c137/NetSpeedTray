@@ -51,7 +51,7 @@
     "SHOW_MEMORY_LABELS_LABEL": "RAM/VRAM-labels weergeven",
     "SHOW_HARDWARE_TEMPS_LABEL": "CPU/GPU-temperatuur tonen",
     "SHOW_HARDWARE_TEMPS_TOOLTIP": "Toont temperatuur naast CPU/GPU-gebruik indien beschikbaar.",
-    "HARDWARE_TEMPS_LIMITATION_NOTE": "De meeste CPU-/GPU-temperatuur- en vermogenswaarden vereisen LibreHardwareMonitor, uitgevoerd als administrator, met Options → Remote Web Server → Run aan. NetSpeedTray zelf heeft nooit beheerdersrechten nodig. NVIDIA-GPU-temperaturen werken ook zonder.",
+    "HARDWARE_TEMPS_LIMITATION_NOTE": "De meeste CPU-/GPU-temperatuur- en vermogenswaarden vereisen LibreHardwareMonitor, uitgevoerd als administrator, met Options → Remote Web Server → Run aan. NetSpeedTray zelf heeft nooit beheerdersrechten nodig. Temperaturen van NVIDIA-, recente AMD- en Intel Arc-GPU's werken ook zonder.",
     "HARDWARE_TEMPS_SETUP_ACTION": "Zo stel je het in",
     "LHM_SERVER_OFF_NOTICE": "De Remote Web Server van LibreHardwareMonitor staat uit.",
     "LHM_SERVER_NO_ANSWER_NOTICE": "LibreHardwareMonitor draait, maar er antwoordt niets op poort {port}.",

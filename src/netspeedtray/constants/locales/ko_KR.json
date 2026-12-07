@@ -51,7 +51,7 @@
     "SHOW_MEMORY_LABELS_LABEL": "RAM/VRAM 레이블 표시",
     "SHOW_HARDWARE_TEMPS_LABEL": "CPU/GPU 온도 표시",
     "SHOW_HARDWARE_TEMPS_TOOLTIP": "CPU/GPU 사용률 옆에 온도를 표시합니다. 대부분의 시스템에서는 LibreHardwareMonitor (관리자 권한으로 실행)가 필요하며, NVIDIA GPU 온도는 nvidia-smi를 사용합니다.",
-    "HARDWARE_TEMPS_LIMITATION_NOTE": "대부분의 CPU/GPU 온도 및 전력 값에는 관리자 권한으로 실행하고 Options → Remote Web Server → Run을 켠 LibreHardwareMonitor가 필요합니다. NetSpeedTray 자체는 관리자 권한이 필요하지 않습니다. NVIDIA GPU 온도는 그것 없이도 작동합니다.",
+    "HARDWARE_TEMPS_LIMITATION_NOTE": "대부분의 CPU/GPU 온도 및 전력 값에는 관리자 권한으로 실행하고 Options → Remote Web Server → Run을 켠 LibreHardwareMonitor가 필요합니다. NetSpeedTray 자체는 관리자 권한이 필요하지 않습니다. NVIDIA, 최신 AMD 및 Intel Arc GPU 온도는 그것 없이도 작동합니다.",
     "HARDWARE_TEMPS_SETUP_ACTION": "설정 방법",
     "LHM_SERVER_OFF_NOTICE": "LibreHardwareMonitor의 Remote Web Server가 꺼져 있습니다.",
     "LHM_SERVER_NO_ANSWER_NOTICE": "LibreHardwareMonitor가 실행 중이지만 포트 {port}에서 응답이 없습니다.",

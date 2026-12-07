@@ -51,7 +51,7 @@
     "SHOW_MEMORY_LABELS_LABEL": "RAM/VRAM etiketlerini göster",
     "SHOW_HARDWARE_TEMPS_LABEL": "CPU/GPU sıcaklığını göster",
     "SHOW_HARDWARE_TEMPS_TOOLTIP": "CPU/GPU kullanımının yanında sıcaklığı gösterir. Çoğu sistemde LibreHardwareMonitor'un (Yönetici olarak çalıştırılması gerekir) veya NVIDIA GPU sıcaklığı için nvidia-smi'nin kullanılması gerekir.",
-    "HARDWARE_TEMPS_LIMITATION_NOTE": "Çoğu CPU/GPU sıcaklık ve güç değeri, yönetici olarak çalıştırılan ve Options → Remote Web Server → Run açık olan LibreHardwareMonitor'u gerektirir. NetSpeedTray'in kendisi asla yönetici izni gerektirmez. NVIDIA GPU sıcaklıkları onsuz da çalışır.",
+    "HARDWARE_TEMPS_LIMITATION_NOTE": "Çoğu CPU/GPU sıcaklık ve güç değeri, yönetici olarak çalıştırılan ve Options → Remote Web Server → Run açık olan LibreHardwareMonitor'u gerektirir. NetSpeedTray'in kendisi asla yönetici izni gerektirmez. NVIDIA, yeni AMD ve Intel Arc GPU sıcaklıkları onsuz da çalışır.",
     "HARDWARE_TEMPS_SETUP_ACTION": "Nasıl kurulur",
     "LHM_SERVER_OFF_NOTICE": "LibreHardwareMonitor'un Remote Web Server'ı kapalı.",
     "LHM_SERVER_NO_ANSWER_NOTICE": "LibreHardwareMonitor çalışıyor, ancak {port} numaralı portta hiçbir şey yanıt vermiyor.",

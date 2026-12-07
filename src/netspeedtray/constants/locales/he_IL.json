@@ -51,7 +51,7 @@
     "SHOW_MEMORY_LABELS_LABEL": "הצג תוויות RAM/VRAM",
     "SHOW_HARDWARE_TEMPS_LABEL": "הצג טמפרטורת CPU/GPU",
     "SHOW_HARDWARE_TEMPS_TOOLTIP": "הצג טמפרטורה לצד השימוש ב-CPU/GPU. דורש את LibreHardwareMonitor (הרץ כמנהל) ברוב המערכות, או את nvidia-smi עבור טמפרטורת GPU של NVIDIA.",
-    "HARDWARE_TEMPS_LIMITATION_NOTE": "רוב קריאות הטמפרטורה וההספק של CPU/GPU דורשות את LibreHardwareMonitor, כשהיא פועלת כמנהל ו-Options → Remote Web Server → Run מופעל. NetSpeedTray עצמו לעולם לא צריך הרשאות מנהל. טמפרטורות GPU של NVIDIA עובדות גם בלעדיה.",
+    "HARDWARE_TEMPS_LIMITATION_NOTE": "רוב קריאות הטמפרטורה וההספק של CPU/GPU דורשות את LibreHardwareMonitor, כשהיא פועלת כמנהל ו-Options → Remote Web Server → Run מופעל. NetSpeedTray עצמו לעולם לא צריך הרשאות מנהל. טמפרטורות GPU של NVIDIA, של AMD חדשים ושל Intel Arc עובדות גם בלעדיה.",
     "HARDWARE_TEMPS_SETUP_ACTION": "איך להגדיר",
     "LHM_SERVER_OFF_NOTICE": "ה-Remote Web Server של LibreHardwareMonitor כבוי.",
     "LHM_SERVER_NO_ANSWER_NOTICE": "התוכנה LibreHardwareMonitor פועלת, אבל שום דבר לא עונה בפורט {port}.",

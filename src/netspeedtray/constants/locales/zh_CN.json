@@ -52,7 +52,7 @@
     "SHOW_MEMORY_LABELS_LABEL": "显示 RAM/VRAM 标签",
     "SHOW_HARDWARE_TEMPS_LABEL": "显示 CPU/GPU 温度",
     "SHOW_HARDWARE_TEMPS_TOOLTIP": "在 CPU/GPU 使用率旁显示温度。多数系统需以管理员身份运行 LibreHardwareMonitor；NVIDIA GPU 温度可通过 nvidia-smi 获取。",
-    "HARDWARE_TEMPS_LIMITATION_NOTE": "大多数 CPU/GPU 温度与功耗数据需要以管理员身份运行并开启 Options → Remote Web Server → Run 的 LibreHardwareMonitor。NetSpeedTray 自身从不需要管理员权限。NVIDIA GPU 温度无需它即可显示。",
+    "HARDWARE_TEMPS_LIMITATION_NOTE": "大多数 CPU/GPU 温度与功耗数据需要以管理员身份运行并开启 Options → Remote Web Server → Run 的 LibreHardwareMonitor。NetSpeedTray 自身从不需要管理员权限。NVIDIA、较新的 AMD 和 Intel Arc GPU 温度无需它即可显示。",
     "HARDWARE_TEMPS_SETUP_ACTION": "如何设置",
     "LHM_SERVER_OFF_NOTICE": "LibreHardwareMonitor 的 Remote Web Server 已关闭。",
     "LHM_SERVER_NO_ANSWER_NOTICE": "LibreHardwareMonitor 正在运行，但端口 {port} 上没有响应。",

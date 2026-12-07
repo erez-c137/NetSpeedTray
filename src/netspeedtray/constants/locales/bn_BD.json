@@ -51,7 +51,7 @@
     "SHOW_MEMORY_LABELS_LABEL": "র‍্যাম/ভির‍্যাম এর লেবেল দেখান",
     "SHOW_HARDWARE_TEMPS_LABEL": "সিপিইউ/জিপিইউ-এর তাপমাত্রা দেখান",
     "SHOW_HARDWARE_TEMPS_TOOLTIP": "সিপিইউ/জিপিইউ ব্যবহার মাত্রার পাশে তাপমাত্রা দেখান। বেশিরভাগ সিস্টেমের জন্য LibreHardwareMonitor (Administrator হিসেবে চালানো) অথবা NVIDIA জিপিইউ-এর তাপমাত্রার জন্য nvidia-smi প্রয়োজন।",
-    "HARDWARE_TEMPS_LIMITATION_NOTE": "বেশিরভাগ সিপিইউ/জিপিইউ তাপমাত্রা ও পাওয়ার রিডিংয়ের জন্য অ্যাডমিন হিসেবে চালানো LibreHardwareMonitor লাগে, যার সাথে Options → Remote Web Server → Run চালু থাকতে হবে। NetSpeedTray নিজে কখনো অ্যাডমিন অনুমতি চায় না। NVIDIA জিপিইউ তাপমাত্রা এটি ছাড়াই কাজ করে।",
+    "HARDWARE_TEMPS_LIMITATION_NOTE": "বেশিরভাগ সিপিইউ/জিপিইউ তাপমাত্রা ও পাওয়ার রিডিংয়ের জন্য অ্যাডমিন হিসেবে চালানো LibreHardwareMonitor লাগে, যার সাথে Options → Remote Web Server → Run চালু থাকতে হবে। NetSpeedTray নিজে কখনো অ্যাডমিন অনুমতি চায় না। NVIDIA, সাম্প্রতিক AMD ও Intel Arc জিপিইউ তাপমাত্রা এটি ছাড়াই কাজ করে।",
     "HARDWARE_TEMPS_SETUP_ACTION": "কীভাবে সেট আপ করবেন",
     "LHM_SERVER_OFF_NOTICE": "LibreHardwareMonitor-এর Remote Web Server বন্ধ।",
     "LHM_SERVER_NO_ANSWER_NOTICE": "LibreHardwareMonitor চলছে, কিন্তু পোর্ট {port}-এ কিছুই সাড়া দিচ্ছে না।",
