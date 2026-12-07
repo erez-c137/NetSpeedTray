@@ -97,14 +97,11 @@ def _update_check_disabled() -> bool:
         return False
 
 
-def _force_foreground(widget: QWidget) -> None:
-    """SetForegroundWindow on the window's HWND. Qt's activateWindow asks for the same, but only a
-    process Windows allows may take the foreground - the second launch allowed us
-    (AllowSetForegroundWindow), so this is the call that uses that right before it lapses."""
-    try:
-        ctypes.windll.user32.SetForegroundWindow(int(widget.winId()))
-    except Exception as e:
-        logger.debug("SetForegroundWindow failed: %s", e)
+# SetForegroundWindow on the window's HWND (utils/foreground, shared with the widget's openers). Qt's
+# activateWindow asks for the same, but only a process Windows allows may take the foreground - the
+# second launch allowed us (AllowSetForegroundWindow), so this is the call that uses that right
+# before it lapses.
+from netspeedtray.utils.foreground import force_foreground as _force_foreground  # noqa: E402
 
 
 # --- helpers the widget uses ------------------------------------------------------------------------

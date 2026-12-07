@@ -40,11 +40,20 @@ class WidgetLayoutManager:
     def setup_window_properties(self) -> None:
         """Set Qt window flags and attributes for proper Windows integration."""
         self.logger.debug("Setting window properties...")
+        # WindowDoesNotAcceptFocus (native WS_EX_NOACTIVATE, #648): a click, a double-click, a drag or
+        # a tap on the widget never takes the keyboard from the app in front (a game keeps its focus).
+        # WA_ShowWithoutActivating below only covers showing it. Clicks, drags and the wheel are still
+        # delivered; the right-click menu still gets the keyboard - Qt activates the menu popup itself,
+        # and closing it hands the foreground back to that app. Answering WM_MOUSEACTIVATE with
+        # MA_NOACTIVATE alone is NOT enough: the app in front loses the foreground and nothing gets it
+        # (verified live, 2026-12-07). Set once here, before the native window exists - changing window
+        # flags later re-creates the window the taskbar dock (owner + Z-order) is built on.
         self.widget.setWindowFlags(
             Qt.WindowType.FramelessWindowHint |
             Qt.WindowType.WindowStaysOnTopHint |
             Qt.WindowType.Tool |
-            Qt.WindowType.NoDropShadowWindowHint
+            Qt.WindowType.NoDropShadowWindowHint |
+            Qt.WindowType.WindowDoesNotAcceptFocus
         )
         self.widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.widget.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
