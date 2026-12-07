@@ -270,6 +270,20 @@ def _window_log_desc(hwnd: int) -> str:
         return "class=? pid=?"
 
 
+def _take_foreground(window: Any) -> None:
+    """Bring a window of ours that a click on the widget just opened (Monitor, Settings) to the
+    front with the keyboard. The widget itself never activates (#648), so Qt's ``show()`` /
+    ``activateWindow()`` can leave the new window behind the app the user was in; the click was
+    ours, though, so Windows lets this process take the foreground once - SetForegroundWindow is
+    that call. A no-op off the native Windows platform (tests) and on any failure."""
+    try:
+        if window is None or not window.isVisible() or QApplication.platformName() != "windows":
+            return
+        ctypes.windll.user32.SetForegroundWindow(int(window.winId()))
+    except Exception:
+        pass
+
+
 def _judge_fullscreen(widget: Any, taskbar_info: Any, hwnd_hint: int) -> bool:
     """One fullscreen reading for the visibility gate, through the widget's latch. Judged against the
     LIVE foreground window: a debounced foreground event carries the hwnd that was foreground 250 ms
@@ -1755,11 +1769,9 @@ class NetworkSpeedWidget(QWidget):
     def pin_hover_card(self) -> None:
         """Keep the card open: pin the one showing from hover, or (a touch tap / a click before the
         hover delay) open it pinned. Pinning itself never activates anything: the card keeps its
-        no-activate style and is only moved / restyled. The click that pins it, though, lands on the
-        widget, and the widget only *shows* without activating (WA_ShowWithoutActivating) - a click
-        still makes it the foreground window, as every click on it always has, so the app the user
-        was typing in loses the keyboard. That foreground change is ours, so it does not close the
-        card (``_on_foreground_for_hover_card``)."""
+        no-activate style and is only moved / restyled, and the click that pins it does not activate
+        the widget either (WindowDoesNotAcceptFocus, #648): the app the user was typing in keeps the
+        keyboard, and no foreground change reaches ``_on_foreground_for_hover_card``."""
         self._hover_card_timer.stop()
         card = self._hover_card
         if card is None:
@@ -1834,8 +1846,8 @@ class NetworkSpeedWidget(QWidget):
             self.logger.debug("pinned card usage refresh failed: %s", e)
 
     def _on_foreground_for_hover_card(self, hwnd: int = 0) -> None:
-        """Another app came to the front: a pinned card has done its job. Our own windows (the widget
-        itself when clicked, the card, a menu) don't count."""
+        """Another app came to the front: a pinned card has done its job. Our own windows (the context
+        menu, a dialog of ours) don't count. A click on the widget never changes the foreground (#648)."""
         if not self._hover_card_pinned or not hwnd:
             return
         try:
@@ -2416,7 +2428,9 @@ class NetworkSpeedWidget(QWidget):
             self._arm_shutdown_channel(create=False)
         elif event.type() == QEvent.Type.WindowDeactivate:
             # A UAC prompt, Win+L or Alt+Tab mid-drag takes the activation and the release with it:
-            # end the drag here instead of leaving _dragging set (relu616, rc.4 on #373).
+            # end the drag here instead of leaving _dragging set (relu616, rc.4 on #373). Since #648 the
+            # widget is never activated by a click, so a lost mouse-drag release is the drag watchdog's
+            # job (input_handler); this stays as a backstop.
             self._end_lost_drag("the widget lost activation")
         return super().event(event)
 
@@ -3280,6 +3294,7 @@ class NetworkSpeedWidget(QWidget):
                     self.get_unified_interface_list(), self._primary_interface_for_picker())
                 self.settings_dialog.raise_()
                 self.settings_dialog.activateWindow()
+            _take_foreground(self.settings_dialog)
 
         except Exception as e:
             self.logger.error(f"Error showing settings: {e}", exc_info=True)
@@ -3353,6 +3368,7 @@ class NetworkSpeedWidget(QWidget):
                 self.monitor_window.show()
                 self.monitor_window.raise_()
                 self.monitor_window.activateWindow()
+            _take_foreground(self.monitor_window)
         except Exception as e:
             self.logger.error(f"Error showing Monitor window: {e}", exc_info=True)
 

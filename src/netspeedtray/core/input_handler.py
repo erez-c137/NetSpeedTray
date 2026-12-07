@@ -59,7 +59,7 @@ class InputHandler(QObject):
         self._drag_watchdog_misses: int = 0
         # The watchdog reads the PHYSICAL mouse button, which a touch / pen drag may never set (Qt
         # takes those as WM_POINTER and synthesizes the mouse events): it only watches mouse drags.
-        # Touch / pen still end on the button-up move, deactivation and hide.
+        # Touch / pen still end on the button-up move and hide (a tap never activates the widget, #648).
         self._press_from_mouse: bool = True
 
     def handle_mouse_press(self, event: QMouseEvent) -> None:
