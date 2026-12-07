@@ -51,7 +51,7 @@
     "SHOW_MEMORY_LABELS_LABEL": "Prikaži oznaki RAM/VRAM",
     "SHOW_HARDWARE_TEMPS_LABEL": "Pokaži temperaturo CPU/GPU",
     "SHOW_HARDWARE_TEMPS_TOOLTIP": "Prikaže temperaturo poleg izkoriščenosti CPU/GPU. Za večino sistemov zahteva LibreHardwareMonitor (zagnan kot skrbnik) ali nvidia-smi za temperaturo grafičnih kartic NVIDIA.",
-    "HARDWARE_TEMPS_LIMITATION_NOTE": "Večina vrednosti temperature in porabe CPU/GPU potrebuje LibreHardwareMonitor, zagnan kot skrbnik, z vklopljenim Options → Remote Web Server → Run. NetSpeedTray sam nikoli ne potrebuje skrbniških pravic. Temperature grafičnih kartic NVIDIA delujejo tudi brez njega.",
+    "HARDWARE_TEMPS_LIMITATION_NOTE": "Večina vrednosti temperature in porabe CPU/GPU potrebuje LibreHardwareMonitor, zagnan kot skrbnik, z vklopljenim Options → Remote Web Server → Run. NetSpeedTray sam nikoli ne potrebuje skrbniških pravic. Temperature grafičnih kartic NVIDIA, novejših AMD in Intel Arc delujejo tudi brez njega.",
     "HARDWARE_TEMPS_SETUP_ACTION": "Kako ga nastaviti",
     "LHM_SERVER_OFF_NOTICE": "Remote Web Server programa LibreHardwareMonitor je izklopljen.",
     "LHM_SERVER_NO_ANSWER_NOTICE": "LibreHardwareMonitor teče, vendar na vratih {port} nič ne odgovori.",

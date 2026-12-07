@@ -51,7 +51,7 @@
     "SHOW_MEMORY_LABELS_LABEL": "Mostrar etiquetas RAM/VRAM",
     "SHOW_HARDWARE_TEMPS_LABEL": "Mostrar temperatura CPU/GPU",
     "SHOW_HARDWARE_TEMPS_TOOLTIP": "Muestra la temperatura junto al uso de CPU/GPU. Requiere LibreHardwareMonitor (ejecutado como administrador) en la mayoría de los sistemas, o nvidia-smi para la temperatura de GPU NVIDIA.",
-    "HARDWARE_TEMPS_LIMITATION_NOTE": "La mayoría de las lecturas de temperatura y consumo de CPU/GPU necesitan LibreHardwareMonitor, ejecutado como administrador y con Options → Remote Web Server → Run activado. NetSpeedTray nunca necesita permisos de administrador. Las temperaturas de GPU NVIDIA funcionan sin él.",
+    "HARDWARE_TEMPS_LIMITATION_NOTE": "La mayoría de las lecturas de temperatura y consumo de CPU/GPU necesitan LibreHardwareMonitor, ejecutado como administrador y con Options → Remote Web Server → Run activado. NetSpeedTray nunca necesita permisos de administrador. Las temperaturas de GPU NVIDIA, AMD recientes e Intel Arc funcionan sin él.",
     "HARDWARE_TEMPS_SETUP_ACTION": "Cómo configurarlo",
     "LHM_SERVER_OFF_NOTICE": "El Remote Web Server de LibreHardwareMonitor está desactivado.",
     "LHM_SERVER_NO_ANSWER_NOTICE": "LibreHardwareMonitor se está ejecutando, pero nada responde en el puerto {port}.",

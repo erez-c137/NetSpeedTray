@@ -51,7 +51,7 @@
     "SHOW_MEMORY_LABELS_LABEL": "Показывать подписи RAM/VRAM",
     "SHOW_HARDWARE_TEMPS_LABEL": "Показывать температуру ЦП/ГП",
     "SHOW_HARDWARE_TEMPS_TOOLTIP": "Показывает температуру рядом с использованием ЦП/ГП. Для большинства систем требуется LibreHardwareMonitor (запущенный от имени администратора) либо nvidia-smi для температуры видеокарт NVIDIA.",
-    "HARDWARE_TEMPS_LIMITATION_NOTE": "Для большинства показаний температуры и энергопотребления ЦП/ГП нужен LibreHardwareMonitor, запущенный от имени администратора, с включённым Options → Remote Web Server → Run. Самому NetSpeedTray права администратора не нужны. Температуры видеокарт NVIDIA работают и без него.",
+    "HARDWARE_TEMPS_LIMITATION_NOTE": "Для большинства показаний температуры и энергопотребления ЦП/ГП нужен LibreHardwareMonitor, запущенный от имени администратора, с включённым Options → Remote Web Server → Run. Самому NetSpeedTray права администратора не нужны. Температуры видеокарт NVIDIA, новых AMD и Intel Arc работают и без него.",
     "HARDWARE_TEMPS_SETUP_ACTION": "Как настроить",
     "LHM_SERVER_OFF_NOTICE": "Remote Web Server в LibreHardwareMonitor выключен.",
     "LHM_SERVER_NO_ANSWER_NOTICE": "LibreHardwareMonitor запущен, но на порту {port} ничего не отвечает.",

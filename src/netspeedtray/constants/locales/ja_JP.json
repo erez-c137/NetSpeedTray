@@ -51,7 +51,7 @@
     "SHOW_MEMORY_LABELS_LABEL": "RAM/VRAM ラベルを表示",
     "SHOW_HARDWARE_TEMPS_LABEL": "CPU/GPU 温度を表示",
     "SHOW_HARDWARE_TEMPS_TOOLTIP": "CPU/GPU 使用率の横に温度を表示します。ほとんどのシステムでは LibreHardwareMonitor (管理者として実行) が必要です。NVIDIA GPU の温度は nvidia-smi でもネイティブに動作します。",
-    "HARDWARE_TEMPS_LIMITATION_NOTE": "ほとんどの CPU/GPU の温度・電力の値には、管理者として実行し Options → Remote Web Server → Run をオンにした LibreHardwareMonitor が必要です。NetSpeedTray 自体が管理者権限を必要とすることはありません。NVIDIA GPU の温度はそれなしでも表示されます。",
+    "HARDWARE_TEMPS_LIMITATION_NOTE": "ほとんどの CPU/GPU の温度・電力の値には、管理者として実行し Options → Remote Web Server → Run をオンにした LibreHardwareMonitor が必要です。NetSpeedTray 自体が管理者権限を必要とすることはありません。NVIDIA、最近の AMD、Intel Arc の GPU 温度はそれなしでも表示されます。",
     "HARDWARE_TEMPS_SETUP_ACTION": "設定方法",
     "LHM_SERVER_OFF_NOTICE": "LibreHardwareMonitor の Remote Web Server がオフです。",
     "LHM_SERVER_NO_ANSWER_NOTICE": "LibreHardwareMonitor は実行中ですが、ポート {port} で応答がありません。",
