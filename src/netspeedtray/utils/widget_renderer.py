@@ -1904,10 +1904,10 @@ class WidgetRenderer:
                     max_y, ceiling = 100.0, None
                 else:
                     max_y, ceiling = self._network_graph_scale(history, config, series)
-                # A fixed axis can be outrun (a burst above plan + headroom), so the curve is capped at its
-                # top edge instead of running off the top of the graph. The auto-fit is sized to the data,
-                # so it is left exactly as before.
-                y_cap = max_y if ceiling is not None else math.inf
+                # Capped at the top edge so the curve never runs off the top of the graph (#649): a fixed
+                # axis can be outrun (a burst above plan + headroom), and the auto-fit skips a lone spike
+                # (_network_graph_scale's outlier clip) so one burst doesn't flatten the graph.
+                y_cap = max_y
                 
                 num_points = len(history)
                 step_x = graph_rect.width() / (num_points - 1) if num_points > 1 else graph_rect.width()

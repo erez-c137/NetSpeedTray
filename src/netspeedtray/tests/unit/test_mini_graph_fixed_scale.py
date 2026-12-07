@@ -167,3 +167,17 @@ def test_a_burst_above_the_axis_stays_inside_the_graph(q_app):
     at_top = _topmost_painted_row(_render(cfg, _history([1] * 10 + [11] * 5 + [1] * 10)), min_alpha=1)
     assert over is not None and over > 0, over   # nothing in the widget's top row
     assert over == at_top, (over, at_top)
+
+
+@pytest.mark.parametrize("style", ["detailed", "trend"])
+def test_a_lone_spike_on_the_auto_axis_stays_inside_the_graph(q_app, style):
+    """#649: the Detailed style's auto axis skips a lone spike (above 3x the 95th percentile) so one
+    burst doesn't flatten the graph - but the spike itself was then drawn uncapped, past the graph's
+    top and off the widget. It is capped at the top edge, like a fixed axis that is outrun."""
+    spike = _history([1] * 40 + [60] + [1] * 40)
+    top = _topmost_painted_row(_render(_config(graph_style=style), spike), min_alpha=1)
+    # The reference: the same burst on an outrun fixed axis, which is capped at the top edge.
+    capped = _config(graph_style=style, graph_fixed_scale=True, plan_down_mbps=10, graph_show_ceiling=False)
+    at_top = _topmost_painted_row(_render(capped, spike), min_alpha=1)
+    assert top is not None and top > 0, top     # nothing in the widget's top row
+    assert top >= at_top, (top, at_top)
