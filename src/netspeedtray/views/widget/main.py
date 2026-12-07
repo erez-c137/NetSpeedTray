@@ -50,6 +50,7 @@ from netspeedtray.core.config_controller import ConfigController
 from netspeedtray.core.update_checker import UpdateChecker
 from netspeedtray.core import shutdown_channel
 from netspeedtray.utils.helpers import effective_display_mode, hardware_in_hover_card_active, hardware_slots
+from netspeedtray.utils.foreground import force_foreground, foreground_next_window
 from netspeedtray.core.unit_hold import UnitHold
 
 # Display modes whose taskbar widget paints a CPU (and RAM) / GPU (and VRAM) reading - a new value
@@ -78,6 +79,8 @@ from netspeedtray.utils.taskbar_utils import _NativeMSG  # noqa: E402  (re-expor
 _WM_POWERBROADCAST = 0x0218
 _WM_QUERYENDSESSION = 0x0011
 _WM_ENDSESSION = 0x0016
+_WM_CAPTURECHANGED = 0x0215
+_WM_POINTERCAPTURECHANGED = 0x024C
 # Inside WM_QUERYENDSESSION / WM_ENDSESSION, how long the odometer + last history batch may wait for
 # the database thread. Windows ends a logging-off app ~5 s after asking; the config save (an atomic
 # file write, milliseconds) runs first, so this bounded wait is all that can use the budget.
@@ -270,18 +273,13 @@ def _window_log_desc(hwnd: int) -> str:
         return "class=? pid=?"
 
 
-def _take_foreground(window: Any) -> None:
-    """Bring a window of ours that a click on the widget just opened (Monitor, Settings) to the
-    front with the keyboard. The widget itself never activates (#648), so Qt's ``show()`` /
-    ``activateWindow()`` can leave the new window behind the app the user was in; the click was
-    ours, though, so Windows lets this process take the foreground once - SetForegroundWindow is
-    that call. A no-op off the native Windows platform (tests) and on any failure."""
+def _sync_pin_watch(widget: Any) -> None:
+    """Start / stop the pinned card's outside-click watch (#648). Never lets the watch get in the way
+    of pinning or closing the card: any failure is logged and the card goes on as before."""
     try:
-        if window is None or not window.isVisible() or QApplication.platformName() != "windows":
-            return
-        ctypes.windll.user32.SetForegroundWindow(int(window.winId()))
-    except Exception:
-        pass
+        NetworkSpeedWidget._sync_outside_click_watch(widget)
+    except Exception as e:
+        logging.getLogger(f"{constants.app.APP_NAME}.Widget").debug("outside-click watch: %s", e)
 
 
 def _judge_fullscreen(widget: Any, taskbar_info: Any, hwnd_hint: int) -> bool:
@@ -1782,6 +1780,40 @@ class NetworkSpeedWidget(QWidget):
         if callable(set_pinned):
             set_pinned(True)
         self._retire_pin_hint()
+        _sync_pin_watch(self)
+
+    # --- A pinned card closes on a click outside it (#648) ------------------------------------------
+
+    def _sync_outside_click_watch(self) -> None:
+        """Run the outside-click watch exactly while a card is pinned (views/widget/outside_click)."""
+        pinned = bool(getattr(self, "_hover_card_pinned", False)) and getattr(self, "_hover_card", None) is not None
+        watch = getattr(self, "_outside_click_watch", None)
+        if not pinned:
+            if watch is not None:
+                watch.stop()
+            return
+        try:
+            if watch is None:
+                from netspeedtray.views.widget.outside_click import OutsideClickWatch
+                watch = OutsideClickWatch(self, self._outside_click_excluded,
+                                          self._on_click_outside_pinned_card)
+                self._outside_click_watch = watch
+            if not watch.is_active():
+                watch.start()
+        except Exception as e:
+            self.logger.debug("outside-click watch failed: %s", e)
+
+    def _outside_click_excluded(self) -> List[Optional[Tuple[int, int, int, int]]]:
+        """The windows a press may start in without closing the pinned card: the widget (its click
+        toggles the pin itself) and the card (its own click closes it)."""
+        from netspeedtray.views.widget.outside_click import window_rect
+        card = getattr(self, "_hover_card", None)
+        return [window_rect(int(self.winId())),
+                window_rect(int(card.winId())) if card is not None else None]
+
+    def _on_click_outside_pinned_card(self) -> None:
+        if getattr(self, "_hover_card_pinned", False):
+            self.dismiss_hover_card()
 
     def _retire_pin_hint(self) -> None:
         """The user has pinned a card: they know the gesture - stop showing the footer line."""
@@ -1919,6 +1951,7 @@ class NetworkSpeedWidget(QWidget):
             if pinned:
                 card.set_pinned(True)    # opened by a click/tap: takes clicks (not pass-through)
                 self._retire_pin_hint()
+            _sync_pin_watch(self)
             if old is not None:
                 try:
                     old.hide()
@@ -1942,6 +1975,7 @@ class NetworkSpeedWidget(QWidget):
                 card.deleteLater()
             except Exception:
                 pass
+        _sync_pin_watch(self)
 
     def _usage_cap_set(self) -> bool:
         try:
@@ -2383,8 +2417,9 @@ class NetworkSpeedWidget(QWidget):
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         """
-        Shows the context menu. This handler is the primary mechanism for
-        keyboard-invoked context menus and a fallback for mouse events.
+        Shows the context menu on a right-click (and on a touch long-press). The widget never takes
+        keyboard focus (#648), so there is no keyboard route here; the menu itself still takes the
+        keyboard once open (Qt activates its popup).
         """
         try:
             if self.tray_manager:
@@ -2428,9 +2463,9 @@ class NetworkSpeedWidget(QWidget):
             self._arm_shutdown_channel(create=False)
         elif event.type() == QEvent.Type.WindowDeactivate:
             # A UAC prompt, Win+L or Alt+Tab mid-drag takes the activation and the release with it:
-            # end the drag here instead of leaving _dragging set (relu616, rc.4 on #373). Since #648 the
-            # widget is never activated by a click, so a lost mouse-drag release is the drag watchdog's
-            # job (input_handler); this stays as a backstop.
+            # end the drag here instead of leaving _dragging set (relu616, rc.4 on #373). Since #648 no
+            # click activates the widget, so this fires only if something else activated it; a lost
+            # release is ended by the drag watchdog (mouse) and a lost capture (nativeEvent: touch/pen).
             self._end_lost_drag("the widget lost activation")
         return super().event(event)
 
@@ -2606,6 +2641,15 @@ class NetworkSpeedWidget(QWidget):
         try:
             if eventType == b"windows_generic_MSG" and message is not None:
                 msg = _NativeMSG.from_address(int(message))
+                if msg.message in (_WM_CAPTURECHANGED, _WM_POINTERCAPTURECHANGED):
+                    # A drag that lost its capture to another window ends (#648; observe only). The
+                    # widget never activates, so WindowDeactivate no longer covers it.
+                    if msg.message == _WM_POINTERCAPTURECHANGED or int(msg.lParam or 0) != int(msg.hwnd or 0):
+                        handler = getattr(self, "input_handler", None)
+                        lost = getattr(handler, "on_capture_lost", None)
+                        if callable(lost):
+                            lost()
+                    return False, 0
                 if _WM_NST_SHUTDOWN and msg.message == _WM_NST_SHUTDOWN:
                     # Deferred out of the native dispatch, then exactly the tray Exit path.
                     self.logger.info("Shutdown requested by another process (installer/--shutdown) - exiting cleanly.")
@@ -2824,6 +2868,7 @@ class NetworkSpeedWidget(QWidget):
         sheet, through the card's own opener - parentless, so it is a window of its own."""
         try:
             from netspeedtray.views.monitor import usage_history_sheet
+            foreground_next_window()   # the click was ours: the sheet comes to the front (#648)
             usage_history_sheet.open_usage_history(self, self.config, self.i18n)
         except Exception as e:
             self.logger.error("Opening usage history failed: %s", e, exc_info=True)
@@ -2833,6 +2878,7 @@ class NetworkSpeedWidget(QWidget):
         for the "running" panel - parentless, so it is a window of its own."""
         try:
             from netspeedtray.views.monitor.connection_check import open_connection_check
+            foreground_next_window()   # the click was ours: the sheet comes to the front (#648)
             open_connection_check(self, self.config, self.i18n)
         except Exception as e:
             self.logger.error("Opening the connection check failed: %s", e, exc_info=True)
@@ -3294,7 +3340,7 @@ class NetworkSpeedWidget(QWidget):
                     self.get_unified_interface_list(), self._primary_interface_for_picker())
                 self.settings_dialog.raise_()
                 self.settings_dialog.activateWindow()
-            _take_foreground(self.settings_dialog)
+            force_foreground(self.settings_dialog)
 
         except Exception as e:
             self.logger.error(f"Error showing settings: {e}", exc_info=True)
@@ -3368,7 +3414,7 @@ class NetworkSpeedWidget(QWidget):
                 self.monitor_window.show()
                 self.monitor_window.raise_()
                 self.monitor_window.activateWindow()
-            _take_foreground(self.monitor_window)
+            force_foreground(self.monitor_window)
         except Exception as e:
             self.logger.error(f"Error showing Monitor window: {e}", exc_info=True)
 
@@ -3636,6 +3682,7 @@ class NetworkSpeedWidget(QWidget):
 
     def _on_up_to_date_manual(self) -> None:
         """Show up-to-date message for manual check."""
+        foreground_next_window()   # the user asked: the reply comes to the front (#648)
         QMessageBox.information(
             None, self.i18n.UPDATE_UP_TO_DATE_TITLE,
             self.i18n.UPDATE_UP_TO_DATE_TEXT.format(current=constants.app.VERSION)
@@ -3643,6 +3690,7 @@ class NetworkSpeedWidget(QWidget):
 
     def _on_check_failed_manual(self, error: str) -> None:
         """Show error message for manual check."""
+        foreground_next_window()   # the user asked: the reply comes to the front (#648)
         QMessageBox.warning(self, self.i18n.UPDATE_CHECK_TITLE, self.i18n.UPDATE_CHECK_FAILED_TEXT)
 
     def _show_update_dialog(self, latest_version: str, release_url: str, body: str = "",
@@ -3664,6 +3712,7 @@ class NetworkSpeedWidget(QWidget):
         # chose "Not now" here, or while the download they just started was running.
         self._pending_update_offer = None
         self._update_dialog_open = True
+        foreground_next_window()   # always a user's click (manual check / the offer flyout), #648
         try:
             dlg.exec()   # nested event loop: timers still fire, hence the open flag
         finally:
@@ -3736,6 +3785,7 @@ class NetworkSpeedWidget(QWidget):
         """Show the support/donate dialog - a Win11-styled custom dialog (replaces the old QMessageBox)."""
         try:
             from netspeedtray.views.support_dialog import SupportDialog
+            foreground_next_window()   # the click was ours: the dialog comes to the front (#648)
             SupportDialog(self.i18n, self, app_icon=self.windowIcon()).exec()
         except Exception as e:
             self.logger.error("Error showing support dialog: %s", e, exc_info=True)

@@ -686,6 +686,11 @@ class TestRealMirror:
         assert main.renderer.config.default_color.lower() == "#000000"
         assert m.renderer.config.default_color == main.renderer.config.default_color
 
+    def test_a_click_never_activates_a_mirror(self, real_mirror):
+        """#648: a mirror is a no-activate window like the main widget (WS_EX_NOACTIVATE)."""
+        from PyQt6.QtCore import Qt
+        assert real_mirror.mirror.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
+
     def test_never_armed_as_the_shutdown_target(self, real_mirror):
         m = real_mirror.mirror
         m.show()

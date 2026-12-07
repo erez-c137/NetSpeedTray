@@ -246,6 +246,13 @@ class TimeoutConstants:
     # drag holds the button down, so it is never cut short however long it lasts.
     DRAG_RELEASE_WATCHDOG_MS: Final[int] = 250
     DRAG_RELEASE_WATCHDOG_MISSES: Final[int] = 2
+    # A drag whose window lost the mouse / pointer capture (WM_CAPTURECHANGED to another window, or
+    # WM_POINTERCAPTURECHANGED: UAC, Win+L, a touch drag taken over) ends as a drop this long after,
+    # unless a real release finished it first (#648 - the widget never activates, so the old
+    # WindowDeactivate route never fires; the button watchdog only sees mouse drags).
+    LOST_CAPTURE_DRAG_END_MS: Final[int] = 300
+    # A pinned hover card polls the mouse buttons this often to close on a click outside it (#648).
+    OUTSIDE_CLICK_POLL_MS: Final[int] = 50
 
     # Widget / UI Delays (milliseconds)
     WIDGET_INIT_DELAY_MS: Final[int] = 500

@@ -39,6 +39,9 @@ class InputHandler(QObject):
         self._drag_start_pos: Optional[QPoint] = None
         self._press_global: Optional[QPoint] = None  # where the left press landed (global), for the drag threshold
         self._is_dragging: bool = False
+        # Counts drags: a deferred "lost capture" end (on_capture_lost) only ends the drag it was
+        # scheduled for, never one the user started right after a normal release.
+        self.drag_serial: int = 0
 
         # Click-to-pin the hover card (side-taskbar design §2). A single left click used to do
         # nothing; now: a card showing from hover is pinned at once; with no card up (touch has no
@@ -59,7 +62,7 @@ class InputHandler(QObject):
         self._drag_watchdog_misses: int = 0
         # The watchdog reads the PHYSICAL mouse button, which a touch / pen drag may never set (Qt
         # takes those as WM_POINTER and synthesizes the mouse events): it only watches mouse drags.
-        # Touch / pen still end on the button-up move and hide (a tap never activates the widget, #648).
+        # Touch / pen end on the button-up move, a lost capture (on_capture_lost) and hide.
         self._press_from_mouse: bool = True
 
     def handle_mouse_press(self, event: QMouseEvent) -> None:
@@ -117,6 +120,7 @@ class InputHandler(QObject):
         if not self._is_dragging:
             self._dismiss_hover_card()
             self._drag_watchdog_misses = 0
+            self.drag_serial += 1
             if self._press_from_mouse:
                 self._drag_watchdog.start()
         self._is_dragging = True
@@ -193,6 +197,21 @@ class InputHandler(QObject):
             return
         self.logger.info("Drag ended without a button release (%s) - treated as a drop.", reason)
         self._finish_drag()
+
+    def on_capture_lost(self) -> None:
+        """The widget's window lost the mouse / pointer capture (WM_CAPTURECHANGED to another window,
+        WM_POINTERCAPTURECHANGED). Mid-drag that is a UAC prompt, Win+L or a touch drag taken over -
+        the release will never come, and a touch / pen drag has no button for the watchdog to read.
+        A normal release also drops the capture, a moment before its release event is handled, so the
+        drag is ended only LOST_CAPTURE_DRAG_END_MS later, and only if that same drag is still on."""
+        if not self._is_dragging:
+            return
+        serial = self.drag_serial
+
+        def end() -> None:
+            if self._is_dragging and self.drag_serial == serial:
+                self.end_lost_drag("the widget lost the mouse capture")
+        QTimer.singleShot(constants.timeouts.LOST_CAPTURE_DRAG_END_MS, end)
 
     @staticmethod
     def _is_real_mouse(event: QMouseEvent) -> bool:
