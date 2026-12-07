@@ -570,6 +570,13 @@ def test_the_temps_note_names_the_menu_item_and_not_automatic_detection():
     assert MENU_RUN in note and "automatically" not in note.lower()
 
 
+def test_the_temps_note_names_every_maker_whose_gpu_temperature_needs_no_helper():
+    # C8 (2.2.3): NVML, ADL (Overdrive 8+) and Level Zero (Arc) read GPU temperature without LHM - a note
+    # naming NVIDIA alone sent AMD and Arc owners to install LHM for nothing.
+    note = EN.HARDWARE_TEMPS_LIMITATION_NOTE
+    assert all(maker in note for maker in ("NVIDIA", "AMD", "Arc"))
+
+
 def test_settings_opens_the_onboarding_with_the_page_port_live_and_without_the_reminder(q_app, monkeypatch):
     from netspeedtray.views import temp_onboarding_dialog as tod
     from netspeedtray.views.settings.dialog import SettingsDialog
