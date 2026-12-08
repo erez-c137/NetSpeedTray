@@ -157,6 +157,7 @@ class RendererConstants:
     GRADIENT_ALPHA_TOP: Final[float] = 0.35      # Gradient opacity at top
     GRADIENT_ALPHA_BOTTOM: Final[float] = 0.0    # Gradient opacity at bottom
     GRADIENT_IMAGE_HEIGHT: Final[int] = 256      # Gradient resolution
+    MAX_INDIVIDUAL_GRADIENT_SEGMENTS: Final[int] = 32
     
     # Event Markers - System Boot Time
     BOOT_MARKER_LINEWIDTH: Final[int] = 1        # Boot marker line width

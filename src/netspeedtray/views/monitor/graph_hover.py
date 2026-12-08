@@ -130,8 +130,8 @@ class GraphHoverTooltip(QObject):
         them (a foreign artist) falls back to its plotted data.
 
         Lines without a legend label (matplotlib's `_childN`) are helpers and are skipped. The
-        renderer draws one series as several segments when the data has gaps; those share a label
-        and collapse to ONE row. X is in axis units (date numbers), which is what `event.xdata` is.
+        network renderer can draw one series as several segments; those share a label and collapse
+        to one row. X is in axis units (date numbers), which is what `event.xdata` is.
         """
         xmin, xmax = ax.get_xlim()
         span = (xmax - xmin) or 1.0

@@ -115,18 +115,17 @@ def test_dense_hardware_trace_keeps_extremes_and_full_hover_samples(renderer):
     ax = renderer.ax_download
     renderer._plot_hw_series(ax, timestamps, values, "blue", "-", EN.ORDER_TYPE_CPU)
 
-    lines = ax.get_lines()
-    assert len(lines) == 2
-    assert sum(len(line.get_xdata()) for line in lines) <= constants.graph.MAX_DATA_POINTS + 4
-    for line, start, end in zip(lines, (0, split), (split, count)):
-        drawn_x = line.get_xdata()
-        drawn_y = line.get_ydata()
-        assert drawn_x[0] == datetime.fromtimestamp(timestamps[start])
-        assert drawn_x[-1] == datetime.fromtimestamp(timestamps[end - 1])
+    line, = ax.get_lines()
+    xs, ys = line.get_xdata(), line.get_ydata()
+    gap, = np.flatnonzero(np.isnan(ys))
+    assert len(xs) - 1 <= constants.graph.MAX_DATA_POINTS + 4
+    measured_x, measured_y = measured_xy(line)
+    np.testing.assert_array_equal(measured_y, values)
+    for part, start, end in ((slice(0, gap), 0, split), (slice(gap + 1, None), split, count)):
+        drawn_x, drawn_y = xs[part], ys[part]
+        assert drawn_x[0] == measured_x[start]
+        assert drawn_x[-1] == measured_x[end - 1]
         assert list(drawn_y).index(99.0) < list(drawn_y).index(2.0)
-        measured_x, measured_y = measured_xy(line)
-        assert len(measured_x) == end - start
-        np.testing.assert_array_equal(measured_y, values[start:end])
 
 
 # ============================================================================ S2 - axis unit
