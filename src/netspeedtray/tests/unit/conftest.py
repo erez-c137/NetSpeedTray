@@ -249,6 +249,32 @@ def _no_real_lhm_web_server(monkeypatch):
     monkeypatch.setattr(monitor_thread, "LhmHttpClient", _NoLhmWebServer)
 
 
+class _NoWindowsVerdict:
+    """Stand-in for ConnectivityWatcher: no WinRT, no registry - Windows' verdict is not known."""
+
+    def __init__(self, *args, **kwargs):
+        self.reads = 0
+        self.closed = 0
+
+    def read(self):
+        self.reads += 1
+        return None
+
+    def close(self):
+        self.closed += 1
+
+
+@pytest.fixture(autouse=True)
+def _no_real_windows_verdict(monkeypatch):
+    """No StatsMonitorThread under test may read this PC's real Windows connectivity verdict (2.3,
+    utils/connectivity_watcher): it is on whenever latency checks are, and a WinRT call on a test's
+    thread - many tests run the poll loop on pytest's own (STA) thread - crashed a worker with an
+    access violation. Tests of the watcher build ConnectivityWatcher with fakes, or set
+    ``thread._conn_watcher`` themselves."""
+    from netspeedtray.core import monitor_thread
+    monkeypatch.setattr(monitor_thread, "ConnectivityWatcher", _NoWindowsVerdict)
+
+
 @pytest.fixture(autouse=True)
 def _backups_not_quitting(monkeypatch):
     """A widget ``cleanup()`` under test calls ``history_backup.cancel_all`` (the app is quitting), which

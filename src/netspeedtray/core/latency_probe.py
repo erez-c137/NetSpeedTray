@@ -108,6 +108,14 @@ class LatencySample:
     # single-echo / hand-built shape of older callers.
     gw_answered: bool = True
     anchor_answered: bool = True
+    # The adapter itself has no link this cycle: no adapter but loopback is up (no route), or the
+    # adapter on the router's subnet is down (its burst lost). link_state(): local state only, nothing
+    # sent. The connection state's "disconnected" (2.3) reads it.
+    link_down: bool = False
+    # This cycle ended inside the wake-up quiet window (RESUME_QUIET_SEC after a resume, or the
+    # probe's own sleep detector): a lossy burst was not measured because the PC is reconnecting.
+    # The connection state reads it as "starting", never as a drop (2.3).
+    quiet_window: bool = False
 
     def __post_init__(self) -> None:
         if self.gw_sent is None:
@@ -1023,14 +1031,22 @@ class LatencyProbe(QThread):
         gw_recently_answered = (
             self._gw_cycles_since_reply is not None
             and self._gw_cycles_since_reply <= lat.GATEWAY_REPLY_RECENT_CYCLES)
+        # The adapter's own link (local state, nothing sent): read only when it can matter - no route,
+        # or a burst that got no reply - so a healthy cycle costs nothing extra.
+        if self._gateway is None:
+            link_down = link_state(None) == LINK_DOWN
+        elif gw_timed_out and not gw_excluded:
+            link_down = link_state(gw_ip) == LINK_DOWN
+        else:
+            link_down = False
         if self._gateway is None:
             # No route at all (now, or since mid-cycle): lost if the router it pointed at was
             # answering, or if no adapter has a link.
-            gw_link_lost = self._vanished_gateway_answered or link_state(None) == LINK_DOWN
+            gw_link_lost = self._vanished_gateway_answered or link_down
         elif gw_excluded:
             gw_link_lost = False   # lost against the OLD router: says nothing about the new one
         else:
-            gw_link_lost = gw_timed_out and (gw_recently_answered or link_state(gw_ip) == LINK_DOWN)
+            gw_link_lost = gw_timed_out and (gw_recently_answered or link_down)
 
         anchor: Optional[BurstResult] = None
         anchor_enabled = bool(self._config.get("latency_public_enabled", False))
@@ -1065,7 +1081,8 @@ class LatencyProbe(QThread):
             # Not measured: nothing persisted, nothing windowed (F4).
             anchor = BurstResult((), 0)
         self._check_sleep_gap()   # a cycle that spanned a sleep is a wake-up cycle too
-        if time.monotonic() < self._quiet_until:
+        quiet = time.monotonic() < self._quiet_until
+        if quiet:
             # The wake-up quiet window: a lossy burst is not measured (a clean one counts as usual).
             # Storage and the live loss window only: gw_link_lost (computed above) is untouched, so
             # the pill may say "No connection" while the Wi-Fi reconnects - true right then - while
@@ -1083,7 +1100,8 @@ class LatencyProbe(QThread):
             anchor_sent=anchor.sent if anchor else 0, anchor_lost=anchor.lost if anchor else 0,
             gw_excluded=gw_excluded, gw_link_lost=gw_link_lost,
             gw_answered=self._gw_cycles_since_reply is not None or route_outage,
-            anchor_answered=self._anchor_answered_host == host)
+            anchor_answered=self._anchor_answered_host == host,
+            link_down=link_down, quiet_window=quiet)
 
     def _log_cycle_error(self, e: BaseException) -> None:
         """A failing cycle is never silent: WARNING (with the traceback) the first time, then DEBUG at

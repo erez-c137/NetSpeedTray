@@ -60,6 +60,33 @@ _CPU_BAR_MODES = ("cpu_only", "combined", "side_by_side", "cycle")
 _GPU_BAR_MODES = ("gpu_only", "combined", "side_by_side", "cycle")
 
 
+def _feed_connection_state(widget: Any, sample: Any, now: float, runs: Any, ws: Any) -> None:
+    """_on_latency, after the sample is persisted: the connection state reads it (with the lost-run
+    counter just stepped), and while the state is Windows' "no internet" / "limited" one row of that
+    lane is written per probe cycle (design §1.3) - its own metric, never a loss series or a drop.
+    A module function: test stand-ins for the widget call _on_latency unbound."""
+    cs = getattr(widget, "connection_state", None)
+    if cs is None:
+        return
+    try:
+        cs.on_sample(sample, now, runs)
+    except Exception as e:
+        logging.getLogger("NetSpeedTray.NetworkSpeedWidget").debug("connection state not updated: %s", e)
+        return
+    if ws is None:
+        return
+    from netspeedtray.core.connection_state import ConnKind
+    conn = constants.network.connection
+    stat = {ConnKind.WINDOWS_NO_INTERNET: conn.STAT_WINDOWS_NO_INTERNET,
+            ConnKind.WINDOWS_NO_INTERNET_JOIN: conn.STAT_WINDOWS_NO_INTERNET,
+            ConnKind.WINDOWS_LIMITED: conn.STAT_WINDOWS_LIMITED}.get(cs.state.kind)
+    if stat is not None:
+        try:
+            ws.add_hardware_stat(stat, 1.0)
+        except Exception:
+            pass
+
+
 def _remembered_source(config: Dict[str, Any], device: str) -> Optional[bool]:
     """The last session's "has a temperature / power source" verdict for ``device`` (#609), or None."""
     value = config.get(f"{device}_sensor_source_last") if isinstance(config, dict) else None
@@ -433,6 +460,19 @@ class NetworkSpeedWidget(QWidget):
         self.latency_link_lost: bool = False
         from netspeedtray.core.latency_probe import LatencyLossWindows
         self._latency_loss_windows = LatencyLossWindows()
+        # The ONE connection state (2.3 §1): fed by _on_latency, the stats tick (Windows' verdict),
+        # resume / route-change notices and the latency config. Later consumers (the widget mark,
+        # drop notifications, the connection history's live edge) read ``connection_state.state``
+        # or connect ``connection_state.changed``. Its lost-run counter is the one the history's
+        # lost-run metric is written from (_on_latency), so both say the same.
+        from netspeedtray.core.connection_state import ConnectionState, LostRuns
+        self._latency_lost_runs = LostRuns()
+        self.connection_state = ConnectionState(
+            enabled=bool(self.config.get("latency_enabled", True)),
+            public_enabled=bool(self.config.get("latency_public_enabled", False)),
+            host=str(self.config.get("latency_public_host", "1.1.1.1") or "1.1.1.1"))
+        self._logged_conn_state = None
+        self.connection_state.changed.connect(self._log_connection_state)
         # Local metrics endpoint (2.2 scope B) - created on first enable, None while never enabled.
         self.metrics_endpoint = None
         self.ram_used: Optional[float] = None
@@ -928,6 +968,15 @@ class NetworkSpeedWidget(QWidget):
         self.latency_headline_ms = windows.last_ms(self.latency_headline_hop)
         self.latency_link_lost = bool(getattr(sample, "gw_link_lost", False))
         ws = getattr(self, "widget_state", None)
+        from netspeedtray.core.connection_state import LostRuns, wall_now
+        now = wall_now()
+        runs = getattr(self, "_latency_lost_runs", None)
+        if not isinstance(runs, LostRuns):
+            runs = LostRuns()
+            try:
+                self._latency_lost_runs = runs
+            except Exception:
+                runs = None
         if ws is not None:
             try:
                 if sample.gw_ms is not None:
@@ -946,21 +995,43 @@ class NetworkSpeedWidget(QWidget):
                 if anchor_loss is not None:
                     ws.add_hardware_stat(lat.STAT_ANCHOR_TIMEOUT, float(anchor_loss))
                 # Lost checks in a row, per hop (F7): only while > 0, so the rollups' MAX keeps the
-                # longest run of each minute / hour. A cycle not measured ends the run - a gap is no
-                # evidence that the loss went on. The count lives in memory: after a restart it starts
-                # again at 1, so a run interrupted by the restart is two shorter runs (and a minute that
-                # already held lost cycles from before it can read a shorter run) - accepted: the app
-                # off is a gap the readers split on anyway.
-                runs = getattr(self, "_latency_lost_runs", None)
-                if runs is None:
-                    runs = self._latency_lost_runs = {}
+                # longest run of each minute / hour. The count is LostRuns (core/connection_state):
+                # the history's own raw-tier rule - a cycle not measured neither extends nor ends the
+                # run, no row for OUTAGE_GAP_SLACK_SEC does end it - and the SAME object the
+                # connection state reads, so the live state and the drop count agree. It lives in
+                # memory: after a restart it starts again at 1 (the app-off gap splits runs anyway).
                 for stat, loss in ((lat.STAT_GW_TIMEOUT, gw_loss), (lat.STAT_ANCHOR_TIMEOUT, anchor_loss)):
-                    n = runs.get(stat, 0) + 1 if loss is not None and loss >= lat.OUTAGE_LOST_FRACTION else 0
-                    runs[stat] = n
-                    if n:
+                    n = runs.step(stat, loss, now) if runs is not None else 0
+                    if loss is not None and n:
                         ws.add_hardware_stat(lat.LOST_RUN_FOR[stat], float(n))
             except Exception:
                 pass
+        elif runs is not None:
+            runs.step(lat.STAT_GW_TIMEOUT, sample.gw_loss_to_record, now)
+            runs.step(lat.STAT_ANCHOR_TIMEOUT, sample.anchor_loss_to_record, now)
+        _feed_connection_state(self, sample, now, runs, ws)
+
+    def _log_connection_state(self, state) -> None:
+        """One log line per change of kind or of Windows' level - never per cycle, no addresses."""
+        key = (state.kind, state.windows_level)
+        if key == getattr(self, "_logged_conn_state", None):
+            return
+        self._logged_conn_state = key
+        self.logger.info("Connection state: %s (Windows level %s; %s)", state.kind,
+                         state.windows_level, ", ".join(state.evidence) or "-")
+
+    def _on_conn_stats(self, stats: object) -> None:
+        """Every stats tick: Windows' verdict (when the watcher sent one) and the state's clocks."""
+        cs = getattr(self, "connection_state", None)
+        if cs is None:
+            return
+        try:
+            if isinstance(stats, dict) and "conn_windows" in stats:
+                cs.on_windows(stats["conn_windows"])
+            else:
+                cs.tick()
+        except Exception as e:
+            self.logger.debug("connection state tick failed: %s", e)
 
     def apply_latency_probe(self) -> None:
         """Start / stop the latency probe to match ``latency_enabled``. Called at startup and from every
@@ -970,6 +1041,13 @@ class NetworkSpeedWidget(QWidget):
         GUI thread: a stopped probe finishes its in-flight echo (<= 1 s) on its own and is joined at
         shutdown if it has not by then."""
         enabled = bool(self.config.get("latency_enabled", True))
+        cs = getattr(self, "connection_state", None)
+        if cs is not None:
+            try:
+                cs.set_config(enabled, bool(self.config.get("latency_public_enabled", False)),
+                              str(self.config.get("latency_public_host", "1.1.1.1") or "1.1.1.1"))
+            except Exception as e:
+                self.logger.debug("connection state config not applied: %s", e)
         probe = getattr(self, "latency_probe", None)
         if probe is not None:
             probe.set_config(self.config)   # a settings rollback replaces the dict
@@ -994,6 +1072,9 @@ class NetworkSpeedWidget(QWidget):
         """Resume from sleep / a new primary route: the probe looks its default gateway up again before
         the next burst (it would otherwise ping the cached one for up to a minute and record that
         router's silence as loss)."""
+        cs = getattr(self, "connection_state", None)
+        if cs is not None:
+            cs.note_network_change()
         probe = getattr(self, "latency_probe", None)
         if probe is not None:
             try:
@@ -1005,6 +1086,9 @@ class NetworkSpeedWidget(QWidget):
         """Resume from sleep: the probe re-resolves its gateway AND opens its wake-up quiet window
         (RESUME_QUIET_SEC), so the seconds the Wi-Fi takes to reconnect are never stored as an
         internet or router drop (2.2.3 F4)."""
+        cs = getattr(self, "connection_state", None)
+        if cs is not None:
+            cs.note_resume()
         probe = getattr(self, "latency_probe", None)
         if probe is not None:
             try:
@@ -1036,7 +1120,8 @@ class NetworkSpeedWidget(QWidget):
         self.latency_headline_ms = None
         self.latency_link_lost = False
         self._latency_loss_windows = LatencyLossWindows()
-        self._latency_lost_runs = {}
+        from netspeedtray.core.connection_state import LostRuns
+        self._latency_lost_runs = LostRuns()
 
     def apply_metrics_endpoint(self) -> None:
         """Start / stop / move the local metrics endpoint to match the config (2.2 scope B). Called at
@@ -1493,6 +1578,8 @@ class NetworkSpeedWidget(QWidget):
             # AFTER the controller (queued slots run in connection order): the metrics endpoint's
             # snapshot is built from what the controller just computed. No-op while it is off.
             self.monitor_thread.stats_ready.connect(self._publish_metrics_snapshot)
+            # The connection state's tick: Windows' verdict (stats["conn_windows"]) and its clocks.
+            self.monitor_thread.stats_ready.connect(self._on_conn_stats)
             
             # NOTE: the display/cpu/gpu/temp/power/ram/vram slots are wired exactly
             # once in StatsController.set_view() (called at construction). Wiring any

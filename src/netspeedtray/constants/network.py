@@ -311,6 +311,40 @@ class LatencyConstants:
     CHECK_DETAILS_TIMEOUT_S: Final[float] = 3.0
 
 
+class ConnectionStateConstants:
+    """The shared connection state (2.3, core/connection_state.py) and Windows' own verdict.
+
+    The drop rule itself is NOT here: the state reads LatencyConstants' OUTAGE_LOST_FRACTION,
+    OUTAGE_MIN_CYCLES, OUTAGE_GAP_SLACK_SEC and OUTAGE_HOP_JOIN_SEC - the persisted rule - so the live
+    state and the history's drop count are one definition."""
+    # After app start / resume / a network change the state reads "starting" until the first
+    # measured cycle. It gives up after this long without one (no route, a silent router) and says
+    # what it can (can't check / disconnected) - it never stays "starting" for good.
+    STARTING_CAP_SEC: Final[float] = 90.0
+    # Windows' "no internet" / "limited" verdict must hold this long before the state uses it: a
+    # reconnect passes through LocalAccess for ~6 s (S6 cases 5-6).
+    WINDOWS_HOLD_SEC: Final[float] = 10.0
+    # The watcher re-reads Windows' verdict at least this often (~1.5 ms a read, nothing sent), on
+    # top of the NetworkStatusChanged notification - a safety net for a missed event.
+    WINDOWS_REFRESH_SEC: Final[float] = 10.0
+    # NetworkConnectivityLevel (Windows.Networking.Connectivity).
+    WINDOWS_LEVEL_NONE: Final[int] = 0
+    WINDOWS_LEVEL_LOCAL: Final[int] = 1
+    WINDOWS_LEVEL_CONSTRAINED: Final[int] = 2
+    WINDOWS_LEVEL_INTERNET: Final[int] = 3
+    # Stand-down: Windows' verdict is ignored when active probing is off (S6 §3/§4). Both are HKLM
+    # values readable without elevation, read at start and on each network change.
+    PROBING_KEY: Final[str] = r"SYSTEM\CurrentControlSet\Services\NlaSvc\Parameters\Internet"
+    PROBING_VALUE: Final[str] = "EnableActiveProbing"
+    PROBING_POLICY_KEY: Final[str] = r"SOFTWARE\Policies\Microsoft\Windows\NetworkConnectivityStatusIndicator"
+    PROBING_POLICY_VALUE: Final[str] = "NoActiveProbe"
+    # Windows' verdict, persisted as its own lane (design §1.3): 1.0 per probe cycle, written only
+    # while the state is "Windows reports no internet" / "limited". Never a loss series, never
+    # counted as a drop. New metrics rows - no schema change.
+    STAT_WINDOWS_NO_INTERNET: Final[str] = "conn_windows_no_internet"
+    STAT_WINDOWS_LIMITED: Final[str] = "conn_windows_limited"
+
+
 class UsageOdometerConstants:
     """The data-usage odometer's launch reconciliation (counter snapshot persisted with the total)."""
     # metadata-table key holding the JSON counter snapshot written in the same transaction as the
@@ -386,6 +420,7 @@ class NetworkConstants:
         self.speed = NetworkSpeedConstants()
         self.interface = InterfaceConstants()
         self.latency = LatencyConstants()
+        self.connection = ConnectionStateConstants()
         self.usage = UsageOdometerConstants()
         self.metrics = MetricsEndpointConstants()
 
