@@ -703,7 +703,7 @@
     "CONN_STATE_OK_ROUTER": "Útválasztó: rendben",
     "CONN_STATE_OK_BOTH": "Útválasztó és internet: rendben",
     "CONN_STATE_CHECKS_OFF": "A kapcsolatellenőrzés ki van kapcsolva",
-    "CONN_STATE_RECONNECTING": "Újracsatlakozás…",
+    "CONN_STATE_CHECKING": "Kapcsolat ellenőrzése…",
     "CONN_STATE_CANT_CHECK": "Nem ellenőrizhető - az útválasztó nem válaszol a pingre",
     "CONN_STATE_DISCONNECTED": "Nincs kapcsolat",
     "CONN_STATE_ROUTER_LOST": "Az útválasztó nem érhető el",
@@ -711,8 +711,9 @@
     "CONN_STATE_WINDOWS_NO_INTERNET": "A Windows szerint nincs internet",
     "CONN_STATE_WINDOWS_LIMITED": "A Windows korlátozott internetet jelez (bejelentkezés lehet szükséges)",
     "CONN_STATE_WINDOWS_DETAIL": "Az útválasztó válaszol. A Windows saját ellenőrzése nem éri el az internetet - néhány percig is tarthat, mire észreveszi, és egyes hálózatok letiltják. A NetSpeedTray ehhez semmit nem küld.",
+    "CONN_STATE_WINDOWS_DETAIL_NO_ROUTER": "A Windows saját ellenőrzése nem éri el az internetet - néhány percig is tarthat, mire észreveszi, és egyes hálózatok letiltják. A NetSpeedTray ehhez semmit nem küld.",
+    "CONN_STATE_WINDOWS_LIMITED_DETAIL": "Ehhez a hálózathoz bejelentkezés kellhet - a Windows általában megnyitja a bejelentkezési oldalt. A NetSpeedTray ehhez semmit nem küld.",
     "CONN_STATE_SINCE": "{time} óta",
-    "CONN_STATE_A11Y": "{state}. Feltöltés {up}, letöltés {down}.",
     "CONN_STATE_TEACH": "Dupla kattintás a kapcsolati előzményekhez",
     "CONN_STATE_WIDGET_LABEL": "Kapcsolati problémák megjelenítése a widgeten"
 }

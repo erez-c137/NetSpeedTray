@@ -703,7 +703,7 @@
     "CONN_STATE_OK_ROUTER": "נתב: תקין",
     "CONN_STATE_OK_BOTH": "נתב ואינטרנט: תקינים",
     "CONN_STATE_CHECKS_OFF": "בדיקות החיבור כבויות",
-    "CONN_STATE_RECONNECTING": "מתחבר מחדש…",
+    "CONN_STATE_CHECKING": "בודק את החיבור…",
     "CONN_STATE_CANT_CHECK": "לא ניתן לבדוק - הנתב שלך לא עונה לפינג",
     "CONN_STATE_DISCONNECTED": "מנותק",
     "CONN_STATE_ROUTER_LOST": "אין קשר לנתב שלך",
@@ -711,8 +711,9 @@
     "CONN_STATE_WINDOWS_NO_INTERNET": "Windows מדווח שאין אינטרנט",
     "CONN_STATE_WINDOWS_LIMITED": "Windows מדווח על אינטרנט מוגבל (ייתכן שנדרשת התחברות)",
     "CONN_STATE_WINDOWS_DETAIL": "הנתב שלך עונה. הבדיקה של Windows עצמו לא מגיעה לאינטרנט - ייתכן שיעברו כמה דקות עד שהוא ישים לב, ויש רשתות שחוסמות אותה. NetSpeedTray לא שולח שום דבר בשביל זה.",
+    "CONN_STATE_WINDOWS_DETAIL_NO_ROUTER": "הבדיקה של Windows עצמו לא מגיעה לאינטרנט - ייתכן שיעברו כמה דקות עד שהוא ישים לב, ויש רשתות שחוסמות אותה. NetSpeedTray לא שולח שום דבר בשביל זה.",
+    "CONN_STATE_WINDOWS_LIMITED_DETAIL": "ייתכן שהרשת הזו דורשת התחברות - בדרך כלל Windows פותח את דף ההתחברות. NetSpeedTray לא שולח שום דבר בשביל זה.",
     "CONN_STATE_SINCE": "מאז {time}",
-    "CONN_STATE_A11Y": "{state}. העלאה {up}, הורדה {down}.",
     "CONN_STATE_TEACH": "לחיצה כפולה להיסטוריית החיבור",
     "CONN_STATE_WIDGET_LABEL": "הצג בעיות חיבור בווידג'ט"
 }

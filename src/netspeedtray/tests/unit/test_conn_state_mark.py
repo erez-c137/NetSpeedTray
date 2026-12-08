@@ -10,9 +10,10 @@ values are drawn in the secondary text colour. The promises checked here:
     x 100 / 150 %, inside the widget, and never over a text pixel;
   * it costs ZERO width: the content bounds are identical with and without it, in all 17 locales, and
     nothing is painted outside the widget's rect;
-  * the paused cue wins the arrow cell; "Hide arrows" puts it in the number area's leading slack only
-    when the value leaves room; High Contrast paints it in WindowText and the values in GrayText;
-  * the RTL slash is the LTR slash mirrored.
+  * the paused cue wins the arrow cell; with "Hide arrows" there is no mark, at any value, and the values
+    are dimmed; High Contrast paints it in WindowText and the values in GrayText;
+  * the slash is the same in RTL (a symbol, not text); the side bar's unit row dims with the values;
+    the mark's colours follow the taskbar's theme, not the text colour.
 """
 import numpy as np
 import pytest
@@ -222,7 +223,8 @@ def test_high_contrast_mark_in_window_text_values_in_gray_text(q_app, theme):
     assert len(solid) and (solid == [0xA6, 0xA6, 0xA6]).all(), "values not in GrayText (or with opacity)"
 
 
-def test_rtl_slash_is_the_ltr_slash_mirrored(q_app, theme):
+def test_rtl_slash_is_not_mirrored(q_app, theme):
+    """The ring's slash is a symbol, like the arrows: the same pixels in a right-to-left UI."""
     theme("dark")
     cfg = g._config({})
     en, r_en, _ = _paint(cfg, "h48", False, "network_only", LOST, lang="en_US")
@@ -230,11 +232,10 @@ def test_rtl_slash_is_the_ltr_slash_mirrored(q_app, theme):
     a, b = _box(r_en.conn_mark_rects[0]), _box(r_he.conn_mark_rects[0])
     assert a == b
     x0, y0, x1, y1 = a
-    x1 -= 1                               # the mark's own s x s box (_box pads one px)
     ink_en = en[y0:y1, x0:x1, 3] > 2      # (the widget's background is alpha 1, for hit-testing)
     ink_he = he[y0:y1, x0:x1, 3] > 2
-    assert not np.array_equal(ink_en, ink_he)
-    assert np.array_equal(ink_en, ink_he[:, ::-1])
+    assert ink_en.any() and np.array_equal(ink_en, ink_he)
+    assert not np.array_equal(ink_en[:, :-1], ink_en[:, :-1][:, ::-1])   # (a slash: not symmetric)
 
 
 def test_the_two_shapes_differ(q_app, theme):
@@ -255,15 +256,97 @@ def test_mark_takes_the_upload_row_and_the_download_arrow_stays(q_app, theme, sw
     assert (rect.center().y() > h / 2) is swap      # the upload row: on top unless swapped
 
 
-def test_hide_arrows_uses_the_leading_slack_when_there_is_room(q_app, theme):
+@pytest.mark.parametrize("up", [0.0, 9.9, 12.3, 888.8])
+def test_hide_arrows_never_draws_a_mark_and_dims_the_values(q_app, theme, up):
+    """With no arrow cell there is no stable place for a mark (in the number area's slack it came and
+    went as the value's digit count changed): never a mark, at any value - the values dim."""
     theme("dark")
     cfg = g._config(dict(hide_arrows=True))
-    _arr, r, _ = _paint(cfg, "h48", False, "network_only", LOST)      # "0.0" in an "888.8" area
-    assert len(r.conn_mark_rects) == 1
-    wide = replace(METRICS, upload_mbps=888.8)
-    arr, r, _ = _paint(cfg, "h48", False, "network_only", LOST, metrics=wide)
-    assert r.conn_mark_rects == []                                     # no room: dimmed values only
+    arr, r, _ = _paint(cfg, "h48", False, "network_only", LOST, metrics=replace(METRICS, upload_mbps=up))
+    assert r.conn_mark_rects == []
     assert arr[..., 3].max() <= round(255 * R.CONN_DIM_ALPHA[0]) + 1
+
+
+def test_side_bar_unit_row_dims_with_the_values(q_app, theme):
+    """The side taskbar's compact readout puts the unit ("Mbps") on a row of its own: it is part of the
+    reading, so it dims too - no full-strength pixel outside the mark."""
+    theme("dark")
+    cfg = g._config({})
+    fit = _side_fit(cfg, "v48", "en_US")
+    from netspeedtray.utils.widget_paint import TIER_INLINE_UNIT
+    assert fit.tier > TIER_INLINE_UNIT, "this layout must have a unit row"
+    plain, _r, _ = _paint(cfg, "v48", False, "network_only", None)
+    assert plain[..., 3].max() == 255
+    arr, r, _ = _paint(cfg, "v48", False, "network_only", LOST)
+    for rect in r.conn_mark_rects:
+        x0, y0, x1, y1 = _box(rect)
+        arr[y0:y1, x0:x1] = 0
+    assert arr[..., 3].max() <= round(255 * R.CONN_DIM_ALPHA[0]) + 1
+
+
+def test_dim_alpha_is_fluents_secondary_text_per_theme(q_app, theme):
+    """TextFillColorSecondary: white at 0.77 on a dark taskbar, black at 0.62 on a light one."""
+    assert R.CONN_DIM_ALPHA == (0.77, 0.62)
+    for name, idx in (("dark", 0), ("light", 1)):
+        theme(name)
+        cfg = g._config({})
+        arr, r, _ = _paint(cfg, "h48", False, "network_only", LOST)
+        x0, y0, x1, y1 = _box(r.conn_mark_rects[0])
+        arr[y0:y1, x0:x1] = 0
+        assert abs(int(arr[..., 3].max()) - round(255 * R.CONN_DIM_ALPHA[idx])) <= 1, name
+
+
+@pytest.mark.parametrize("theme_name,text,expected", [
+    ("dark", "#333333", "dark"),      # a dark text colour on a dark taskbar: still the dark-bar mark
+    ("light", "#F0F0F0", "light"),    # a light text colour on a light taskbar: the light-bar mark
+])
+def test_mark_colours_follow_the_taskbar_theme_not_the_text(q_app, theme, theme_name, text, expected):
+    theme(theme_name)
+    stem = "default_color_" + theme_name
+    cfg = g._config({stem: text})
+    arr, r, _ = _paint(cfg, "h48", False, "network_only", LOST)
+    x0, y0, x1, y1 = _box(r.conn_mark_rects[0])
+    mark = arr[y0:y1, x0:x1]
+    solid = mark[mark[..., 3] == 255][:, :3]
+    want = QColor(R.CONN_MARK_COLORS[LOST][0 if expected == "dark" else 1])
+    assert len(solid) and (solid == [want.red(), want.green(), want.blue()]).all()
+
+
+@pytest.mark.parametrize("s", [9, 11, 13, 15, 19, 29])
+def test_triangle_bar_and_dot_never_fuse(q_app, theme, s):
+    """From 9 px there is a clear pixel between the "!" bar and its dot."""
+    from PyQt6.QtGui import QImage as _QImage
+    theme("dark")
+    r = WidgetRenderer(g._config({}), I18nStrings("en_US"))
+    r.conn_mark = WIN
+    img = _QImage(s + 2, s + 2, _QImage.Format.Format_ARGB32)
+    img.fill(QColor(0, 0, 0, 0))
+    p = QPainter(img)
+    try:
+        r._draw_conn_mark(p, QRect(0, 0, s, s))
+    finally:
+        p.end()
+    mid = (s - 1) // 2
+    col = [QColor.fromRgba(img.pixel(mid, y)).alpha() > 0 for y in range(s + 2)]
+    runs = []                                   # (ink?, length), from the bottom row up
+    for on in reversed(col):
+        if runs and runs[-1][0] == on:
+            runs[-1][1] += 1
+        else:
+            runs.append([on, 1])
+    if not runs[0][0]:
+        runs.pop(0)                             # the canvas's spare rows under the box
+    # bottom edge, clear, dot, CLEAR, bar
+    assert [on for on, _n in runs[:5]] == [True, False, True, False, True], runs
+    stroke = 1 + s // R.CONN_MARK_STROKE_STEP_PX
+    assert runs[2][1] <= stroke, f"the dot is fused with the bar: {runs}"
+
+
+def test_speed_line_allocates_no_closure_per_paint():
+    """_draw_speed_line runs for every row of every frame: no nested function built per call."""
+    import types
+    code = WidgetRenderer._draw_speed_line.__code__
+    assert not [c for c in code.co_consts if isinstance(c, types.CodeType)]
 
 
 def test_hardware_only_modes_have_no_row_for_a_mark(q_app, theme):

@@ -703,7 +703,7 @@
     "CONN_STATE_OK_ROUTER": "Роутер: OK",
     "CONN_STATE_OK_BOTH": "Роутер и интернет: OK",
     "CONN_STATE_CHECKS_OFF": "Проверки соединения выключены",
-    "CONN_STATE_RECONNECTING": "Переподключение…",
+    "CONN_STATE_CHECKING": "Проверка подключения…",
     "CONN_STATE_CANT_CHECK": "Проверить нельзя - роутер не отвечает на пинги",
     "CONN_STATE_DISCONNECTED": "Отключено",
     "CONN_STATE_ROUTER_LOST": "Нет связи с роутером",
@@ -711,8 +711,9 @@
     "CONN_STATE_WINDOWS_NO_INTERNET": "Windows сообщает: нет интернета",
     "CONN_STATE_WINDOWS_LIMITED": "Windows сообщает: интернет ограничен (возможно, нужен вход)",
     "CONN_STATE_WINDOWS_DETAIL": "Роутер отвечает. Собственная проверка Windows не может достучаться до интернета - заметить это может занять несколько минут, а некоторые сети её блокируют. NetSpeedTray ничего для этого не отправляет.",
+    "CONN_STATE_WINDOWS_DETAIL_NO_ROUTER": "Собственная проверка Windows не может достучаться до интернета - заметить это может занять несколько минут, а некоторые сети её блокируют. NetSpeedTray ничего для этого не отправляет.",
+    "CONN_STATE_WINDOWS_LIMITED_DETAIL": "Возможно, в этой сети нужно войти - Windows обычно сам открывает страницу входа. NetSpeedTray ничего для этого не отправляет.",
     "CONN_STATE_SINCE": "с {time}",
-    "CONN_STATE_A11Y": "{state}. Отправка {up}, загрузка {down}.",
     "CONN_STATE_TEACH": "Дважды щёлкните, чтобы открыть историю соединения",
     "CONN_STATE_WIDGET_LABEL": "Показывать проблемы соединения на виджете"
 }

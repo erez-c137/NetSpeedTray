@@ -264,8 +264,10 @@ class UsageFlyout(QWidget):
             self._pin_hint_lbl.setWordWrap(True)
             self._pin_hint_lbl.setMaximumWidth(300)
             body.addWidget(self._pin_hint_lbl)
-        if self._conn_sep is not None and sections == 1:
-            self._conn_sep.setVisible(False)   # the connection row alone: nothing to divide it from
+        # The connection row alone (the card was opened for a problem): nothing to divide it from.
+        self._conn_only = connection is not None and sections == 1
+        if self._conn_sep is not None and self._conn_only:
+            self._conn_sep.setVisible(False)
 
     # ----------------------------------------------------------------- connection row (2.3 C10)
 
@@ -286,11 +288,7 @@ class UsageFlyout(QWidget):
         top.addWidget(self._conn_label, 1)
         top.addWidget(self._conn_since, 0, Qt.AlignmentFlag.AlignTop)
         lay.addLayout(top)
-        self._conn_detail = self._label(
-            self._tr("CONN_STATE_WINDOWS_DETAIL",
-                     "Your router answers. Windows' own check can't reach the internet - it can take a few "
-                     "minutes to notice, and some networks block it. NetSpeedTray sends nothing for this."),
-            tokens.TYPE_CAPTION, self._c["text_secondary"])
+        self._conn_detail = self._label("", tokens.TYPE_CAPTION, self._c["text_secondary"])
         self._conn_detail.setWordWrap(True)
         self._conn_detail.setMaximumWidth(300)
         lay.addWidget(self._conn_detail)
@@ -318,9 +316,13 @@ class UsageFlyout(QWidget):
         if self._conn_box is None or not self._conn_box.isVisibleTo(self):
             return None
         return {"text": self._conn_label.text(), "since": self._conn_since.text() or None,
-                "windows_detail": self._conn_detail.isVisibleTo(self),
+                "detail": self._conn_detail.text() if self._conn_detail.isVisibleTo(self) else None,
                 "offer": self._conn_offer.isVisibleTo(self), "teach": self._conn_teach.isVisibleTo(self),
                 "problem": self._conn_label.property("problem") is True}
+
+    def connection_only(self) -> bool:
+        """The card holds nothing but the connection row - it was opened for a problem alone."""
+        return bool(getattr(self, "_conn_only", False))
 
     def set_connection_row(self, row, relayout: bool = True) -> None:
         """Fill the connection row from a conn_state_ui.HoverRow (None hides it). A problem reads in
@@ -338,9 +340,13 @@ class UsageFlyout(QWidget):
             self._conn_label.setStyleSheet(f"color: {color}; background: transparent;")
             self._conn_since.setText(row.since or "")
             self._conn_since.setVisible(bool(row.since))
-            self._conn_detail.setVisible(bool(row.windows_detail))
+            self._conn_detail.setText(row.detail or "")
+            self._conn_detail.setVisible(bool(row.detail))
             self._conn_offer.setVisible(bool(row.offer))
             self._conn_teach.setVisible(bool(row.teach))
+        if self._conn_sep is not None:
+            # The divider goes with the row: a hidden row must not leave a stray line at the top.
+            self._conn_sep.setVisible(row is not None and not self.connection_only())
         if relayout and self.isVisible():
             self.adjustSize()
             try:

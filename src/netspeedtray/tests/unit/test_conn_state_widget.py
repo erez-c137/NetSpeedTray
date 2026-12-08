@@ -19,6 +19,7 @@ from netspeedtray.views.widget.main import NetworkSpeedWidget as NSW
 R = constants.renderer
 EN = I18nStrings("en_US")
 HE = I18nStrings("he_IL")
+RLM_CHAR = chr(0x200F)
 ON = {"show_connection_state": True, "latency_enabled": True}
 SINCE = datetime(2026, 12, 8, 14, 2).timestamp()
 NOW = datetime(2026, 12, 8, 14, 30)
@@ -32,7 +33,7 @@ EXPECTED_MARK = {
     ConnKind.WINDOWS_NO_INTERNET_JOIN: None,
 }
 EXPECTED_LABEL = {
-    ConnKind.NOT_CHECKED: "Connection checks are off", ConnKind.STARTING: "Reconnecting…",
+    ConnKind.NOT_CHECKED: "Connection checks are off", ConnKind.STARTING: "Checking connection…",
     ConnKind.OK: "Router: OK", ConnKind.CANT_CHECK: "Can't check - your router doesn't answer pings",
     ConnKind.DISCONNECTED: "Disconnected", ConnKind.ROUTER_LOST: "Can't reach your router",
     ConnKind.INTERNET_LOST: "Router OK - internet not responding",
@@ -40,6 +41,14 @@ EXPECTED_LABEL = {
     ConnKind.WINDOWS_NO_INTERNET_JOIN: "Windows reports no internet",
     ConnKind.WINDOWS_LIMITED: "Windows reports limited internet (sign-in may be needed)",
 }
+
+
+DETAIL_ROUTER = ("Your router answers. Windows' own check can't reach the internet - it can take a few "
+                 "minutes to notice, and some networks block it. NetSpeedTray sends nothing for this.")
+DETAIL_NO_ROUTER = ("Windows' own check can't reach the internet - it can take a few minutes to notice, "
+                    "and some networks block it. NetSpeedTray sends nothing for this.")
+DETAIL_LIMITED = ("This network may need you to sign in - Windows usually opens the sign-in page. "
+                  "NetSpeedTray sends nothing for this.")
 
 
 def _st(kind, **kw):
@@ -69,7 +78,8 @@ def test_hover_row_wording_per_kind(kind):
     assert row.text == EXPECTED_LABEL[kind]
     assert row.problem is (kind in ui.PROBLEM_KINDS)
     assert row.since == ("since 14:02" if row.problem else None)
-    assert row.windows_detail is kind.startswith("windows_")
+    assert row.detail == {ConnKind.WINDOWS_NO_INTERNET: DETAIL_NO_ROUTER,
+                          ConnKind.WINDOWS_LIMITED: DETAIL_LIMITED}.get(kind)
     assert row.offer is False and row.teach is False
 
 
@@ -117,12 +127,55 @@ def test_teach_line_only_beside_a_mark(kind):
 
 @pytest.mark.parametrize("kind", ALL_KINDS)
 def test_accessible_name_per_kind(kind):
-    name = ui.accessible_name(_st(kind), ON, EN, "1.4 Mbps", "48.7 Mbps")
-    if kind in ui.PROBLEM_KINDS:
-        assert name == f"{EXPECTED_LABEL[kind]}. Upload 1.4 Mbps, download 48.7 Mbps."
-    else:
-        assert name == ""
-    assert ui.accessible_name(_st(kind), dict(ON, show_connection_state=False), EN, "a", "b") == ""
+    """The state alone - never the speeds, which change every tick."""
+    name = ui.accessible_name(_st(kind), ON, EN)
+    assert name == (EXPECTED_LABEL[kind] if EXPECTED_MARK[kind] else "")
+    assert ui.accessible_name(_st(kind), dict(ON, show_connection_state=False), EN) == ""
+
+
+def test_windows_detail_says_the_router_answers_only_when_it_did():
+    """Windows' verdict also counts while the router has never answered a ping: then the caption must
+    not claim "Your router answers". Limited internet gets the sign-in caption."""
+    answered = _st(ConnKind.WINDOWS_NO_INTERNET, evidence=(EV_ROUTER_OK,))
+    silent = _st(ConnKind.WINDOWS_NO_INTERNET, evidence=("router_silent",))
+    assert ui.hover_row(answered, ON, EN).detail == DETAIL_ROUTER
+    assert ui.hover_row(silent, ON, EN).detail == DETAIL_NO_ROUTER
+    for ev in ((EV_ROUTER_OK,), ("router_silent",)):
+        assert ui.hover_row(_st(ConnKind.WINDOWS_LIMITED, evidence=ev), ON, EN).detail == DETAIL_LIMITED
+    assert "router" not in DETAIL_LIMITED.lower()
+
+
+def test_join_time_no_internet_is_a_quiet_line():
+    """Windows' "no internet" since this network was joined (Pi-hole / blocked-probe networks): a quiet
+    secondary line - no "since", no caption, not a problem, not in the accessible name - but the
+    gated "Also check your internet" link stays."""
+    st = _st(ConnKind.WINDOWS_NO_INTERNET_JOIN, evidence=(EV_ROUTER_OK,))
+    row = ui.hover_row(st, ON, EN, offer_available=lambda: True, now=NOW)
+    assert row.problem is False and row.since is None and row.detail is None
+    assert row.offer is True
+    assert ConnKind.WINDOWS_NO_INTERNET_JOIN not in ui.PROBLEM_KINDS
+    assert ui.accessible_name(st, ON, EN) == ""
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_rtl_lines_are_right_to_left_paragraphs(kind):
+    """A Hebrew line that starts with "Windows" lays out left-to-right (its first strong character is
+    Latin) and reads in the wrong order: every connection line in an RTL UI starts with RLM."""
+    import unicodedata
+    st = _st(kind, evidence=(EV_ROUTER_OK,))
+    row = ui.hover_row(st, ON, HE, offer_available=lambda: True, now=NOW)
+    for text in (row.text, row.since, row.detail):
+        if text:
+            first = next(c for c in text if unicodedata.bidirectional(c) in ("L", "R", "AL"))
+            assert unicodedata.bidirectional(first) in ("R", "AL"), (kind, text)
+            assert text.startswith(RLM_CHAR)
+    en = ui.hover_row(st, ON, EN, now=NOW)
+    assert not en.text.startswith(RLM_CHAR)
+
+
+def test_starting_reads_checking_connection():
+    """STARTING is the first check on a network, not a reconnect."""
+    assert ui.hover_row(_st(ConnKind.STARTING), ON, EN).text == "Checking connection…"
 
 
 # --- the widget's own wiring (unbound methods on a stand-in) --------------------------------------------
@@ -132,7 +185,7 @@ def _fake(kind=ConnKind.OK, **config):
     cs = types.SimpleNamespace(state=_st(kind))
     fake = types.SimpleNamespace(config=cfg, i18n=EN, connection_state=cs, logger=MagicMock(),
                                  upload_speed=1.4, download_speed=48.7, setAccessibleName=MagicMock())
-    for name in ("_conn_state", "_conn_mark", "_speed_texts", "_sync_conn_accessible_name",
+    for name in ("_conn_state", "_conn_mark", "_sync_conn_accessible_name",
                  "_conn_teach_due", "_hover_conn_row", "_hover_internet_offer"):
         setattr(fake, name, types.MethodType(getattr(NSW, name), fake))
     fake.config_controller = types.SimpleNamespace(
@@ -164,7 +217,7 @@ def test_accessible_name_updates_only_when_the_state_changes():
     fake.connection_state.state = _st(ConnKind.ROUTER_LOST)
     fake._sync_conn_accessible_name()
     assert fake.setAccessibleName.call_count == n + 1
-    assert fake.setAccessibleName.call_args.args[0].startswith("Can't reach your router. Upload 9.9 Mbps")
+    assert fake.setAccessibleName.call_args.args == ("Can't reach your router",)
     fake.upload_speed = 0.0
     fake._sync_conn_accessible_name()             # still router lost: no re-announce
     assert fake.setAccessibleName.call_count == n + 1
@@ -220,7 +273,7 @@ def test_hover_card_row_per_kind(q_app, kind):
         assert got["text"] == EXPECTED_LABEL[kind]
         assert got["since"] == row.since
         assert got["problem"] is row.problem
-        assert got["windows_detail"] is row.windows_detail
+        assert got["detail"] == row.detail
         assert got["offer"] is row.offer
         assert got["teach"] is False
     finally:
@@ -238,7 +291,7 @@ def test_hover_card_without_a_row_and_updates_in_place(q_app):
         card.set_connection_row(ui.hover_row(_st(ConnKind.WINDOWS_NO_INTERNET), ON, EN,
                                              offer_available=lambda: True, now=NOW))
         got = card.connection_row()
-        assert got["text"] == "Windows reports no internet" and got["offer"] and got["windows_detail"]
+        assert got["text"] == "Windows reports no internet" and got["offer"] and got["detail"]
         card.set_connection_row(None)
         assert card.connection_row() is None
     finally:
@@ -305,3 +358,51 @@ def test_mirrors_repaint_when_the_state_changes():
     from netspeedtray.views.widget import mirror
     import inspect
     assert "connection_state" in inspect.getsource(mirror.MirrorManager.start)
+
+
+# --- a card opened for a problem settles when the problem clears ----------------------------------------
+
+def _card_fake(kind, card):
+    fake = _fake(kind)
+    fake._hover_internet_offer = lambda: None
+    fake._hover_card = card
+    fake.update = lambda: None
+    fake.hidden = []
+    fake._hide_usage_hover_card = lambda: fake.hidden.append(True)
+    fake._on_connection_state_changed = types.MethodType(NSW._on_connection_state_changed, fake)
+    return fake
+
+
+def test_a_card_opened_for_a_problem_closes_when_it_clears(q_app):
+    """No lone "Router: OK" card: the card held nothing but the problem, and the problem is gone."""
+    from netspeedtray.views.usage_flyout import UsageFlyout
+    card = UsageFlyout(EN, connection=ui.hover_row(_st(ConnKind.ROUTER_LOST), ON, EN, now=NOW))
+    try:
+        assert card.connection_only() is True
+        fake = _card_fake(ConnKind.ROUTER_LOST, card)
+        fake.connection_state.state = _st(ConnKind.INTERNET_LOST)      # still a problem: updates in place
+        fake._on_connection_state_changed(fake.connection_state.state)
+        assert fake.hidden == [] and card.connection_row()["text"] == "Router OK - internet not responding"
+        fake.connection_state.state = _st(ConnKind.OK, evidence=(EV_ROUTER_OK,))
+        fake._on_connection_state_changed(fake.connection_state.state)
+        assert fake.hidden == [True]
+    finally:
+        card.deleteLater()
+
+
+def test_a_card_with_other_content_keeps_it_and_drops_the_divider_with_the_row(q_app):
+    from netspeedtray.views.usage_flyout import UsageFlyout
+    card = UsageFlyout(EN, hint="hint", connection=ui.hover_row(_st(ConnKind.ROUTER_LOST), ON, EN, now=NOW))
+    try:
+        assert card.connection_only() is False
+        assert card._conn_sep.isVisibleTo(card)
+        fake = _card_fake(ConnKind.ROUTER_LOST, card)
+        fake.connection_state.state = _st(ConnKind.OK, evidence=(EV_ROUTER_OK,))
+        fake._on_connection_state_changed(fake.connection_state.state)
+        assert fake.hidden == [] and card.connection_row()["text"] == "Router: OK"
+        fake.config["show_connection_state"] = False                    # the row goes: so does its divider
+        fake._on_connection_state_changed(fake.connection_state.state)
+        assert card.connection_row() is None
+        assert not card._conn_sep.isVisibleTo(card), "a stray divider at the top of the card"
+    finally:
+        card.deleteLater()

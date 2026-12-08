@@ -20,8 +20,8 @@ from datetime import datetime
 from typing import Any, Callable, Dict, NamedTuple, Optional
 
 from netspeedtray import constants
-from netspeedtray.core.connection_state import (ConnKind, ConnState, EV_INTERNET_OK, OUTAGE_KINDS,
-                                                WINDOWS_KINDS)
+from netspeedtray.core.connection_state import (ConnKind, ConnState, EV_INTERNET_OK, EV_ROUTER_OK,
+                                                OUTAGE_KINDS, WINDOWS_KINDS)
 
 _R = constants.renderer
 
@@ -34,14 +34,16 @@ MARK_FOR_KIND: Dict[str, str] = {
     ConnKind.WINDOWS_LIMITED: _R.CONN_MARK_WINDOWS,
 }
 
-# Kinds that are a problem worth saying in the hover card (with "since") and the accessible name.
-# WINDOWS_NO_INTERNET_JOIN is here but has no mark: a hover line only.
-PROBLEM_KINDS = frozenset(OUTAGE_KINDS | WINDOWS_KINDS)
+# Kinds that are a problem worth saying in the hover card (with "since") and the accessible name - the
+# kinds with a mark. WINDOWS_NO_INTERNET_JOIN is NOT one: Windows says "no internet" from the moment
+# this network was joined (Pi-hole / blocked-probe networks always do), so it is a quiet secondary line
+# in a card that is open anyway - no "since", never a card of its own, not in the accessible name.
+PROBLEM_KINDS = frozenset(OUTAGE_KINDS | (WINDOWS_KINDS - {ConnKind.WINDOWS_NO_INTERNET_JOIN}))
 
 # Kind -> (en_US key, fallback). OK picks OK_ROUTER / OK_BOTH by what was measured (state_label).
 _LABELS: Dict[str, tuple] = {
     ConnKind.NOT_CHECKED: ("CONN_STATE_CHECKS_OFF", "Connection checks are off"),
-    ConnKind.STARTING: ("CONN_STATE_RECONNECTING", "Reconnecting…"),
+    ConnKind.STARTING: ("CONN_STATE_CHECKING", "Checking connection…"),
     ConnKind.CANT_CHECK: ("CONN_STATE_CANT_CHECK", "Can't check - your router doesn't answer pings"),
     ConnKind.DISCONNECTED: ("CONN_STATE_DISCONNECTED", "Disconnected"),
     ConnKind.ROUTER_LOST: ("CONN_STATE_ROUTER_LOST", "Can't reach your router"),
@@ -52,9 +54,24 @@ _LABELS: Dict[str, tuple] = {
                                "Windows reports limited internet (sign-in may be needed)"),
 }
 
+# Windows' verdict's caption under the label (hover card): (key, fallback). WINDOWS_NO_INTERNET says the
+# router answers only when it did (EV_ROUTER_OK) - Windows' verdict also counts while the router has
+# never answered a ping (connection_state._windows_kind); limited internet is a sign-in network.
+_DETAIL_ROUTER = ("CONN_STATE_WINDOWS_DETAIL",
+                  "Your router answers. Windows' own check can't reach the internet - it can take a few "
+                  "minutes to notice, and some networks block it. NetSpeedTray sends nothing for this.")
+_DETAIL_NO_ROUTER = ("CONN_STATE_WINDOWS_DETAIL_NO_ROUTER",
+                     "Windows' own check can't reach the internet - it can take a few minutes to notice, "
+                     "and some networks block it. NetSpeedTray sends nothing for this.")
+_DETAIL_LIMITED = ("CONN_STATE_WINDOWS_LIMITED_DETAIL",
+                   "This network may need you to sign in - Windows usually opens the sign-in page. "
+                   "NetSpeedTray sends nothing for this.")
+
 # Right-to-left UIs only: LRE ... PDF keeps a clock / short date one left-to-right run inside a Hebrew
-# sentence (the internet_offer.py pattern - never FSI/PDI, which Segoe UI Variable lacks).
-_LRE, _PDF = "‪", "‬"
+# sentence (the internet_offer.py pattern - never FSI/PDI, which Segoe UI Variable lacks). RLM opens
+# every connection line: a Hebrew line that starts with "Windows" is otherwise laid out as a
+# left-to-right paragraph (its first strong character is Latin), so its words read in the wrong order.
+_LRE, _PDF, _RLM = "\u202a", "\u202c", "\u200f"
 
 
 def _tr(i18n: Any, key: str, default: str) -> str:
@@ -106,14 +123,34 @@ def since_text(state: ConnState, i18n: Any, now: Optional[datetime] = None) -> O
     return _tr(i18n, "CONN_STATE_SINCE", "since {time}").format(time=when)
 
 
+def windows_detail(state: ConnState, i18n: Any) -> Optional[str]:
+    """The caption under Windows' verdict in the hover card, or None (every other kind, and the quiet
+    join-time line). Says the router answers only when it did."""
+    if state.kind == ConnKind.WINDOWS_LIMITED:
+        key, default = _DETAIL_LIMITED
+    elif state.kind == ConnKind.WINDOWS_NO_INTERNET:
+        key, default = _DETAIL_ROUTER if EV_ROUTER_OK in state.evidence else _DETAIL_NO_ROUTER
+    else:
+        return None
+    return _tr(i18n, key, default)
+
+
+def _bidi(text: Optional[str], i18n: Any) -> Optional[str]:
+    """``text`` as a right-to-left paragraph in an RTL UI (RLM first), unchanged otherwise."""
+    if text and _rtl(i18n) and not text.startswith(_RLM):
+        return _RLM + text
+    return text
+
+
 class HoverRow(NamedTuple):
     """The hover card's connection row. ``problem``: primary text with ``since``; else a quiet line in
-    secondary text. ``windows_detail``: the CONN_STATE_WINDOWS_DETAIL caption under it. ``offer``: the
-    one-click "Also check your internet" link. ``teach``: the one-time connection-history line."""
+    secondary text. ``detail``: the caption under Windows' verdict (windows_detail), or None.
+    ``offer``: the one-click "Also check your internet" link. ``teach``: the one-time
+    connection-history line. In an RTL UI every text starts with RLM (_bidi)."""
     text: str
     problem: bool
     since: Optional[str]
-    windows_detail: bool
+    detail: Optional[str]
     offer: bool
     teach: bool
 
@@ -135,17 +172,16 @@ def hover_row(state: Optional[ConnState], config: Dict[str, Any], i18n: Any, *,
             offer = bool(offer_available())
         except Exception:
             offer = False
-    return HoverRow(text=state_label(state, i18n), problem=problem,
-                    since=since_text(state, i18n, now) if problem else None,
-                    windows_detail=kind in WINDOWS_KINDS, offer=offer,
+    return HoverRow(text=_bidi(state_label(state, i18n), i18n), problem=problem,
+                    since=_bidi(since_text(state, i18n, now), i18n) if problem else None,
+                    detail=_bidi(windows_detail(state, i18n), i18n), offer=offer,
                     teach=bool(teach and kind in MARK_FOR_KIND))
 
 
-def accessible_name(state: Optional[ConnState], config: Dict[str, Any], i18n: Any,
-                    up_text: str, down_text: str) -> str:
-    """The widget's accessible name: "{state}. Upload {up}, download {down}." while a problem holds
-    (and the widget may say so), else "" - Qt's own default, as before 2.3."""
+def accessible_name(state: Optional[ConnState], config: Dict[str, Any], i18n: Any) -> str:
+    """The widget's accessible name: the state alone ("Can't reach your router") while a problem holds
+    (and the widget may say so), else "" - Qt's own default, as before 2.3. Never the speeds: they
+    change every tick, and Narrator would re-read a name that changes."""
     if state is None or not shows_state(config) or state.kind not in PROBLEM_KINDS:
         return ""
-    return _tr(i18n, "CONN_STATE_A11Y", "{state}. Upload {up}, download {down}.").format(
-        state=state_label(state, i18n), up=up_text, down=down_text)
+    return state_label(state, i18n)

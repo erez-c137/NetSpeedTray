@@ -672,6 +672,10 @@ class RenderConfig:
     # High Contrast's GrayText (#RRGGBB): the values while a connection mark is up (2.3 C10). None
     # outside High Contrast, or when unreadable (the values then keep the text colour).
     hc_gray_text: Optional[str] = None
+    # The backdrop the text sits on is light (color_scheme.backdrop_is_light: the taskbar's Windows mode,
+    # or the widget's own background when mostly opaque). Picks the connection mark's light / dark
+    # colours (2.3 C10); None (a hand-built config) falls back to the text colour's lightness.
+    backdrop_light: Optional[bool] = None
 
 
     @classmethod
@@ -787,6 +791,7 @@ class RenderConfig:
                 high_contrast=hc,
                 pen_backdrop=colors.backdrop,
                 hc_gray_text=color_scheme.appearance().hc_gray_text if hc else None,
+                backdrop_light=colors.light,
             )
         except Exception as e:
             logger.error("Failed to create RenderConfig: %s", e)
@@ -896,13 +901,17 @@ class WidgetRenderer:
 
     @staticmethod
     def _conn_pens(config: "RenderConfig") -> Dict[str, QPen]:
-        """The connection mark's pens and the dimmed value pen (2.3 C10). Light / dark is the text
-        colour's own: light text means a dark taskbar. High Contrast: the mark in WindowText (the text
+        """The connection mark's pens and the dimmed value pen (2.3 C10). Light / dark is the backdrop's
+        (RenderConfig.backdrop_light - the real taskbar theme, not the text colour: a user's dark text on
+        a dark taskbar still gets the dark-taskbar mark). High Contrast: the mark in WindowText (the text
         colour there), the values in GrayText - no opacity. On an accent bar a mark colour too faint
         against it falls back to the text colour, like every other pen (color_scheme.legible_on)."""
         r = constants.renderer
         text = QColor(config.default_color)
-        dark_bar = text.lightnessF() >= 0.5
+        if config.backdrop_light is not None:
+            dark_bar = not config.backdrop_light
+        else:
+            dark_bar = text.lightnessF() >= 0.5
         pens: Dict[str, QPen] = {}
         for shape, (on_dark, on_light) in r.CONN_MARK_COLORS.items():
             hex_code = config.default_color if config.high_contrast else (on_dark if dark_bar else on_light)
@@ -1220,7 +1229,8 @@ class WidgetRenderer:
                 self._mark_lone_row = lone
             if show_unit_row:
                 painter.setFont(unit_font)
-                painter.setPen(self._cached_pens['default'])
+                # Dimmed with the values while a connection mark is up: the unit is part of the reading.
+                painter.setPen(self._cached_pens['conn_dim' if self.conn_mark else 'default'])
                 draw_text(painter, max(margin, (width - unit_w) // 2), y, unit)
             painter.restore()
 
@@ -1463,24 +1473,24 @@ class WidgetRenderer:
         """Unified helper to draw a single speed line (Arrow + Value + Unit) with stable alignment.
 
         While a connection mark is up (``self.conn_mark``, 2.3 C10) the row's text is drawn in the
-        dimmed pen, and the mark row (the upload row, or the only row) gets the mark in its arrow cell
-        - or, with no arrows, in the number area's leading slack when the value leaves room. Nothing
-        here moves: the cell, the number area and the unit column are the same with or without it."""
+        dimmed pen, and the mark row (the upload row, or the only row) gets the mark in its arrow cell.
+        With "Hide arrows" there is no cell: the values are only dimmed. (A mark in the number area's
+        slack came and went as the value's digit count changed - against the stable reference value
+        there is never room.) Nothing here moves: the cell, the number area and the unit column are the
+        same with or without it."""
         dim = bool(self.conn_mark)
         mark_row = dim and (is_upload or self._mark_lone_row)
-
-        def text_pen() -> QPen:
-            if dim:
-                return self._cached_pens['conn_dim']
-            if config.color_coding:
-                # Color coding - band by the canonical speed (see _speed_band), never the
-                # on-screen number, so banding is correct in every display unit.
-                return self._cached_pens[self._speed_band(raw_bytes, config.high_speed_threshold,
+        if dim:
+            text_pen = self._cached_pens['conn_dim']
+        elif config.color_coding:
+            # Color coding - band by the canonical speed (see _speed_band), never the
+            # on-screen number, so banding is correct in every display unit.
+            text_pen = self._cached_pens[self._speed_band(raw_bytes, config.high_speed_threshold,
                                                           config.low_speed_threshold,
                                                           config.medium_speed_threshold)]
-            return self._cached_pens['default']
-
-        painter.setPen(text_pen())
+        else:
+            text_pen = self._cached_pens['default']
+        painter.setPen(text_pen)
 
         # 1. Draw Arrow - or, while paused, leave its cell (through the arrow gap) for the pause glyph
         # (the pause cue wins the cell over a connection mark); or the connection mark in its place.
@@ -1503,17 +1513,12 @@ class WidgetRenderer:
                 draw_text(painter, arrow_x, y, arrow)
                 # Restore the text pen BEFORE the number. Forgetting this makes the value silently
                 # inherit the arrow color, which reads as a color-coding regression (cf. #153).
-                painter.setPen(text_pen())
+                painter.setPen(text_pen)
 
         # 2. Draw Value (Right-aligned within fixed/expanded number area)
         painter.setFont(self.font)
         val_width = self.metrics.horizontalAdvance(val)
         aligned_number_x = number_x + (number_area_width - val_width)
-        if mark_row and config.hide_arrows and not self._pause_cue:
-            box = self._conn_mark_slack_box(number_x, aligned_number_x, y)
-            if box is not None:
-                self._draw_conn_mark(painter, box)
-                painter.setPen(text_pen())
         draw_text(painter, int(aligned_number_x), y, val)
 
         # 3. Draw Unit
@@ -1557,22 +1562,9 @@ class WidgetRenderer:
         top = int(round(cy - s / 2.0))
         return QRect(left, top, s, s)
 
-    def _conn_mark_slack_box(self, number_x: int, value_x: float, y: int) -> Optional[QRect]:
-        """With "Hide arrows": the mark just before the value, inside the number area's leading slack -
-        or None when the current value leaves no room (the values are then only dimmed)."""
-        s = self._conn_mark_size()
-        gap = constants.renderer.CONN_MARK_VALUE_GAP_PX
-        right = int(value_x) - gap
-        if right - s < number_x:
-            return None
-        # Vertically centred on the digits' height (the value's cap height), not the arrow's ink.
-        cap = self.metrics.capHeight() or self.metrics.ascent() * 0.7
-        top = int(round(y - cap / 2.0 - s / 2.0))
-        return QRect(right - s, top, s, s)
-
     def _draw_conn_mark(self, painter: QPainter, box: QRect) -> None:
-        """Draw this frame's mark in ``box``: CONN_MARK_LOST - a ring with a slash (mirrored in a
-        right-to-left UI); CONN_MARK_WINDOWS - a warning triangle with a bar and a dot. Vector paths in
+        """Draw this frame's mark in ``box``: CONN_MARK_LOST - a ring with a slash (never mirrored: it is
+        a symbol, like the arrows, not text); CONN_MARK_WINDOWS - a warning triangle with a bar and a dot. Vector paths in
         whole pixels, aliased like the hardware icons (_draw_icon), so the 1 px strokes stay crisp."""
         shape = self.conn_mark
         pen = QPen(self._cached_pens.get('conn_' + str(shape), self._cached_pens['default']))
@@ -1592,15 +1584,15 @@ class WidgetRenderer:
             if shape == constants.renderer.CONN_MARK_LOST:
                 painter.drawEllipse(QRect(left, top, last, last))
                 d = int(mid * 0.70710678)   # floor: the slash meets the ring corner-to-corner, no 2x2 blob
-                rtl = getattr(self.i18n, "is_rtl", False) is True
-                x0, x1 = (left + mid + d, left + mid - d) if rtl else (left + mid - d, left + mid + d)
-                painter.drawLine(x0, top + mid - d, x1, top + mid + d)
+                painter.drawLine(left + mid - d, top + mid - d, left + mid + d, top + mid + d)
             elif shape == constants.renderer.CONN_MARK_WINDOWS:
                 painter.drawPolygon(QPolygon([QPoint(left + mid, top), QPoint(left + last, top + last),
                                               QPoint(left, top + last)]))
                 bar_top = top + max(stroke + 1, int(round(s * 0.36)))
                 dot = top + last - stroke - 1
-                bar_bottom = dot - 1 - (1 if s >= 11 else 0)
+                # From 9 px a clear pixel between the bar and the dot (they fused into one stroke); a
+                # thicker stroke spreads both, so the gap grows with it.
+                bar_bottom = dot - stroke - (1 if s >= 9 else 0)
                 if bar_bottom >= bar_top:
                     painter.drawLine(left + mid, bar_top, left + mid, bar_bottom)
                 painter.drawPoint(left + mid, dot)

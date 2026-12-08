@@ -703,7 +703,7 @@
     "CONN_STATE_OK_ROUTER": "Router: OK",
     "CONN_STATE_OK_BOTH": "Router e Internet: OK",
     "CONN_STATE_CHECKS_OFF": "Las comprobaciones de conexión están desactivadas",
-    "CONN_STATE_RECONNECTING": "Reconectando…",
+    "CONN_STATE_CHECKING": "Comprobando la conexión…",
     "CONN_STATE_CANT_CHECK": "No se puede comprobar: tu router no responde a los pings",
     "CONN_STATE_DISCONNECTED": "Desconectado",
     "CONN_STATE_ROUTER_LOST": "No se puede contactar con tu router",
@@ -711,8 +711,9 @@
     "CONN_STATE_WINDOWS_NO_INTERNET": "Windows indica que no hay Internet",
     "CONN_STATE_WINDOWS_LIMITED": "Windows indica Internet limitado (puede que tengas que iniciar sesión)",
     "CONN_STATE_WINDOWS_DETAIL": "Tu router responde. La comprobación propia de Windows no llega a Internet: puede tardar unos minutos en notarlo y algunas redes la bloquean. NetSpeedTray no envía nada para esto.",
+    "CONN_STATE_WINDOWS_DETAIL_NO_ROUTER": "La comprobación propia de Windows no llega a Internet: puede tardar unos minutos en notarlo y algunas redes la bloquean. NetSpeedTray no envía nada para esto.",
+    "CONN_STATE_WINDOWS_LIMITED_DETAIL": "Puede que esta red te pida iniciar sesión: Windows suele abrir la página de inicio de sesión. NetSpeedTray no envía nada para esto.",
     "CONN_STATE_SINCE": "desde las {time}",
-    "CONN_STATE_A11Y": "{state}. Subida {up}, descarga {down}.",
     "CONN_STATE_TEACH": "Haz doble clic para ver tu historial de conexión",
     "CONN_STATE_WIDGET_LABEL": "Mostrar problemas de conexión en el widget"
 }

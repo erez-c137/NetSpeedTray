@@ -128,9 +128,6 @@ class RendererConstants:
     CONN_MARK_MIN_PX: Final[int] = 7
     # Its 1 logical px stroke grows by one px per this many px of mark size (9 px -> 1, 18 px -> 2).
     CONN_MARK_STROKE_STEP_PX: Final[int] = 14
-    # With "Hide arrows" on, the mark sits this far before the value - only when the row's number
-    # area leaves room for it (right-aligned values usually do), else the values are only dimmed.
-    CONN_MARK_VALUE_GAP_PX: Final[int] = 3
     # Fluent's system "critical" / "caution" foregrounds, per taskbar theme (dark, light). Colour is
     # secondary - the shape carries the meaning; High Contrast draws the mark in WindowText instead.
     CONN_MARK_COLORS: Final[dict] = {
@@ -138,8 +135,9 @@ class RendererConstants:
         "windows": ("#FCE100", "#9D5D00"),
     }
     # The values while a mark is up: Fluent's TextFillColorSecondary - the text colour at this alpha
-    # (dark taskbar, light taskbar). High Contrast uses the system GrayText colour, no opacity.
-    CONN_DIM_ALPHA: Final[tuple] = (0.62, 0.62)
+    # (dark taskbar: #FFFFFF at C5 = 0.77; light taskbar: #000000 at 9E = 0.62). High Contrast uses the
+    # system GrayText colour, no opacity.
+    CONN_DIM_ALPHA: Final[tuple] = (0.77, 0.62)
 
     # --- Side (LEFT/RIGHT) taskbar compact readout (the "fits" ladder T1-T5) ---
     # Tighter than ARROW_NUMBER_GAP / VALUE_UNIT_GAP: on a 48 px bar (44 px inside the margins) the

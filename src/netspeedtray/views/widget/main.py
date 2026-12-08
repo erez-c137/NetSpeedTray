@@ -1777,7 +1777,8 @@ class NetworkSpeedWidget(QWidget):
             return None
 
     def _on_connection_state_changed(self, state) -> None:
-        """A new state: repaint (the mark), refresh the accessible name, and an open hover card's row."""
+        """A new state: repaint (the mark), refresh the accessible name, and an open hover card's row. A
+        card opened for a problem alone closes when the problem clears - never a lone "Router: OK"."""
         try:
             self.update()
         except Exception:
@@ -1786,41 +1787,28 @@ class NetworkSpeedWidget(QWidget):
         card = getattr(self, "_hover_card", None)
         if card is not None and hasattr(card, "set_connection_row"):
             try:
-                card.set_connection_row(self._hover_conn_row(card_open=True))
+                row = self._hover_conn_row(card_open=True)
+                only = getattr(card, "connection_only", None)
+                if callable(only) and only() and (row is None or not row.problem):
+                    self._hide_usage_hover_card()
+                    return
+                card.set_connection_row(row)
             except Exception as e:
                 self.logger.debug("hover card connection row not refreshed: %s", e)
 
-    def _speed_texts(self) -> Tuple[str, str]:
-        """(upload, download) as the widget formats them, "1.4 Mbps" - for the accessible name."""
-        from netspeedtray.utils.helpers import format_speed
-        d = constants.config.defaults
-        units = constants.network.units
-        out = []
-        for mbps in (self.upload_speed, self.download_speed):
-            b = float(mbps or 0.0) * units.MEGA_DIVISOR / units.BITS_PER_BYTE
-            out.append(format_speed(
-                b, self.i18n,
-                force_mega_unit=self.config.get("speed_display_mode", d.DEFAULT_SPEED_DISPLAY_MODE) == "always_mbps",
-                decimal_places=int(self.config.get("decimal_places", d.DEFAULT_DECIMAL_PLACES)),
-                unit_type=str(self.config.get("unit_type", d.DEFAULT_UNIT_TYPE)),
-                short_labels=bool(self.config.get("short_unit_labels", d.DEFAULT_SHORT_UNIT_LABELS))))
-        return out[0], out[1]
-
     def _sync_conn_accessible_name(self) -> None:
-        """"{state}. Upload {up}, download {down}." while a problem holds, else Qt's default (""). Set
-        only when the state (or whether the widget may say it) changes - never per tick: Narrator would
-        re-read a name that changes every second."""
+        """The state ("Can't reach your router") while a problem holds, else Qt's default (""). Set only
+        when the state (or whether the widget may say it) changes - never per tick, and never with the
+        speeds in it: Narrator re-reads a name that changes."""
         try:
-            from netspeedtray.views.widget.conn_state_ui import PROBLEM_KINDS, shows_state
+            from netspeedtray.views.widget.conn_state_ui import PROBLEM_KINDS, accessible_name, shows_state
             state = self._conn_state()
             kind = state.kind if state is not None else None
-            key = (kind, kind in PROBLEM_KINDS and shows_state(self.config), getattr(state, "evidence", None))
+            key = (kind, kind in PROBLEM_KINDS and shows_state(self.config))
             if key == getattr(self, "_conn_a11y_key", None):
                 return
             self._conn_a11y_key = key
-            from netspeedtray.views.widget.conn_state_ui import accessible_name
-            up, down = self._speed_texts()
-            self.setAccessibleName(accessible_name(state, self.config, self.i18n, up, down))
+            self.setAccessibleName(accessible_name(state, self.config, self.i18n))
         except Exception as e:
             self.logger.debug("accessible name not updated: %s", e)
 
