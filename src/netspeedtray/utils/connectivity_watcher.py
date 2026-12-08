@@ -78,6 +78,8 @@ class ConnectivityWatcher:
     """``read()`` once per stats tick; unchanged ticks return the cached verdict without calling
     Windows. Re-enabling after ``close()`` starts fresh."""
 
+    _subscribe_warned = False   # the failed subscription is logged at WARNING once per process
+
     def __init__(self, *, reader=None, subscribe=None, stand_down_reader=None, clock=None):
         self._reader = reader or read_internet_profile
         self._subscribe = subscribe or _subscribe_network_changes
@@ -106,7 +108,14 @@ class ConnectivityWatcher:
             try:
                 self._unsubscribe = self._subscribe(self._on_network_changed)
             except Exception as e:
-                logger.debug("Network change notifications unavailable: %s", e)
+                # Without it Windows' verdict is never read (see the None below): say so once, loudly
+                # enough to be in a user's log (2.3: a wrong-apartment worker hid this at debug).
+                if not ConnectivityWatcher._subscribe_warned:
+                    ConnectivityWatcher._subscribe_warned = True
+                    logger.warning("Network change notifications unavailable; Windows' connectivity "
+                                   "verdict will not be read: %s", e)
+                else:
+                    logger.debug("Network change notifications unavailable: %s", e)
         if self._unsubscribe is None:
             # No subscription (not Windows, or WinRT unavailable): without change notifications a
             # verdict could outlive the network it was read on, so report none; the subscription is

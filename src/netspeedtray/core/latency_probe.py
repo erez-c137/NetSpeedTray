@@ -974,7 +974,8 @@ class LatencyProbe(QThread):
         # which inits COM on its own thread for the same reason. (pythoncom alone is ~0.5 MB; wmi and
         # win32com.client are only imported if the fallback ever runs.)
         try:
-            import pythoncom
+            from netspeedtray.utils.com_utils import import_pythoncom
+            pythoncom = import_pythoncom(multithreaded=False)
             pythoncom.CoInitialize()
         except Exception:
             pythoncom = None
