@@ -131,22 +131,24 @@ def subtract_spans(spans, holes) -> Tuple[Tuple[float, float], ...]:
     """``spans`` (sorted, disjoint (start, end) pairs) minus every ``holes`` interval."""
     out: List[Tuple[float, float]] = []
     cuts = sorted((float(a), float(b)) for a, b in holes if float(b) > float(a))
+    cut = 0
     for s, e in spans:
-        parts = [(float(s), float(e))]
-        for a, b in cuts:
-            nxt = []
-            for ps, pe in parts:
-                if b <= ps or a >= pe:
-                    nxt.append((ps, pe))
-                    continue
-                if a > ps:
-                    nxt.append((ps, a))
-                if b < pe:
-                    nxt.append((b, pe))
-            parts = nxt
-            if not parts:
+        start, end = float(s), float(e)
+        while cut < len(cuts) and cuts[cut][1] <= start:
+            cut += 1
+        while cut < len(cuts):
+            a, b = cuts[cut]
+            if a >= end:
                 break
-        out.extend(parts)
+            if a > start:
+                out.append((start, a))
+            start = max(start, b)
+            if start >= end:
+                # This cut can still cover the start of the next session.
+                break
+            cut += 1
+        if start < end:
+            out.append((start, end))
     return tuple(out)
 
 
@@ -1503,15 +1505,25 @@ class V8HistoryReader(_ReaderBase):
                 holes.append((int(ts) - int(dt_ms or 0) / 1000.0, float(ts)))
             for k in (1, 2):
                 bucket = self._BUCKET_SECONDS[k]
-                cur.execute(f"SELECT DISTINCT n.ts FROM {self._NET[k]} n WHERE n.ts >= ? AND n.ts <= ? "
-                            f"AND (n.flags & {S8.FLAG_GAP}) != 0{bounds[k][0]}",
-                            (st - bucket, et + hour_s, *bounds[k][1]))
-                for (ts,) in cur.fetchall():
-                    prev = cur.execute(
-                        f"SELECT MAX(e) FROM (SELECT MAX(n.ts) + {minute_s} AS e FROM {S8.NET_MINUTE} n "
-                        f"WHERE n.ts < ?{bounds[1][0]} UNION ALL SELECT MAX(n.ts) + {hour_s} "
-                        f"FROM {S8.NET_HOUR} n WHERE n.ts < ?{bounds[2][0]})",
-                        (ts, *bounds[1][1], ts, *bounds[2][1])).fetchone()[0]
+                # The timestamp lookups use the tier keys. Keep them inside one statement per
+                # tier, even when years of history contain thousands of wake-ups.
+                cur.execute(f"""
+                    WITH flagged AS (
+                        SELECT DISTINCT n.ts FROM {self._NET[k]} n WHERE n.ts >= ? AND n.ts <= ?
+                        AND (n.flags & {S8.FLAG_GAP}) != 0{bounds[k][0]}
+                    )
+                    SELECT flagged.ts, (
+                        SELECT MAX(e) FROM (
+                            SELECT MAX(n.ts) + {minute_s} AS e FROM {S8.NET_MINUTE} n
+                            WHERE n.ts < flagged.ts{bounds[1][0]}
+                            UNION ALL
+                            SELECT MAX(n.ts) + {hour_s} FROM {S8.NET_HOUR} n
+                            WHERE n.ts < flagged.ts{bounds[2][0]}
+                        )
+                    )
+                    FROM flagged
+                """, (st - bucket, et + hour_s, *bounds[k][1], *bounds[1][1], *bounds[2][1]))
+                for ts, prev in cur.fetchall():
                     begin = min(float(prev), float(ts)) if prev is not None else float(st)
                     holes.append((begin, float(ts)))
             return holes
