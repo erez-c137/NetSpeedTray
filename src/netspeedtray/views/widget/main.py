@@ -60,7 +60,8 @@ _CPU_BAR_MODES = ("cpu_only", "combined", "side_by_side", "cycle")
 _GPU_BAR_MODES = ("gpu_only", "combined", "side_by_side", "cycle")
 
 
-def _feed_connection_state(widget: Any, sample: Any, now: float, runs: Any, ws: Any) -> None:
+def _feed_connection_state(widget: Any, sample: Any, now: float, runs: Any, ws: Any,
+                           now_dt: Any = None) -> None:
     """_on_latency, after the sample is persisted: the connection state reads it (with the lost-run
     counter just stepped), and while the state is Windows' "no internet" / "limited" one row of that
     lane is written per probe cycle (design §1.3) - its own metric, never a loss series or a drop.
@@ -82,7 +83,7 @@ def _feed_connection_state(widget: Any, sample: Any, now: float, runs: Any, ws: 
             ConnKind.WINDOWS_LIMITED: conn.STAT_WINDOWS_LIMITED}.get(cs.state.kind)
     if stat is not None:
         try:
-            ws.add_hardware_stat(stat, 1.0)
+            ws.add_hardware_stat(stat, 1.0, now=now_dt)
         except Exception:
             pass
 
@@ -969,7 +970,20 @@ class NetworkSpeedWidget(QWidget):
         self.latency_link_lost = bool(getattr(sample, "gw_link_lost", False))
         ws = getattr(self, "widget_state", None)
         from netspeedtray.core.connection_state import LostRuns, wall_now
-        now = wall_now()
+        # ONE timestamp for this cycle: every row below, the lost-run counter and the connection
+        # state - a row and the state's drop can never straddle a second boundary.
+        ts = int(wall_now())
+        now_dt = datetime.fromtimestamp(ts)
+        # A hop that was not measured this cycle (None: nothing sent - no route - or the gateway
+        # changed mid-cycle) writes NO row: a gap reads "not checked", never healthy.
+        gw_loss = sample.gw_loss_to_record
+        anchor_loss = sample.anchor_loss_to_record
+        # Lost checks in a row, per hop (F7), stepped BEFORE (and apart from) the persistence below,
+        # so a failing write can never leave the counter the connection state reads unstepped. The
+        # count is LostRuns (core/connection_state): the history's own raw-tier rule - a cycle not
+        # measured neither extends nor ends the run, no row for the history's gap does end it - and
+        # the SAME object the connection state reads, so the live state and the drop count agree. It
+        # lives in memory: after a restart it starts again at 1 (the app-off gap splits runs anyway).
         runs = getattr(self, "_latency_lost_runs", None)
         if not isinstance(runs, LostRuns):
             runs = LostRuns()
@@ -977,39 +991,32 @@ class NetworkSpeedWidget(QWidget):
                 self._latency_lost_runs = runs
             except Exception:
                 runs = None
+        run_len = {}
+        if runs is not None:
+            for stat, loss in ((lat.STAT_GW_TIMEOUT, gw_loss), (lat.STAT_ANCHOR_TIMEOUT, anchor_loss)):
+                run_len[stat] = runs.step(stat, loss, ts)
         if ws is not None:
             try:
                 if sample.gw_ms is not None:
-                    ws.add_hardware_stat("latency_gw", float(sample.gw_ms))
+                    ws.add_hardware_stat("latency_gw", float(sample.gw_ms), now=now_dt)
                 if sample.anchor_ms is not None:
-                    ws.add_hardware_stat("latency_anchor", float(sample.anchor_ms))
+                    ws.add_hardware_stat("latency_anchor", float(sample.anchor_ms), now=now_dt)
                 # The loss series: lost / sent of this cycle's burst (0, .25, .5, .75, 1). Old 0/1 rows
                 # (one echo per cycle) mean the same thing - the share of that cycle's probes lost - so
                 # every reader (rollup AVG, outage_summary's >= 0.5, the exporter) takes both unchanged.
-                # A hop that was not measured this cycle (None: nothing sent - no route - or the
-                # gateway changed mid-cycle) writes NO row: a gap reads "not checked", never healthy.
-                gw_loss = sample.gw_loss_to_record
                 if gw_loss is not None:
-                    ws.add_hardware_stat(lat.STAT_GW_TIMEOUT, float(gw_loss))
-                anchor_loss = sample.anchor_loss_to_record
+                    ws.add_hardware_stat(lat.STAT_GW_TIMEOUT, float(gw_loss), now=now_dt)
                 if anchor_loss is not None:
-                    ws.add_hardware_stat(lat.STAT_ANCHOR_TIMEOUT, float(anchor_loss))
-                # Lost checks in a row, per hop (F7): only while > 0, so the rollups' MAX keeps the
-                # longest run of each minute / hour. The count is LostRuns (core/connection_state):
-                # the history's own raw-tier rule - a cycle not measured neither extends nor ends the
-                # run, no row for OUTAGE_GAP_SLACK_SEC does end it - and the SAME object the
-                # connection state reads, so the live state and the drop count agree. It lives in
-                # memory: after a restart it starts again at 1 (the app-off gap splits runs anyway).
+                    ws.add_hardware_stat(lat.STAT_ANCHOR_TIMEOUT, float(anchor_loss), now=now_dt)
+                # The run, beside its loss row, only while > 0: the rollups' MAX keeps the longest
+                # run of each minute / hour.
                 for stat, loss in ((lat.STAT_GW_TIMEOUT, gw_loss), (lat.STAT_ANCHOR_TIMEOUT, anchor_loss)):
-                    n = runs.step(stat, loss, now) if runs is not None else 0
+                    n = run_len.get(stat, 0)
                     if loss is not None and n:
-                        ws.add_hardware_stat(lat.LOST_RUN_FOR[stat], float(n))
+                        ws.add_hardware_stat(lat.LOST_RUN_FOR[stat], float(n), now=now_dt)
             except Exception:
                 pass
-        elif runs is not None:
-            runs.step(lat.STAT_GW_TIMEOUT, sample.gw_loss_to_record, now)
-            runs.step(lat.STAT_ANCHOR_TIMEOUT, sample.anchor_loss_to_record, now)
-        _feed_connection_state(self, sample, now, runs, ws)
+        _feed_connection_state(self, sample, ts, runs, ws, now_dt)
 
     def _log_connection_state(self, state) -> None:
         """One log line per change of kind or of Windows' level - never per cycle, no addresses."""

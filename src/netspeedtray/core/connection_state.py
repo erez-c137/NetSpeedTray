@@ -107,6 +107,13 @@ def wall_now() -> float:
     return time.time()
 
 
+def _gap_sec() -> int:
+    """outage_summary's split: the next row starts more than the last row's span + the gap slack
+    after it (``t - prev > span + max_gap``; a raw row's span is RAW_ROW_SPAN_SEC)."""
+    return (constants.network.connection.RAW_ROW_SPAN_SEC
+            + constants.network.latency.OUTAGE_GAP_SLACK_SEC)
+
+
 @dataclass
 class _Run:
     count: int = 0                       # lost cycles in a row (the lost-run metric's value)
@@ -122,7 +129,8 @@ class LostRuns:
     The rule is the history's raw-tier rule (``summaries._loss_runs`` with ``monitor_outages``'
     constants): a measured cycle with loss >= OUTAGE_LOST_FRACTION extends the run, a measured cycle
     below it ends it, and a cycle with NO row (not measured) neither extends nor ends it - unless no
-    row came for longer than OUTAGE_GAP_SLACK_SEC, where the history splits the run too. (Until 2.3 a
+    row came for longer than RAW_ROW_SPAN_SEC + OUTAGE_GAP_SLACK_SEC (31 s), where the history splits
+    the run too. (Until 2.3 a
     not-measured cycle ended the in-memory run while the raw tier's reading carried it on, so "lost,
     not measured, lost" was a drop raw and not at the minute tier.) Timestamps are whole epoch seconds,
     as the rows are stored."""
@@ -148,7 +156,7 @@ class LostRuns:
             return r.count
         t = int(ts)
         lat = constants.network.latency
-        if r.last_row_ts is not None and t - r.last_row_ts > lat.OUTAGE_GAP_SLACK_SEC:
+        if r.last_row_ts is not None and t - r.last_row_ts > _gap_sec():
             r.count = 0   # nothing recorded for too long: the history splits here
         r.last_row_ts = t
         if float(loss) >= lat.OUTAGE_LOST_FRACTION:
@@ -165,7 +173,7 @@ class LostRuns:
         whatever it holds, starts a new one)."""
         r = self._runs.get(stat)
         return (r is None or r.last_row_ts is None
-                or int(now) - r.last_row_ts > constants.network.latency.OUTAGE_GAP_SLACK_SEC)
+                or int(now) - r.last_row_ts > _gap_sec())
 
     def reset(self) -> None:
         self._runs.clear()
@@ -213,6 +221,8 @@ class ConnectionState(QObject):
         self._win_since_mono = 0.0
         self._win_since_wall = 0.0
         self._internet_keys: Set[str] = set()         # networks Windows said InternetAccess on
+        self._win_failed_since: Optional[float] = None  # monotonic: reads failing since (None = ok)
+        self._link_up_cycles = 0
         self._state = ConnState(ConnKind.NOT_CHECKED, self._clock())
         if self._enabled:
             self._begin_starting()
@@ -254,7 +264,10 @@ class ConnectionState(QObject):
         self.note_start()
 
     def note_network_change(self) -> None:
-        """A new primary route (the probe re-resolves its gateway)."""
+        """A new primary route (the probe re-resolves its gateway). A Windows verdict kept only across
+        failed reads belongs to the old network: dropped."""
+        if self._win_failed_since is not None:
+            self._clear_windows()
         self.note_start()
 
     def on_sample(self, sample, ts: Optional[float] = None, runs: Optional[LostRuns] = None) -> None:
@@ -283,6 +296,8 @@ class ConnectionState(QObject):
         # Disconnected: the adapter has no link for OUTAGE_MIN_CYCLES cycles in a row, counted
         # outside the wake-up quiet window (reconnecting after sleep is not "disconnected").
         link_down = bool(getattr(sample, "link_down", False))
+        if link_down:
+            self._link_up_cycles = 0
         if link_down and not quiet:
             if self._link_down_cycles == 0:
                 self._link_down_since = now
@@ -291,8 +306,15 @@ class ConnectionState(QObject):
                 self._disconnected = True
         elif not link_down:
             self._link_down_cycles = 0
-            if self._disconnected and (self._router_answered(sample) or self._router_silent(sample)):
-                self._disconnected = False   # link back and the router replies (or can't be asked)
+            self._link_up_cycles += 1
+            no_route = not sample.gw_sent and not sample.gw_excluded
+            if self._disconnected and (
+                    self._router_answered(sample) or self._router_silent(sample)
+                    or (no_route and self._link_up_cycles >= constants.network.latency.OUTAGE_MIN_CYCLES)):
+                # Link back and the router replies, or can't be asked - or the link has been back
+                # for OUTAGE_MIN_CYCLES with no default route at all (no router to wait for): then
+                # "can't check" says what is known, never a disconnect that cannot end.
+                self._disconnected = False
         self._update_outage(now)
         self._evaluate(now)
 
@@ -318,10 +340,21 @@ class ConnectionState(QObject):
             if cls != self._win_class or key != self._win_key:
                 self._win_class, self._win_key = cls, key
                 self._win_since_mono, self._win_since_wall = now_m, self._clock()
+            self._win_failed_since = None
+            self._verdict = verdict
         else:
-            self._win_class = self._win_key = None
-        self._verdict = verdict
+            # A failed read (the watcher returns None) keeps the last verdict - and its hold - for
+            # WINDOWS_STALE_SEC: one transient failure must not restart the 10 s hold and flap the
+            # state. Longer, or a network change, and the verdict is gone.
+            if self._win_failed_since is None:
+                self._win_failed_since = now_m
+            if now_m - self._win_failed_since > constants.network.connection.WINDOWS_STALE_SEC:
+                self._clear_windows()
         self._evaluate()
+
+    def _clear_windows(self) -> None:
+        self._verdict = None
+        self._win_class = self._win_key = None
 
     def tick(self) -> None:
         """Time passes (the stats tick): holds, the starting cap and run expiry are re-checked."""
@@ -331,6 +364,12 @@ class ConnectionState(QObject):
 
     # --- internals ----------------------------------------------------------------------------------
     def _begin_starting(self) -> None:
+        """Start / resume / network change: "starting" until a measured cycle - but never over an
+        outage or a disconnect in progress. A lost route fires a primary-route change; starting there
+        read "router lost -> starting -> router lost", which a notifier would take for a restore and
+        a new drop. The drop's own rows (or their absence past the gap slack) end it instead."""
+        if self._state.kind in OUTAGE_KINDS and self._enabled:
+            return
         self._starting_since = self._mono()
         self._link_down_cycles = 0
 
@@ -344,8 +383,9 @@ class ConnectionState(QObject):
         self._link_down_cycles = 0
         self._link_down_since = None
         self._disconnected = False
-        self._verdict = None
-        self._win_class = self._win_key = None
+        self._link_up_cycles = 0
+        self._clear_windows()
+        self._win_failed_since = None
 
     @staticmethod
     def _router_answered(sample) -> bool:
@@ -366,7 +406,8 @@ class ConnectionState(QObject):
 
     def _update_outage(self, now: float) -> None:
         """monitor_outages' clustering, live: qualifying runs of different hops that overlap - or one
-        starting within OUTAGE_HOP_JOIN_SEC of the other's last lost row - are one outage."""
+        starting within RAW_ROW_SPAN_SEC + OUTAGE_HOP_JOIN_SEC of the other's last lost row - are one
+        outage."""
         lat = constants.network.latency
         stats = _hop_stats()
         active = {hop: self._runs.run(stats[hop]) for hop in (HOP_GATEWAY, HOP_ANCHOR)
@@ -387,12 +428,16 @@ class ConnectionState(QObject):
         for hop, run in active.items():
             o.start = min(o.start, run.start_ts)
             o.last_bad = max(o.last_bad, run.last_bad_ts)
-            o.reach[hop] = max(o.reach.get(hop, 0.0), run.last_bad_ts + lat.OUTAGE_HOP_JOIN_SEC)
+            # outage_summary's reach: the run's last row + its span + the hop-join slack (11 s raw).
+            reach = run.last_bad_ts + constants.network.connection.RAW_ROW_SPAN_SEC + lat.OUTAGE_HOP_JOIN_SEC
+            o.reach[hop] = max(o.reach.get(hop, 0.0), reach)
 
     def _router_fresh_good(self, now: float) -> bool:
         s = self._sample
         stat = _hop_stats()[HOP_GATEWAY]
-        return (s is not None and not self._runs.expired(stat, now)
+        # A cycle with no default route at all is not "router OK", however fresh its last row.
+        no_route = s is not None and not s.gw_sent and not s.gw_excluded
+        return (s is not None and not no_route and not self._runs.expired(stat, now)
                 and self._runs.count(stat) < constants.network.latency.OUTAGE_MIN_CYCLES)
 
     def _anchor_fresh_good(self, now: float) -> bool:
@@ -426,6 +471,10 @@ class ConnectionState(QObject):
             return None
         s = self._sample
         router_ok = self._router_fresh_good(now)
+        # The design (§1.1) says "router answering". This ALSO allows a router that has never answered
+        # ping since the network changed (F6 "can't check"): the S6 decision table's last row - Windows'
+        # verdict is then the only signal there is. A router that WAS answering and stopped is a
+        # drop of ours (router lost / disconnected), which outranks Windows anyway.
         if not (router_ok or (s is not None and self._router_silent(s))):
             return None   # no router evidence: Windows adds nothing (its verdict needs ours)
         if v.stand_down or self._win_class == "no_profile":

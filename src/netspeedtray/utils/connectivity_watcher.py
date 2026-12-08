@@ -10,8 +10,14 @@ nothing on the network: it is NLM's cached state (S6, pktmon-verified).
 
 Re-read on a NetworkStatusChanged notification and at least every WINDOWS_REFRESH_SEC (~1.5 ms a
 read). Callbacks only set an Event; every WinRT call, the subscription and its teardown run on the
-owning worker, and WinRT is only called while that subscription - which holds this thread's WinRT
-apartment - is live. ``close`` must run on that thread.
+owning worker, and WinRT is only called once that subscription is live. ``close`` must run on that
+thread.
+
+Process invariant (shared with NetworkIdentityMonitor): pywinrt caches activation factories for the
+whole process, and the cache goes stale once every COM apartment in the process has been torn down -
+the next WinRT call then crashes with an access violation. So some other apartment must stay alive
+for the process lifetime: in the app that is Qt's main-thread STA; under pytest the session fixture
+``_process_com_apartment`` (tests/conftest.py) holds one.
 """
 import logging
 import sys
@@ -102,10 +108,10 @@ class ConnectivityWatcher:
             except Exception as e:
                 logger.debug("Network change notifications unavailable: %s", e)
         if self._unsubscribe is None:
-            # No subscription = no apartment of ours on this thread (init_apartment failed, e.g. an
-            # STA thread, or not Windows): never call WinRT then - a WinRT object used outside the
-            # apartment that made it can crash the process. No verdict; the subscription is retried
-            # at the safety interval.
+            # No subscription (not Windows, or WinRT unavailable): without change notifications a
+            # verdict could outlive the network it was read on, so report none; the subscription is
+            # retried at the safety interval. (This gate is not what keeps WinRT from crashing -
+            # that is the process-wide apartment invariant in the module docstring.)
             self._verdict = None
             return None
         dirty = self._dirty.is_set()

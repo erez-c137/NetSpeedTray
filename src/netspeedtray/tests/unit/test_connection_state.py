@@ -171,12 +171,22 @@ def test_lost_unmeasured_lost_is_one_run(clock):
     assert runs.step(stat, 1.0, T0 + 6) == 2
 
 
-def test_a_gap_longer_than_the_history_slack_splits_the_run():
-    runs = CS.LostRuns()
+def test_a_gap_splits_the_run_exactly_where_the_history_does():
+    """outage_summary splits when ``t - prev > span + OUTAGE_GAP_SLACK_SEC`` with a raw row's span of
+    1 s: 31 s still continues the run, 32 s splits it."""
+    gap = CONN.RAW_ROW_SPAN_SEC + LAT.OUTAGE_GAP_SLACK_SEC
     stat = LAT.STAT_GW_TIMEOUT
+    runs = CS.LostRuns()
     runs.step(stat, 1.0, T0)
-    assert runs.step(stat, 1.0, T0 + LAT.OUTAGE_GAP_SLACK_SEC + 1) == 1
-    assert runs.step(stat, 1.0, T0 + LAT.OUTAGE_GAP_SLACK_SEC + 4) == 2
+    assert runs.step(stat, 1.0, T0 + gap) == 2
+    runs = CS.LostRuns()
+    runs.step(stat, 1.0, T0)
+    assert runs.step(stat, 1.0, T0 + gap + 1) == 1
+
+
+def test_the_raw_row_span_is_the_readers():
+    from netspeedtray.core.db import history_reader
+    assert CONN.RAW_ROW_SPAN_SEC == history_reader._LOSS_NATIVE_SPANS[0] == history_reader._LOSS_NATIVE_SPANS_V8[0]
 
 
 def test_a_drop_with_no_rows_for_longer_than_the_slack_is_over(clock):
@@ -210,7 +220,8 @@ def test_no_internet_lost_without_the_internet_check(clock):
 def test_disconnected_needs_two_cycles_and_leaves_on_link_and_reply(clock):
     cs = make(clock)
     feed(cs, clock, good())
-    assert feed(cs, clock, no_route(link_down=True)).kind == K.OK
+    st = feed(cs, clock, no_route(link_down=True))
+    assert st.kind == K.CANT_CHECK, "one cycle: not disconnected yet - and no route is not 'router OK'"
     assert feed(cs, clock, no_route(link_down=True)).kind == K.DISCONNECTED
     assert feed(cs, clock, no_route()).kind == K.DISCONNECTED, "link back, no reply yet"
     assert feed(cs, clock, good()).kind == K.OK
@@ -463,3 +474,118 @@ def test_the_probe_reports_link_down_and_the_quiet_window(monkeypatch):
     net.advance(3)
     p.invalidate_gateway()
     assert p._probe_cycle().link_down
+
+
+# --- review fixes (PR #671) ----------------------------------------------------------------------------
+
+def test_a_network_change_never_interrupts_an_outage(clock):
+    """A lost route fires a primary-route change: "router lost -> starting -> router lost" would read
+    to a notifier as a restore and a new drop. The outage carries on, same since_ts."""
+    cs = make(clock)
+    feed(cs, clock, good(), lost(), lost())
+    before = cs.state
+    assert before.kind == K.ROUTER_LOST
+    cs.note_network_change()
+    cs.note_resume()
+    assert cs.state.kind == K.ROUTER_LOST and cs.state.since_ts == before.since_ts
+    feed(cs, clock, lost())
+    kinds = [s.kind for s in cs.seen]
+    assert K.STARTING not in kinds[kinds.index(K.ROUTER_LOST):]
+
+
+def test_a_network_change_keeps_a_disconnect(clock):
+    cs = make(clock)
+    feed(cs, clock, good(), no_route(link_down=True), no_route(link_down=True))
+    assert cs.state.kind == K.DISCONNECTED
+    cs.note_network_change()
+    assert cs.state.kind == K.DISCONNECTED
+    assert feed(cs, clock, good()).kind == K.OK
+
+
+def test_one_failed_windows_read_keeps_the_hold(clock):
+    """A transient failed read (None) must not restart the 10 s hold and flap the state."""
+    cs = make(clock)
+    windows(cs, clock, CONN.WINDOWS_LEVEL_INTERNET)
+    _ok_router(cs, clock)
+    windows(cs, clock, CONN.WINDOWS_LEVEL_LOCAL, seconds=7)
+    cs.on_windows(None)
+    clock.t += 1
+    cs.on_windows(None)
+    assert cs.state.kind == K.OK
+    st = windows(cs, clock, CONN.WINDOWS_LEVEL_LOCAL, seconds=3)
+    assert st.kind == K.WINDOWS_NO_INTERNET, "the hold ran on across the failed reads"
+    cs.on_windows(None)
+    assert cs.state.kind == K.WINDOWS_NO_INTERNET, "one failed read does not end it either"
+
+
+def test_failed_windows_reads_drop_the_verdict_after_the_stale_limit(clock):
+    cs = make(clock)
+    windows(cs, clock, CONN.WINDOWS_LEVEL_INTERNET)
+    _ok_router(cs, clock)
+    assert windows(cs, clock, CONN.WINDOWS_LEVEL_LOCAL, seconds=11).kind == K.WINDOWS_NO_INTERNET
+    t_end = clock.t + CONN.WINDOWS_STALE_SEC + 2
+    while clock.t < t_end:
+        feed(cs, clock, good(), every=1.0)
+        cs.on_windows(None)
+    assert cs.state.kind == K.OK and cs.state.windows_level is None
+
+
+def test_a_failed_read_then_a_network_change_drops_the_old_networks_verdict(clock):
+    cs = make(clock)
+    windows(cs, clock, CONN.WINDOWS_LEVEL_INTERNET)
+    _ok_router(cs, clock)
+    windows(cs, clock, CONN.WINDOWS_LEVEL_LOCAL, seconds=11)
+    cs.on_windows(None)
+    cs.note_network_change()
+    assert cs.state.windows_level is None
+
+
+def test_disconnected_ends_when_the_link_is_back_on_a_network_without_a_router(clock):
+    """No default gateway once the link is back (PPP-style on-link default, a bare switch): no
+    router will ever reply, so after OUTAGE_MIN_CYCLES of link it says "can't check", not
+    "disconnected" for good."""
+    cs = make(clock)
+    feed(cs, clock, good(), no_route(link_down=True), no_route(link_down=True))
+    assert cs.state.kind == K.DISCONNECTED
+    assert feed(cs, clock, no_route()).kind == K.DISCONNECTED
+    st = feed(cs, clock, no_route())
+    assert st.kind == K.CANT_CHECK and CS.EV_NO_ROUTE in st.evidence
+
+
+def test_a_failing_write_never_leaves_the_state_behind(clock, monkeypatch):
+    """_on_latency steps the lost-run counter before (and apart from) persistence: a raising
+    add_hardware_stat must not leave it unstepped while the state still reads it."""
+    import types
+    from netspeedtray.core.latency_probe import LatencyLossWindows
+    from netspeedtray.views.widget.main import NetworkSpeedWidget
+    monkeypatch.setattr(CS, "wall_now", clock)
+
+    def broken(*a, **k):
+        raise OSError("disk full")
+    cs = make(clock)
+    w = types.SimpleNamespace(_latency_loss_windows=LatencyLossWindows(), connection_state=cs,
+                              widget_state=types.SimpleNamespace(add_hardware_stat=broken))
+    for s in (good(), lost(), lost()):
+        NetworkSpeedWidget._on_latency(w, s)
+        clock.t += 3
+    assert cs.state.kind == K.ROUTER_LOST
+
+
+def test_rows_and_the_state_share_one_timestamp(clock, monkeypatch):
+    """Every row of a cycle and the state's drop carry the same whole second (review E)."""
+    import types
+    from netspeedtray.core.latency_probe import LatencyLossWindows
+    from netspeedtray.views.widget.main import NetworkSpeedWidget
+    clock.t = T0 + 0.999
+    monkeypatch.setattr(CS, "wall_now", clock)
+    rows = []
+    cs = make(clock)
+    w = types.SimpleNamespace(_latency_loss_windows=LatencyLossWindows(), connection_state=cs,
+                              widget_state=types.SimpleNamespace(
+                                  add_hardware_stat=lambda s, v, now=None, persist=True: rows.append((s, now))))
+    for s in (good(), lost(), lost()):
+        NetworkSpeedWidget._on_latency(w, s)
+        clock.t += 3
+    lost_rows = [int(now.timestamp()) for s, now in rows if s == LAT.STAT_GW_TIMEOUT][1:]
+    assert cs.state.drop == (float(lost_rows[0]), float(lost_rows[1]))
+    assert all(now is not None for _, now in rows)

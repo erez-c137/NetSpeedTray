@@ -191,7 +191,7 @@ def test_the_widget_persists_anchor_loss_but_no_gateway_loss_for_an_excluded_cyc
     lat = constants.network.latency
     stats = []
     w = types.SimpleNamespace(_latency_loss_windows=LatencyLossWindows(),
-                              widget_state=types.SimpleNamespace(add_hardware_stat=lambda k, v: stats.append((k, v))))
+                              widget_state=types.SimpleNamespace(add_hardware_stat=lambda k, v, now=None, persist=True: stats.append((k, v))))
     s = LP.LatencySample(gw_ms=None, anchor_ms=None, gw_timed_out=False, anchor_timed_out=True,
                          anchor_enabled=True, gw_sent=0, gw_lost=0, anchor_sent=4, anchor_lost=4,
                          gw_excluded=True)

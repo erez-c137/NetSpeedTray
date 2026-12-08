@@ -100,7 +100,7 @@ class _Clock:
         return self.t
 
 
-def _record(tmp_path, monkeypatch, age):
+def _record(tmp_path, monkeypatch, age, events=None):
     """Write ALL_EVENTS, ending about ``age`` seconds before NOW; return (state drops, history
     drops, rows per tier)."""
     path = tmp_path / f"speed_history_{age}.db"
@@ -117,16 +117,18 @@ def _record(tmp_path, monkeypatch, age):
     monkeypatch.setattr(CS, "wall_now", clock)   # the timestamp _on_latency stamps rows + state with
 
     def add(stat, value, now=None, persist=True):
-        w.add_hw_sample(int(clock.t), stat, value)
+        # The timestamp _on_latency hands every row - the one it also gives the state (review E).
+        w.add_hw_sample(int(now.timestamp()), stat, value)
 
     cs = CS.ConnectionState(enabled=True, public_enabled=True, host="1.1.1.1", clock=clock, mono=clock)
     widget = types.SimpleNamespace(_latency_loss_windows=LP.LatencyLossWindows(),
                                    widget_state=types.SimpleNamespace(add_hardware_stat=add),
                                    connection_state=cs)
+    events = ALL_EVENTS if events is None else events
     state_drops = {}
-    start = NOW - age - len(ALL_EVENTS) * SPACING   # the last event ends ``age`` before NOW
+    start = NOW - age - len(events) * SPACING   # the last event ends ``age`` before NOW
     first = start
-    for i, (name, cycles, _n) in enumerate(ALL_EVENTS):
+    for i, (name, cycles, _n) in enumerate(events):
         clock.t = float(start + i * SPACING)
         for step, sample in cycles:
             NetworkSpeedWidget._on_latency(widget, sample)
@@ -238,3 +240,35 @@ def test_the_windows_lane_is_written_only_while_the_state_holds(monkeypatch):
     rows.clear()
     assert run(public=True, level=1) == [], "our own internet check wins: no Windows lane"
     assert all(v == 1.0 for s, v in rows if s.startswith("conn_windows_"))
+
+
+# --- the thresholds, at the raw tier (review C) ---------------------------------------------------------
+# The minute / hour comparison above reads rows whose run value came from the same LostRuns the state
+# reads, so it cannot catch an off-by-one in LostRuns' own split or join. These events sit exactly on
+# outage_summary's thresholds - a run splits when the next row is more than RAW_ROW_SPAN_SEC (1) +
+# OUTAGE_GAP_SLACK_SEC (30) = 31 s later; another hop's run joins when it starts within 1 + 10 = 11 s
+# of the last lost row - and are compared to the second against the raw tier.
+
+ANCHOR_LOST = _sample("good", "lost")
+
+
+def _gap(seconds, drops):
+    return (f"lost, {seconds} s, lost", CLEAN + [(seconds, LOST), (CYCLE, LOST)] + CLEAN, drops)
+
+
+def _join(seconds, drops):
+    """Router + internet lost twice; the router answers 5 s later; an internet-only run starts
+    ``seconds`` after the last lost row."""
+    return (f"internet run {seconds} s after a router run",
+            CLEAN + [(CYCLE, LOST), (5, LOST), (seconds - 5, GOOD), (CYCLE, ANCHOR_LOST),
+                     (CYCLE, ANCHOR_LOST)] + CLEAN, drops)
+
+
+BOUNDARY_EVENTS = [_gap(30, 1), _gap(31, 1), _gap(32, 0), _join(10, 1), _join(11, 1), _join(12, 2)]
+
+
+def test_the_raw_tier_agrees_at_the_split_and_join_thresholds(tmp_path, monkeypatch):
+    state, history, tiers = _record(tmp_path, monkeypatch, TIERS["raw"], BOUNDARY_EVENTS)
+    assert tiers["hw_raw"] and not tiers["hw_minute"]
+    assert len(history) == sum(n for _, _, n in BOUNDARY_EVENTS), history
+    assert [(float(a), float(b)) for a, b in state] == history

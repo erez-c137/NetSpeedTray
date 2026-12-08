@@ -321,6 +321,15 @@ class ConnectionStateConstants:
     # measured cycle. It gives up after this long without one (no route, a silent router) and says
     # what it can (can't check / disconnected) - it never stays "starting" for good.
     STARTING_CAP_SEC: Final[float] = 90.0
+    # The span (seconds) the history's loss_history gives a RAW loss row (history_reader's
+    # _LOSS_NATIVE_SPANS[0]): outage_summary splits a run where the next row starts more than
+    # span + OUTAGE_GAP_SLACK_SEC after one, and reaches span + OUTAGE_HOP_JOIN_SEC past a run's last
+    # row to join the other hop's. The live state uses the same span, so it splits and joins where
+    # the history does (pinned by test_connection_state_agreement).
+    RAW_ROW_SPAN_SEC: Final[int] = 1
+    # A failed read of Windows' verdict keeps the last good one this long (the watcher re-reads every
+    # WINDOWS_REFRESH_SEC): one transient failure must not restart the WINDOWS_HOLD_SEC hold.
+    WINDOWS_STALE_SEC: Final[float] = 30.0
     # Windows' "no internet" / "limited" verdict must hold this long before the state uses it: a
     # reconnect passes through LocalAccess for ~6 s (S6 cases 5-6).
     WINDOWS_HOLD_SEC: Final[float] = 10.0
