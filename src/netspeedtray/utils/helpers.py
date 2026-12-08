@@ -949,3 +949,25 @@ def tr(i18n, key: str, default: str) -> str:
     if i18n is None:
         return default
     return str(getattr(i18n, key, default))
+
+
+def drop_time_label(last: datetime, now: datetime, language: Optional[str]) -> str:
+    """The "last" drop's time: HH:MM today, else the locale's numeric short date without the year
+    plus HH:MM ("10/11 16:48", "11.10 16:48") - an old drop must not read as this morning's. The
+    locale gives the day/month ORDER only: digits stay Western in every language, as every clock
+    and value does (helpers.fixed_digits) - formatted under QLocale "C", never "১১/১০"."""
+    import re
+    hm = last.strftime("%H:%M")
+    if last.date() == now.date():
+        return hm
+    fallback = constants.network.latency.OUTAGE_LAST_DATE_FALLBACK_FORMAT
+    try:
+        from PyQt6.QtCore import QDate, QLocale
+        fmt = QLocale(str(language or "en_US")).dateFormat(QLocale.FormatType.ShortFormat)
+        fmt = re.sub(r"^y+[^dMy]*|[^dMy]*y+", "", fmt).strip() or fallback
+        if "MMM" in fmt:   # a month NAME would be in C (English) - keep it numeric
+            fmt = fmt.replace("MMMM", "M").replace("MMM", "M")
+        day = QLocale.c().toString(QDate(last.year, last.month, last.day), fmt)
+    except Exception:
+        day = f"{last.month}/{last.day}"
+    return f"{day} {hm}"

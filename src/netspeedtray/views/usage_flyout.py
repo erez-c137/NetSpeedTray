@@ -110,7 +110,8 @@ class UsageFlyout(QWidget):
                  power: Optional[dict] = None,
                  parent: Optional[QWidget] = None, history_note: Optional[str] = None,
                  hardware: Optional[dict] = None, month_label: Optional[str] = None,
-                 pin_hint: Optional[str] = None) -> None:
+                 pin_hint: Optional[str] = None, connection: Optional[object] = None,
+                 on_internet_offer: Optional[object] = None) -> None:
         super().__init__(
             parent,
             Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
@@ -150,6 +151,17 @@ class UsageFlyout(QWidget):
         # The card carries any subset of {hardware, battery, gesture hint, usage rows, cap progress},
         # driven by the Settings toggles. Sections are divided only when more than one is shown.
         sections = 0
+
+        # --- Connection (2.3 C10), at the top: conn_state_ui.HoverRow, or None ---
+        self._on_internet_offer = on_internet_offer
+        self._conn_box: Optional[QWidget] = None
+        self._conn_sep: Optional[QFrame] = None
+        if connection is not None:
+            self._connection_section(body)
+            sections += 1
+            self._conn_sep = self._separator()
+            body.addWidget(self._conn_sep)
+            self.set_connection_row(connection, relayout=False)
 
         # --- Hardware the side taskbar has no room for (live while the card is open) ---
         self._hw_values: dict = {}
@@ -252,6 +264,89 @@ class UsageFlyout(QWidget):
             self._pin_hint_lbl.setWordWrap(True)
             self._pin_hint_lbl.setMaximumWidth(300)
             body.addWidget(self._pin_hint_lbl)
+        if self._conn_sep is not None and sections == 1:
+            self._conn_sep.setVisible(False)   # the connection row alone: nothing to divide it from
+
+    # ----------------------------------------------------------------- connection row (2.3 C10)
+
+    def _connection_section(self, body: QVBoxLayout) -> None:
+        """The connection row's widgets, built once; set_connection_row fills and shows them."""
+        box = QWidget()
+        box.setObjectName("connectionRow")
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(tokens.SPACE_S)
+        self._conn_label = self._label("", tokens.TYPE_BODY_STRONG, self._c["text_primary"])
+        self._conn_label.setWordWrap(True)
+        self._conn_label.setMaximumWidth(300)
+        self._conn_since = self._label("", tokens.TYPE_BODY, self._c["text_secondary"])
+        top.addWidget(self._conn_label, 1)
+        top.addWidget(self._conn_since, 0, Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(top)
+        self._conn_detail = self._label(
+            self._tr("CONN_STATE_WINDOWS_DETAIL",
+                     "Your router answers. Windows' own check can't reach the internet - it can take a few "
+                     "minutes to notice, and some networks block it. NetSpeedTray sends nothing for this."),
+            tokens.TYPE_CAPTION, self._c["text_secondary"])
+        self._conn_detail.setWordWrap(True)
+        self._conn_detail.setMaximumWidth(300)
+        lay.addWidget(self._conn_detail)
+        from netspeedtray.utils.components import NoticeLink
+        self._conn_offer = NoticeLink("", self._tr("INTERNET_CHECK_OFFER", "Also check your internet"),
+                                      self._internet_offer_clicked, surface=self._c["card_bg"])
+        self._conn_offer.setObjectName("hoverInternetOffer")
+        lay.addWidget(self._conn_offer)
+        self._conn_teach = self._label(
+            self._tr("CONN_STATE_TEACH", "Double-click for your connection history"),
+            tokens.TYPE_CAPTION, self._c["text_secondary"])
+        self._conn_teach.setWordWrap(True)
+        self._conn_teach.setMaximumWidth(300)
+        lay.addWidget(self._conn_teach)
+        body.addWidget(box)
+        self._conn_box = box
+
+    def _internet_offer_clicked(self) -> None:
+        cb = self._on_internet_offer
+        if callable(cb):
+            cb(self._conn_offer.button() if hasattr(self._conn_offer, "button") else self._conn_offer)
+
+    def connection_row(self) -> Optional[dict]:
+        """What the connection row shows now (tests): None without one."""
+        if self._conn_box is None or not self._conn_box.isVisibleTo(self):
+            return None
+        return {"text": self._conn_label.text(), "since": self._conn_since.text() or None,
+                "windows_detail": self._conn_detail.isVisibleTo(self),
+                "offer": self._conn_offer.isVisibleTo(self), "teach": self._conn_teach.isVisibleTo(self),
+                "problem": self._conn_label.property("problem") is True}
+
+    def set_connection_row(self, row, relayout: bool = True) -> None:
+        """Fill the connection row from a conn_state_ui.HoverRow (None hides it). A problem reads in
+        primary text with "since"; "Router: OK" and the other quiet lines in secondary text."""
+        if self._conn_box is None:
+            return
+        if row is None:
+            self._conn_box.setVisible(False)
+        else:
+            self._conn_box.setVisible(True)
+            self._conn_label.setText(row.text)
+            self._conn_label.setProperty("problem", bool(row.problem))
+            self._conn_label.setFont(su.font(tokens.TYPE_BODY_STRONG if row.problem else tokens.TYPE_BODY))
+            color = self._c["text_primary"] if row.problem else self._c["text_secondary"]
+            self._conn_label.setStyleSheet(f"color: {color}; background: transparent;")
+            self._conn_since.setText(row.since or "")
+            self._conn_since.setVisible(bool(row.since))
+            self._conn_detail.setVisible(bool(row.windows_detail))
+            self._conn_offer.setVisible(bool(row.offer))
+            self._conn_teach.setVisible(bool(row.teach))
+        if relayout and self.isVisible():
+            self.adjustSize()
+            try:
+                self._replace()
+            except Exception:
+                pass
 
     # ----------------------------------------------------------------- helpers
 

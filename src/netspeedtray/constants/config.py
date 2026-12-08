@@ -431,6 +431,12 @@ class ConfigConstants:
         "latency_enabled": True,
         "latency_public_enabled": False,
         "latency_public_host": "1.1.1.1",
+        # 2.3 C10: a small mark on the widget (in the upload arrow's place) while the connection is
+        # down or Windows reports no internet. Local and visual only. Needs latency_enabled.
+        "show_connection_state": True,
+        # The hover card's one-time "Double-click for your connection history" line has been shown
+        # (constants.network.connection.TEACH_LINE_ENABLED gates it until the history exists).
+        "conn_state_taught": False,
         # Pro-stats thresholds (0 = unset, so the related context line stays hidden). The advertised-plan
         # speeds drive "% of time below plan" in the network Stats-detail sheet; the throttle temp drives
         # "above N°C for X" so a thermal-throttling case is provable.
@@ -634,6 +640,8 @@ class ConfigConstants:
         "latency_enabled": {"type": bool, "default": True},
         "latency_public_enabled": {"type": bool, "default": False},
         "latency_public_host": {"type": str, "default": "1.1.1.1"},
+        "show_connection_state": {"type": bool, "default": True},
+        "conn_state_taught": {"type": bool, "default": False},
         "plan_down_mbps": {"type": (int, float), "default": 0, "min": 0, "max": 100000},
         "plan_up_mbps": {"type": (int, float), "default": 0, "min": 0, "max": 100000},
         "throttle_temp_c": {"type": (int, float), "default": 0, "min": 0, "max": 130},

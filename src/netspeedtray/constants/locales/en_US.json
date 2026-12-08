@@ -699,5 +699,20 @@
     "SUPPORT_PROMPT_RATE_BUTTON": "Rate it in the Store",
     "SUPPORT_PROMPT_STAR_BUTTON": "Star it on GitHub",
     "SUPPORT_PROMPT_SUPPORT_LINK": "Support the project",
-    "SUPPORT_PROMPT_DISMISS": "Dismiss"
+    "SUPPORT_PROMPT_DISMISS": "Dismiss",
+    "CONN_STATE_OK_ROUTER": "Router: OK",
+    "CONN_STATE_OK_BOTH": "Router and internet: OK",
+    "CONN_STATE_CHECKS_OFF": "Connection checks are off",
+    "CONN_STATE_RECONNECTING": "Reconnecting…",
+    "CONN_STATE_CANT_CHECK": "Can't check - your router doesn't answer pings",
+    "CONN_STATE_DISCONNECTED": "Disconnected",
+    "CONN_STATE_ROUTER_LOST": "Can't reach your router",
+    "CONN_STATE_INTERNET_LOST": "Router OK - internet not responding",
+    "CONN_STATE_WINDOWS_NO_INTERNET": "Windows reports no internet",
+    "CONN_STATE_WINDOWS_LIMITED": "Windows reports limited internet (sign-in may be needed)",
+    "CONN_STATE_WINDOWS_DETAIL": "Your router answers. Windows' own check can't reach the internet - it can take a few minutes to notice, and some networks block it. NetSpeedTray sends nothing for this.",
+    "CONN_STATE_SINCE": "since {time}",
+    "CONN_STATE_A11Y": "{state}. Upload {up}, download {down}.",
+    "CONN_STATE_TEACH": "Double-click for your connection history",
+    "CONN_STATE_WIDGET_LABEL": "Show connection problems on the widget"
 }

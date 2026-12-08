@@ -699,5 +699,20 @@
     "SUPPORT_PROMPT_RATE_BUTTON": "Store에서 평가하기",
     "SUPPORT_PROMPT_STAR_BUTTON": "GitHub에서 스타 누르기",
     "SUPPORT_PROMPT_SUPPORT_LINK": "프로젝트 후원",
-    "SUPPORT_PROMPT_DISMISS": "닫기"
+    "SUPPORT_PROMPT_DISMISS": "닫기",
+    "CONN_STATE_OK_ROUTER": "라우터: 정상",
+    "CONN_STATE_OK_BOTH": "라우터 및 인터넷: 정상",
+    "CONN_STATE_CHECKS_OFF": "연결 확인이 꺼져 있음",
+    "CONN_STATE_RECONNECTING": "다시 연결하는 중…",
+    "CONN_STATE_CANT_CHECK": "확인할 수 없음 - 라우터가 핑에 응답하지 않음",
+    "CONN_STATE_DISCONNECTED": "연결 끊김",
+    "CONN_STATE_ROUTER_LOST": "라우터에 연결할 수 없음",
+    "CONN_STATE_INTERNET_LOST": "라우터 정상 - 인터넷이 응답하지 않음",
+    "CONN_STATE_WINDOWS_NO_INTERNET": "Windows에서 인터넷 없음으로 보고함",
+    "CONN_STATE_WINDOWS_LIMITED": "Windows에서 제한된 인터넷으로 보고함(로그인이 필요할 수 있음)",
+    "CONN_STATE_WINDOWS_DETAIL": "라우터는 응답합니다. Windows 자체 확인이 인터넷에 연결하지 못합니다. 이를 알아차리는 데 몇 분이 걸릴 수 있으며 일부 네트워크는 이 확인을 차단합니다. NetSpeedTray는 이를 위해 아무것도 보내지 않습니다.",
+    "CONN_STATE_SINCE": "{time}부터",
+    "CONN_STATE_A11Y": "{state}. 업로드 {up}, 다운로드 {down}.",
+    "CONN_STATE_TEACH": "두 번 클릭하여 연결 기록 보기",
+    "CONN_STATE_WIDGET_LABEL": "위젯에 연결 문제 표시"
 }

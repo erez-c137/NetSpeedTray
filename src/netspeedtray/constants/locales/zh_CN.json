@@ -700,5 +700,20 @@
     "SUPPORT_PROMPT_RATE_BUTTON": "在应用商店中评分",
     "SUPPORT_PROMPT_STAR_BUTTON": "在 GitHub 上点个 Star",
     "SUPPORT_PROMPT_SUPPORT_LINK": "支持这个项目",
-    "SUPPORT_PROMPT_DISMISS": "关闭"
+    "SUPPORT_PROMPT_DISMISS": "关闭",
+    "CONN_STATE_OK_ROUTER": "路由器：正常",
+    "CONN_STATE_OK_BOTH": "路由器和互联网：正常",
+    "CONN_STATE_CHECKS_OFF": "连接检测已关闭",
+    "CONN_STATE_RECONNECTING": "正在重新连接…",
+    "CONN_STATE_CANT_CHECK": "无法检测 - 你的路由器不响应 ping",
+    "CONN_STATE_DISCONNECTED": "已断开连接",
+    "CONN_STATE_ROUTER_LOST": "无法连接到你的路由器",
+    "CONN_STATE_INTERNET_LOST": "路由器正常 - 互联网无响应",
+    "CONN_STATE_WINDOWS_NO_INTERNET": "Windows 报告无互联网",
+    "CONN_STATE_WINDOWS_LIMITED": "Windows 报告互联网受限（可能需要登录）",
+    "CONN_STATE_WINDOWS_DETAIL": "你的路由器有响应。Windows 自己的检测无法连接到互联网 - 它可能需要几分钟才会发现，而且有些网络会阻止它。NetSpeedTray 不会为此发送任何内容。",
+    "CONN_STATE_SINCE": "自 {time} 起",
+    "CONN_STATE_A11Y": "{state}。上传 {up}，下载 {down}。",
+    "CONN_STATE_TEACH": "双击查看连接历史记录",
+    "CONN_STATE_WIDGET_LABEL": "在小部件上显示连接问题"
 }

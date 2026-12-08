@@ -474,6 +474,9 @@ class NetworkSpeedWidget(QWidget):
             host=str(self.config.get("latency_public_host", "1.1.1.1") or "1.1.1.1"))
         self._logged_conn_state = None
         self.connection_state.changed.connect(self._log_connection_state)
+        # C10: the widget's mark, hover row and accessible name follow the state (conn_state_ui).
+        self._conn_a11y_key = None
+        self.connection_state.changed.connect(self._on_connection_state_changed)
         # Local metrics endpoint (2.2 scope B) - created on first enable, None while never enabled.
         self.metrics_endpoint = None
         self.ram_used: Optional[float] = None
@@ -1055,6 +1058,9 @@ class NetworkSpeedWidget(QWidget):
                               str(self.config.get("latency_public_host", "1.1.1.1") or "1.1.1.1"))
             except Exception as e:
                 self.logger.debug("connection state config not applied: %s", e)
+            # show_connection_state may have changed with this apply (the state itself may not have).
+            if hasattr(self, "_sync_conn_accessible_name"):
+                self._sync_conn_accessible_name()
         probe = getattr(self, "latency_probe", None)
         if probe is not None:
             probe.set_config(self.config)   # a settings rollback replaces the dict
@@ -1752,7 +1758,136 @@ class NetworkSpeedWidget(QWidget):
             identity_band_solid=identity_solid,
             identity_ssid=identity_ssid,
             unit_tiers=self.held_unit_tiers(),
+            conn_mark=self._conn_mark(),
         )
+
+    # --- Connection state on the widget (2.3 C10) ------------------------------------------------------
+
+    def _conn_state(self):
+        cs = getattr(self, "connection_state", None)
+        return cs.state if cs is not None else None
+
+    def _conn_mark(self) -> Optional[str]:
+        """The mark this frame paints (views/widget/conn_state_ui.widget_mark). Read every paint, so the
+        setting and the state apply at once - and a paused widget still shows the current truth."""
+        try:
+            from netspeedtray.views.widget.conn_state_ui import widget_mark
+            return widget_mark(self._conn_state(), self.config)
+        except Exception:
+            return None
+
+    def _on_connection_state_changed(self, state) -> None:
+        """A new state: repaint (the mark), refresh the accessible name, and an open hover card's row."""
+        try:
+            self.update()
+        except Exception:
+            pass
+        self._sync_conn_accessible_name()
+        card = getattr(self, "_hover_card", None)
+        if card is not None and hasattr(card, "set_connection_row"):
+            try:
+                card.set_connection_row(self._hover_conn_row(card_open=True))
+            except Exception as e:
+                self.logger.debug("hover card connection row not refreshed: %s", e)
+
+    def _speed_texts(self) -> Tuple[str, str]:
+        """(upload, download) as the widget formats them, "1.4 Mbps" - for the accessible name."""
+        from netspeedtray.utils.helpers import format_speed
+        d = constants.config.defaults
+        units = constants.network.units
+        out = []
+        for mbps in (self.upload_speed, self.download_speed):
+            b = float(mbps or 0.0) * units.MEGA_DIVISOR / units.BITS_PER_BYTE
+            out.append(format_speed(
+                b, self.i18n,
+                force_mega_unit=self.config.get("speed_display_mode", d.DEFAULT_SPEED_DISPLAY_MODE) == "always_mbps",
+                decimal_places=int(self.config.get("decimal_places", d.DEFAULT_DECIMAL_PLACES)),
+                unit_type=str(self.config.get("unit_type", d.DEFAULT_UNIT_TYPE)),
+                short_labels=bool(self.config.get("short_unit_labels", d.DEFAULT_SHORT_UNIT_LABELS))))
+        return out[0], out[1]
+
+    def _sync_conn_accessible_name(self) -> None:
+        """"{state}. Upload {up}, download {down}." while a problem holds, else Qt's default (""). Set
+        only when the state (or whether the widget may say it) changes - never per tick: Narrator would
+        re-read a name that changes every second."""
+        try:
+            from netspeedtray.views.widget.conn_state_ui import PROBLEM_KINDS, shows_state
+            state = self._conn_state()
+            kind = state.kind if state is not None else None
+            key = (kind, kind in PROBLEM_KINDS and shows_state(self.config), getattr(state, "evidence", None))
+            if key == getattr(self, "_conn_a11y_key", None):
+                return
+            self._conn_a11y_key = key
+            from netspeedtray.views.widget.conn_state_ui import accessible_name
+            up, down = self._speed_texts()
+            self.setAccessibleName(accessible_name(state, self.config, self.i18n, up, down))
+        except Exception as e:
+            self.logger.debug("accessible name not updated: %s", e)
+
+    def _conn_teach_due(self) -> bool:
+        """The one-time "Double-click for your connection history" line is due: enabled (it waits for
+        the connection history, TEACH_LINE_ENABLED), not shown before, and IT has not turned tips off."""
+        if not constants.network.connection.TEACH_LINE_ENABLED:
+            return False
+        if bool(self.config.get("conn_state_taught", False)):
+            return False
+        try:
+            from netspeedtray.core import startup_notices
+            return not startup_notices.tips_disabled_by_policy()
+        except Exception:
+            return False
+
+    def _hover_conn_row(self, card_open: bool = False):
+        """The hover card's connection row (conn_state_ui.hover_row), or None. A card that shows the
+        teach line marks it taught (once, ever)."""
+        from netspeedtray.views.widget.conn_state_ui import hover_row
+        offer = self._hover_internet_offer()
+        row = hover_row(self._conn_state(), self.config, self.i18n,
+                        offer_available=(offer.available if offer is not None else None),
+                        teach=self._conn_teach_due())
+        if row is not None and row.teach and not card_open:
+            try:
+                self.config_controller.update_config({"conn_state_taught": True}, apply_and_repaint=False)
+            except Exception as e:
+                self.logger.debug("conn_state_taught not saved: %s", e)
+        return row
+
+    def _hover_internet_offer(self):
+        try:
+            from netspeedtray.views.monitor.internet_offer import offer_for
+            return offer_for(self, self.config)
+        except Exception:
+            return None
+
+    def _open_hover_internet_tip(self, anchor) -> None:
+        """The hover card's "Also check your internet" (Windows reports no internet): the same confirm
+        the Overview opens - Turn on / Not now - anchored to the link. Nothing turns on without Turn on."""
+        offer = self._hover_internet_offer()
+        if offer is None or not offer.available() or anchor is None:
+            return
+        try:
+            from netspeedtray.views.monitor.internet_offer import InternetOfferTip
+            card = getattr(self, "_hover_card", None)
+            tip = InternetOfferTip(self.i18n, card)
+            tip.confirm.set_host(offer.host())
+            tip.confirm.set_ends_offer(offer.ends_offer())
+
+            def turn_on() -> None:
+                tip.close_for_action()
+                offer.turn_on()
+                self._on_connection_state_changed(self._conn_state())
+
+            def not_now() -> None:
+                tip.close_for_action()
+                offer.decline()
+                self._on_connection_state_changed(self._conn_state())
+
+            tip.confirm.turn_on_clicked.connect(turn_on)
+            tip.confirm.not_now_clicked.connect(not_now)
+            self._hover_internet_tip = tip
+            tip.show_for(anchor)
+        except Exception as e:
+            self.logger.error("Could not open the internet check offer: %s", e, exc_info=True)
 
     def _identity_ssid_text(self) -> Optional[str]:
         """The truncated SSID / connection name to draw, or None (off, band-only mode, or unavailable).
@@ -1904,8 +2039,15 @@ class NetworkSpeedWidget(QWidget):
         toggles the pin itself) and the card (its own click closes it)."""
         from netspeedtray.views.widget.outside_click import window_rect
         card = getattr(self, "_hover_card", None)
+        # The card's "Also check your internet" confirm (C10) is a popup of its own: a click in it is
+        # not a click outside the card.
+        tip = getattr(self, "_hover_internet_tip", None)
+        try:
+            tip_rect = window_rect(int(tip.winId())) if tip is not None and tip.isVisible() else None
+        except RuntimeError:   # the tip went with its card
+            tip_rect = None
         return [window_rect(int(self.winId())),
-                window_rect(int(card.winId())) if card is not None else None]
+                window_rect(int(card.winId())) if card is not None else None, tip_rect]
 
     def _on_click_outside_pinned_card(self) -> None:
         if getattr(self, "_hover_card_pinned", False):
@@ -2011,7 +2153,12 @@ class NetworkSpeedWidget(QWidget):
             cap = self._hover_cap_info() if show_data else None
             power = self._hover_power_summary() if show_power else None
             hardware = self._hover_hardware_snapshot() if self._hover_hardware_wanted() else None
-            if hint is None and today is None and power is None and not hardware:
+            # C10: the connection row. A problem row is worth a card of its own; the quiet "Router: OK"
+            # line only rides along with the card's other content.
+            conn_fn = getattr(self, "_hover_conn_row", None)   # (test stand-ins may not have it)
+            conn_row = conn_fn() if callable(conn_fn) else None
+            if hint is None and today is None and power is None and not hardware and not (
+                    conn_row is not None and conn_row.problem):
                 return  # nothing to show (all toggles off, or tips graduated while data is off)
             note = (self.i18n.USAGE_RECORDED_HISTORY_NOTE
                     if today is not None and getattr(self, "_hover_usage_reconstructed", False) else None)
@@ -2029,7 +2176,8 @@ class NetworkSpeedWidget(QWidget):
                 pin_hint = self._pin_hint_text()
             card = UsageFlyout(self.i18n, today, month, hint=hint, cap=cap, power=power,
                                history_note=note, hardware=hardware, month_label=month_label,
-                               pin_hint=pin_hint)
+                               pin_hint=pin_hint, connection=conn_row,
+                               on_internet_offer=getattr(self, "_open_hover_internet_tip", None))
             self._hover_card_pinned = bool(pinned)
             self._hover_hw_refreshed = time.monotonic()
             self._hover_usage_refreshed = time.monotonic()

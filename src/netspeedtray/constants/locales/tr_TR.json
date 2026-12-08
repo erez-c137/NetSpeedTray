@@ -699,5 +699,20 @@
     "SUPPORT_PROMPT_RATE_BUTTON": "Store'da puan verin",
     "SUPPORT_PROMPT_STAR_BUTTON": "GitHub'da yıldız verin",
     "SUPPORT_PROMPT_SUPPORT_LINK": "Projeyi destekleyin",
-    "SUPPORT_PROMPT_DISMISS": "Kapat"
+    "SUPPORT_PROMPT_DISMISS": "Kapat",
+    "CONN_STATE_OK_ROUTER": "Yönlendirici: Tamam",
+    "CONN_STATE_OK_BOTH": "Yönlendirici ve internet: Tamam",
+    "CONN_STATE_CHECKS_OFF": "Bağlantı denetimleri kapalı",
+    "CONN_STATE_RECONNECTING": "Yeniden bağlanılıyor…",
+    "CONN_STATE_CANT_CHECK": "Denetlenemiyor - yönlendiriciniz ping'lere yanıt vermiyor",
+    "CONN_STATE_DISCONNECTED": "Bağlantı kesildi",
+    "CONN_STATE_ROUTER_LOST": "Yönlendiricinize ulaşılamıyor",
+    "CONN_STATE_INTERNET_LOST": "Yönlendirici Tamam - internet yanıt vermiyor",
+    "CONN_STATE_WINDOWS_NO_INTERNET": "Windows internet olmadığını bildiriyor",
+    "CONN_STATE_WINDOWS_LIMITED": "Windows sınırlı internet bildiriyor (oturum açmak gerekebilir)",
+    "CONN_STATE_WINDOWS_DETAIL": "Yönlendiriciniz yanıt veriyor. Windows'un kendi denetimi internete ulaşamıyor - bunu fark etmesi birkaç dakika sürebilir ve bazı ağlar bu denetimi engeller. NetSpeedTray bunun için hiçbir şey göndermez.",
+    "CONN_STATE_SINCE": "{time} itibarıyla",
+    "CONN_STATE_A11Y": "{state}. Yükleme {up}, indirme {down}.",
+    "CONN_STATE_TEACH": "Bağlantı geçmişi için çift tıklayın",
+    "CONN_STATE_WIDGET_LABEL": "Bağlantı sorunlarını pencere öğesinde göster"
 }

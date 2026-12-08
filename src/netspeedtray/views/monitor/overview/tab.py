@@ -41,7 +41,7 @@ from netspeedtray import constants
 from netspeedtray.core.db.history_reader import overview_bin_seconds
 from netspeedtray.utils import styles as su
 from netspeedtray.constants.styles import styles as tokens
-from netspeedtray.utils.helpers import format_speed, format_data_size, format_duration_short
+from netspeedtray.utils.helpers import format_speed, format_data_size, format_duration_short, drop_time_label  # noqa: F401
 from netspeedtray.utils.timer_utils import resolve_poll_interval_seconds
 from netspeedtray.utils.widget_paint import WidgetMetrics   # reuse its Mbps→bytes/sec converter (DRY)
 # NOTE: `summaries` is numpy-free since #488 (the widget's hover card reads it too), so importing it here
@@ -103,25 +103,7 @@ def _resolve_window(ws, key: str, now: datetime, session_start: Optional[datetim
     return start, now, (key == "TIMELINE_SESSION")
 
 
-def drop_time_label(last: datetime, now: datetime, language: Optional[str]) -> str:
-    """The "last" drop's time: HH:MM today, else the locale's numeric short date without the year
-    plus HH:MM ("10/11 16:48", "11.10 16:48") - an old drop must not read as this morning's. The
-    locale gives the day/month ORDER only: digits stay Western in every language, as every clock
-    and value does (helpers.fixed_digits) - formatted under QLocale "C", never "১১/১০"."""
-    hm = last.strftime("%H:%M")
-    if last.date() == now.date():
-        return hm
-    fallback = constants.network.latency.OUTAGE_LAST_DATE_FALLBACK_FORMAT
-    try:
-        from PyQt6.QtCore import QDate, QLocale
-        fmt = QLocale(str(language or "en_US")).dateFormat(QLocale.FormatType.ShortFormat)
-        fmt = re.sub(r"^y+[^dMy]*|[^dMy]*y+", "", fmt).strip() or fallback
-        if "MMM" in fmt:   # a month NAME would be in C (English) - keep it numeric
-            fmt = fmt.replace("MMMM", "M").replace("MMM", "M")
-        day = QLocale.c().toString(QDate(last.year, last.month, last.day), fmt)
-    except Exception:
-        day = f"{last.month}/{last.day}"
-    return f"{day} {hm}"
+# drop_time_label moved to utils/helpers (the widget's hover card says "since" with it too).
 
 
 def drop_color(last: Optional[datetime], now: datetime) -> str:

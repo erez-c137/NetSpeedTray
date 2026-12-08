@@ -699,5 +699,20 @@
     "SUPPORT_PROMPT_RATE_BUTTON": "Beoordelen in de Store",
     "SUPPORT_PROMPT_STAR_BUTTON": "Geef een ster op GitHub",
     "SUPPORT_PROMPT_SUPPORT_LINK": "Het project steunen",
-    "SUPPORT_PROMPT_DISMISS": "Sluiten"
+    "SUPPORT_PROMPT_DISMISS": "Sluiten",
+    "CONN_STATE_OK_ROUTER": "Router: OK",
+    "CONN_STATE_OK_BOTH": "Router en internet: OK",
+    "CONN_STATE_CHECKS_OFF": "Verbindingscontroles staan uit",
+    "CONN_STATE_RECONNECTING": "Opnieuw verbinden…",
+    "CONN_STATE_CANT_CHECK": "Kan niet controleren - je router reageert niet op pings",
+    "CONN_STATE_DISCONNECTED": "Verbinding verbroken",
+    "CONN_STATE_ROUTER_LOST": "Kan je router niet bereiken",
+    "CONN_STATE_INTERNET_LOST": "Router OK - internet reageert niet",
+    "CONN_STATE_WINDOWS_NO_INTERNET": "Windows meldt geen internet",
+    "CONN_STATE_WINDOWS_LIMITED": "Windows meldt beperkt internet (aanmelden is misschien nodig)",
+    "CONN_STATE_WINDOWS_DETAIL": "Je router reageert. De eigen controle van Windows bereikt het internet niet - het kan een paar minuten duren voordat dat opvalt, en sommige netwerken blokkeren die controle. NetSpeedTray verstuurt hiervoor niets.",
+    "CONN_STATE_SINCE": "sinds {time}",
+    "CONN_STATE_A11Y": "{state}. Upload {up}, download {down}.",
+    "CONN_STATE_TEACH": "Dubbelklik voor je verbindingsgeschiedenis",
+    "CONN_STATE_WIDGET_LABEL": "Verbindingsproblemen op de widget tonen"
 }

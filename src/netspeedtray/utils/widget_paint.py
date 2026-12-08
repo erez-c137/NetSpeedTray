@@ -65,6 +65,9 @@ class WidgetMetrics:
     # The live widget's held unit tiers in automatic units (#633): (upload, download, side-taskbar
     # shared), each 0 base .. 3 giga. None (previews, the fixed mode) = each value's own unit.
     unit_tiers: Optional[Tuple[int, int, int]] = None
+    # The connection-state mark (2.3 C10): renderer CONN_MARK_LOST / CONN_MARK_WINDOWS, or None (all is
+    # well, the checks are off, or the setting is off - views/widget/conn_state_ui.widget_mark).
+    conn_mark: Optional[str] = None
 
     def net_bytes(self) -> Tuple[float, float]:
         """(upload, download) in bytes/sec from the stored Mbps - the renderer's unit."""
@@ -605,7 +608,7 @@ def _draw_side_compact(painter: QPainter, renderer: WidgetRenderer, width: int, 
                                      identity_ssid=metrics.identity_ssid)
     elif mode in SPLIT_PHASES:
         renderer.draw_network_compact(painter, up_bytes, dw_bytes, width, height, config, fit,
-                                      only_upload=(mode == "network_upload"))
+                                      only_upload=(mode == "network_upload"), lone_row=True)
     else:
         renderer.draw_network_compact(painter, up_bytes, dw_bytes, width, height, config, fit)
 
@@ -798,10 +801,14 @@ def render_widget(painter: QPainter, rect: QRect, renderer: WidgetRenderer, conf
     # The frame's held units (#633), set for this frame only, so nothing else drawn through the same
     # renderer inherits them.
     renderer.held_unit_tiers = metrics.unit_tiers
+    # The connection mark, likewise for this frame only (2.3 C10). It never changes a size: it takes
+    # the upload arrow's cell (the paused cue wins that cell) and the values are drawn dimmed.
+    renderer.conn_mark = metrics.conn_mark
     try:
         _render_widget_frame(painter, rect, renderer, config, metrics, paused, kwargs)
     finally:
         renderer.held_unit_tiers = None
+        renderer.conn_mark = None
 
 
 def _render_widget_frame(painter: QPainter, rect: QRect, renderer: WidgetRenderer, config: RenderConfig,

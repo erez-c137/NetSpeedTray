@@ -115,6 +115,32 @@ class RendererConstants:
     INK_REFERENCE_STRINGS: Final[tuple] = ("0123456789.,", "100%", "(99°C, 250.0W)", "(N/A)",
                                            "CPU GPU", "RAM VRAM", "99.9/99.9G")
 
+    # --- Connection-state mark (2.3 C10) ---
+    # While the connection is down (or Windows reports no / limited internet) a small vector mark takes
+    # the upload arrow's place - never a font glyph, never any width - and the values are drawn in the
+    # theme's secondary text colour. "lost": a ring with a slash (measured by us); "windows": a warning
+    # triangle (Windows' own verdict) - a different SHAPE, so it never needs colour to be told apart.
+    CONN_MARK_LOST: Final[str] = "lost"
+    CONN_MARK_WINDOWS: Final[str] = "windows"
+    # The mark's box: this fraction of the arrow font's ascent (about the arrow glyph's own height),
+    # never smaller than the floor, never wider than the arrow cell (arrow + gap, minus 1 px clear).
+    CONN_MARK_HEIGHT_RATIO: Final[float] = 0.72
+    CONN_MARK_MIN_PX: Final[int] = 7
+    # Its 1 logical px stroke grows by one px per this many px of mark size (9 px -> 1, 18 px -> 2).
+    CONN_MARK_STROKE_STEP_PX: Final[int] = 14
+    # With "Hide arrows" on, the mark sits this far before the value - only when the row's number
+    # area leaves room for it (right-aligned values usually do), else the values are only dimmed.
+    CONN_MARK_VALUE_GAP_PX: Final[int] = 3
+    # Fluent's system "critical" / "caution" foregrounds, per taskbar theme (dark, light). Colour is
+    # secondary - the shape carries the meaning; High Contrast draws the mark in WindowText instead.
+    CONN_MARK_COLORS: Final[dict] = {
+        "lost": ("#FF99A4", "#C42B1C"),
+        "windows": ("#FCE100", "#9D5D00"),
+    }
+    # The values while a mark is up: Fluent's TextFillColorSecondary - the text colour at this alpha
+    # (dark taskbar, light taskbar). High Contrast uses the system GrayText colour, no opacity.
+    CONN_DIM_ALPHA: Final[tuple] = (0.62, 0.62)
+
     # --- Side (LEFT/RIGHT) taskbar compact readout (the "fits" ladder T1-T5) ---
     # Tighter than ARROW_NUMBER_GAP / VALUE_UNIT_GAP: on a 48 px bar (44 px inside the margins) the
     # classic gaps alone cost 10 px. About one space wide in the default 9 pt font.

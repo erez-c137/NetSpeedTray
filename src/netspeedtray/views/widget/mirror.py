@@ -587,6 +587,11 @@ class MirrorManager(QObject):
         cycle = getattr(main, "_cycle_timer", None)
         if cycle is not None:
             self._connect(cycle.timeout, self._repaint_all)
+        # The connection mark (2.3 C10) is in _build_metrics: repaint the mirrors the moment it changes.
+        conn = getattr(main, "connection_state", None)
+        changed = getattr(conn, "changed", None)
+        if changed is not None and hasattr(changed, "connect"):
+            self._connect(changed, self._repaint_all)
         if handler is not None:
             self._connect(handler.zorder_changed, self._recover_all)
             self._connect(handler.taskbar_focused, self._recover_all)

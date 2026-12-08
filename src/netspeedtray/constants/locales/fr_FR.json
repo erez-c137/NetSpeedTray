@@ -699,5 +699,20 @@
     "SUPPORT_PROMPT_RATE_BUTTON": "Le noter dans le Store",
     "SUPPORT_PROMPT_STAR_BUTTON": "Mettez une étoile sur GitHub",
     "SUPPORT_PROMPT_SUPPORT_LINK": "Soutenir le projet",
-    "SUPPORT_PROMPT_DISMISS": "Ignorer"
+    "SUPPORT_PROMPT_DISMISS": "Ignorer",
+    "CONN_STATE_OK_ROUTER": "Routeur : OK",
+    "CONN_STATE_OK_BOTH": "Routeur et Internet : OK",
+    "CONN_STATE_CHECKS_OFF": "Les vérifications de connexion sont désactivées",
+    "CONN_STATE_RECONNECTING": "Reconnexion…",
+    "CONN_STATE_CANT_CHECK": "Vérification impossible - votre routeur ne répond pas aux pings",
+    "CONN_STATE_DISCONNECTED": "Déconnecté",
+    "CONN_STATE_ROUTER_LOST": "Routeur injoignable",
+    "CONN_STATE_INTERNET_LOST": "Routeur OK - Internet ne répond pas",
+    "CONN_STATE_WINDOWS_NO_INTERNET": "Windows signale aucun accès Internet",
+    "CONN_STATE_WINDOWS_LIMITED": "Windows signale un accès Internet limité (connexion peut-être requise)",
+    "CONN_STATE_WINDOWS_DETAIL": "Votre routeur répond. La vérification de Windows n'atteint pas Internet - elle peut mettre quelques minutes à le remarquer, et certains réseaux la bloquent. NetSpeedTray n'envoie rien pour cela.",
+    "CONN_STATE_SINCE": "depuis {time}",
+    "CONN_STATE_A11Y": "{state}. Envoi {up}, réception {down}.",
+    "CONN_STATE_TEACH": "Double-cliquez pour l'historique de connexion",
+    "CONN_STATE_WIDGET_LABEL": "Afficher les problèmes de connexion sur le widget"
 }
