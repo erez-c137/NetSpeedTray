@@ -3001,9 +3001,17 @@ class StatsMonitorThread(QThread):
         """Use MTA for WMI and WinRT callbacks; this polling thread has no STA message pump."""
         self._com_initialized = False
         try:
-            import pythoncom
+            # Through com_utils: a first `import pythoncom` here would make this thread STA before
+            # the CoInitializeEx below could ask for MTA (and pywin32 does not report the failure).
+            from netspeedtray.utils.com_utils import APTTYPE_MTA, apartment_type, import_pythoncom
+            pythoncom = import_pythoncom(multithreaded=True)
             pythoncom.CoInitializeEx(pythoncom.COINIT_MULTITHREADED)
             self._com_initialized = True
+            apt = apartment_type()
+            if apt != APTTYPE_MTA and not getattr(StatsMonitorThread, "_apartment_warned", False):
+                StatsMonitorThread._apartment_warned = True
+                self.logger.warning("The stats thread's COM apartment is %s, not MTA: Windows' connectivity "
+                                    "verdict and WMI sensor reads may be unavailable.", apt)
         except Exception as e:
             self.logger.debug("Monitor COM initialization unavailable: %s", e)
 
@@ -3029,8 +3037,8 @@ class StatsMonitorThread(QThread):
         self._release_com_objects()
         if self._com_initialized:
             try:
-                import pythoncom
-                pythoncom.CoUninitialize()
+                from netspeedtray.utils.com_utils import import_pythoncom
+                import_pythoncom(multithreaded=True).CoUninitialize()
             except Exception as e:
                 self.logger.debug("Monitor COM cleanup failed: %s", e)
             finally:

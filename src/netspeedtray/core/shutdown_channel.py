@@ -273,7 +273,8 @@ def _startup_folders() -> List[str]:
 def _link_target(link: str) -> Optional[str]:
     """The path a .lnk points at (IShellLink, in-process, no network), or None when it can't be read."""
     try:
-        import pythoncom
+        from netspeedtray.utils.com_utils import import_pythoncom
+        pythoncom = import_pythoncom(multithreaded=False)
         from win32com.shell import shell
         try:
             pythoncom.CoInitialize()
