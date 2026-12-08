@@ -29,7 +29,7 @@ from netspeedtray.core.db import schema_v8 as S8
 from netspeedtray.tests.unit import v8_twin_fixture as F
 from netspeedtray.tests.unit.test_graph_series_labels import _bare_init
 from netspeedtray.views.graph.renderer import GraphRenderer
-from netspeedtray.views.monitor.graph_hover import GraphHoverTooltip
+from netspeedtray.views.monitor.graph_hover import GraphHoverTooltip, measured_xy
 
 T0 = datetime(2026, 7, 1, 0, 0, 0)
 EN = I18nStrings("en_US")
@@ -101,6 +101,32 @@ def test_hover_on_a_smoothed_hardware_line_reports_the_sample(renderer):
     for i in (30, 31, 60, 61):
         vals, _ = _hover(ax, data[i][0])
         assert vals[renderer._hw_role_label("cpu")] == data[i][1]
+
+
+def test_dense_hardware_trace_keeps_extremes_and_full_hover_samples(renderer):
+    count = 6_000
+    split = count // 2
+    timestamps = T0.timestamp() + np.arange(count, dtype=float)
+    timestamps[split:] += 3600
+    values = np.full(count, 45.0)
+    values[[73, split + 73]] = 99.0
+    values[[74, split + 74]] = 2.0
+
+    ax = renderer.ax_download
+    renderer._plot_hw_series(ax, timestamps, values, "blue", "-", EN.ORDER_TYPE_CPU)
+
+    lines = ax.get_lines()
+    assert len(lines) == 2
+    assert sum(len(line.get_xdata()) for line in lines) <= constants.graph.MAX_DATA_POINTS + 4
+    for line, start, end in zip(lines, (0, split), (split, count)):
+        drawn_x = line.get_xdata()
+        drawn_y = line.get_ydata()
+        assert drawn_x[0] == datetime.fromtimestamp(timestamps[start])
+        assert drawn_x[-1] == datetime.fromtimestamp(timestamps[end - 1])
+        assert list(drawn_y).index(99.0) < list(drawn_y).index(2.0)
+        measured_x, measured_y = measured_xy(line)
+        assert len(measured_x) == end - start
+        np.testing.assert_array_equal(measured_y, values[start:end])
 
 
 # ============================================================================ S2 - axis unit

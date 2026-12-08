@@ -89,6 +89,7 @@ class GraphRenderer(QObject):
         
         self._last_render_mode = None  # 'high_res' or aggregate modes
         self._last_period_key = None
+        self._last_empty_hardware = None
         
         self._init_matplotlib()
 
@@ -194,6 +195,7 @@ class GraphRenderer(QObject):
 
     def apply_theme(self, is_dark_mode: bool):
         """Applies colors based on theme."""
+        self._last_empty_hardware = None
         self._is_dark_mode = is_dark_mode # Save state
         graph_bg = style_constants.GRAPH_BG_DARK if is_dark_mode else style_constants.GRAPH_BG_LIGHT
         
@@ -423,6 +425,21 @@ class GraphRenderer(QObject):
         ``hw_styles`` (Monitor only): {"cpu": (color, linestyle), "gpu": (color, linestyle)} for the
         combined ``hwcombined`` mode; None falls back to the vendor-aware defaults.
         """
+        hardware_chart = stat_type in ("hwcombined", "hwseparate") or (
+            stat_type in ("cpu", "gpu") and hw_styles is not None
+        )
+        empty_hardware = None
+        if hardware_chart and (
+            not history_data or (isinstance(history_data, dict) and not any(history_data.values()))
+        ):
+            # The empty chart shows a notice, with no time axis following the live clock.
+            styles = hw_styles or {}
+            reasons = tuple(sorted((styles.get("history_off") or {}).items()))
+            empty_hardware = (stat_type, period_key, styles.get("fixed_axis", True), reasons)
+            if not force_rebuild and empty_hardware == self._last_empty_hardware:
+                return None
+        self._last_empty_hardware = None
+
         # Initialize for return statement
         plotted_ts, plotted_up, plotted_down, plotted_vals = None, None, None, None
         # Set again by _draw_hw_empty_message when this render says hardware history is off.
@@ -433,7 +450,8 @@ class GraphRenderer(QObject):
             force_rebuild or 
             period_key != self._last_period_key or
             stat_type != getattr(self, '_last_stat_type', 'network') or
-            (stat_type != "overview" and self.line_download is None) # Overview handles its own lines
+            # Only the network and legacy single-stat paths keep a line_download handle.
+            (not hardware_chart and stat_type != "overview" and self.line_download is None)
             # the last render blanked the axes for the history-off notice: rebuild their grid and ticks
             or getattr(self, "_axes_blanked", False)
         )
@@ -497,6 +515,7 @@ class GraphRenderer(QObject):
                                      np.empty(0), plotted_ts=None)
                 self._draw_net_empty_message(period_key, start_time, end_time, hw_styles)
             self.canvas.draw_idle()
+            self._last_empty_hardware = empty_hardware
             return None
 
         if stat_type == "overview":
@@ -552,7 +571,10 @@ class GraphRenderer(QObject):
             plotted_ts, _, plotted_vals = self._plot_high_res(plot_datetimes_array, np.zeros_like(values), values, target_end_time=end_time, color=color)
             self._configure_hardware_axes(start_time, end_time, period_key, timestamps, plotted_vals)
 
-        self.canvas.draw()
+        # A rebuild may already have queued a draw for its theme or a resize. Let Qt paint
+        # the completed frame once, after the data callback returns to the event loop.
+        self.canvas.draw_idle()
+        self._last_empty_hardware = empty_hardware
 
         # Return data for tooltip/interaction cache
         from matplotlib.dates import date2num
@@ -642,17 +664,27 @@ class GraphRenderer(QObject):
         month without data is a break, not a straight line drawn across it. Segments share ``label``
         (the hover tooltip collapses them to one row); smoothing runs per segment, never across a gap.
         Returns the first segment's Line2D (the legend handle), or None for an empty series."""
+        samples_per_bucket = math.ceil(2 * len(ts) / constants.graph.MAX_DATA_POINTS)
         first = None
         for seg in self._gap_segments(ts):
-            ys = np.asarray(values[seg], dtype=float)
-            if smooth:
-                ys = self._smooth_series(ys, smooth_window)
+            measured = np.asarray(values[seg], dtype=float)
+            ys = self._smooth_series(measured, smooth_window) if smooth else measured
             dts = [datetime.fromtimestamp(t) for t in ts[seg]]
+            plot_x, plot_y = dts, ys
+            if samples_per_bucket > 2 and len(ys) > 2 and np.isfinite(ys).all():
+                # Keep the segment endpoints and each bucket's extremes in time order.
+                keep = {0, len(ys) - 1}
+                for start in range(0, len(ys), samples_per_bucket):
+                    bucket = ys[start:start + samples_per_bucket]
+                    keep.update((start + int(bucket.argmin()), start + int(bucket.argmax())))
+                indices = sorted(keep)
+                plot_x, plot_y = [dts[i] for i in indices], ys[indices]
             # A lone sample is a point, not a zero-length (invisible) line.
             marker = "o" if len(dts) == 1 else None
-            line, = ax.plot(dts, ys, color=color, linestyle=linestyle, linewidth=1.5, zorder=10,
+            line, = ax.plot(plot_x, plot_y, color=color, linestyle=linestyle, linewidth=1.5, zorder=10,
                             label=label, marker=marker, markersize=2)
-            self._set_measured(line, dts, values[seg])   # the hover reads samples, not the smoothing
+            # The hover reads the full measured series, independent of smoothing or display sampling.
+            self._set_measured(line, date2num(np.asarray(dts, dtype="datetime64[us]")), measured)
             first = first or line
         return first
 
