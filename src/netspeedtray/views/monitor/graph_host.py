@@ -352,6 +352,8 @@ class GraphHost(QObject):
         self._history_period_value = int(config.get("history_period_slider_value", 2))
         self._current_request_id = 0
         self._last_processed_id = -1
+        self._active_request_id: Optional[int] = None
+        self._refresh_pending = False
         self._totals_reconstructed: Dict[int, bool] = {}   # sequence_id -> D5 flag (worker provenance)
         self._graph_coverage: Dict[int, Dict[str, Any]] = {}   # sequence_id -> resolution + measured spans
         self.interface_filter = None          # None / "all" -> every interface
@@ -446,6 +448,7 @@ class GraphHost(QObject):
 
     def _on_worker_error(self, msg: str) -> None:
         self.logger.debug("graph worker error: %s", msg)
+        self._finish_request()
 
     # ------------------------------------------------------------------ canvas hosting
 
@@ -459,10 +462,10 @@ class GraphHost(QObject):
         canvas.show()
         if stat_type == "network" and self._history_notice is not None:
             self._history_notice.sync(canvas, None)   # never a hardware note over the network graph
-        self.update_graph(show_loading=True)
         # Anchor the dedup floor: ignore any in-flight result requested before this (maybe-different)
         # stat, so an old single-stat reply can't paint the newly-activated tab.
-        self._accept_from_seq = self._current_request_id
+        self._accept_from_seq = self._current_request_id + 1
+        self.update_graph(show_loading=True)
 
     def set_stat(self, stat_type: str) -> None:
         """Switch the active stat on the already-mounted canvas (no reparent) - used by the Hardware
@@ -540,6 +543,11 @@ class GraphHost(QObject):
 
     # ------------------------------------------------------------------ host surface: refresh
 
+    def update_realtime(self) -> None:
+        """Skip a timer tick while its previous read is still in flight."""
+        if self._is_live_update_enabled and self._active_request_id is None:
+            self.update_graph(show_loading=False)
+
     def sync_period_from_config(self) -> None:
         """Adopt the period chosen on ANOTHER tab (the Overview writes config, not the host) before a
         chart tab shows (M1: picking Week on the Overview left Network/Hardware on 24 h). Only once
@@ -564,10 +572,17 @@ class GraphHost(QObject):
         """Build a DataRequest for the active stat_type + dispatch to the worker thread."""
         if self._is_closing or not self._loaded:
             return
+        if self._active_request_id is not None:
+            # A user change beats a timer tick. Retain one refresh of the latest view, not
+            # a queue of queries for tabs, periods, or interfaces the user already left.
+            self._refresh_pending = True
+            return
         from netspeedtray.views.graph.request import DataRequest
         from netspeedtray.views.graph.logic import GraphLogic
         start, end = self._time_range()
         period_key = GraphLogic.get_period_key(self._history_period_value)
+        if self.coordinator is not None:
+            self.coordinator.set_realtime_window(period_key, start, end)
         self._current_request_id += 1
         request = DataRequest(
             start_time=start,
@@ -577,7 +592,14 @@ class GraphHost(QObject):
             sequence_id=self._current_request_id,
             stat_type=self._current_stat,
         )
+        self._active_request_id = request.sequence_id
         self.request_data_processing.emit(request)
+
+    def _finish_request(self) -> None:
+        self._active_request_id = None
+        if self._refresh_pending:
+            self._refresh_pending = False
+            self.update_graph(show_loading=False)
 
     def update_graph_range(self, start, end) -> None:
         # Zoom is disabled in the Monitor graph for now; a range request just refreshes the view.
@@ -671,6 +693,8 @@ class GraphHost(QObject):
 
     def _on_data_ready(self, data, total_up, total_down, sequence_id) -> None:
         """Render-only callback (no overlay stat cards / tooltips - those live in the tab header)."""
+        if sequence_id == self._active_request_id:
+            self._finish_request()
         # Drop closing, out-of-order, and pre-stat-switch results. _accept_from_seq is the key
         # cross-tab guard: the shared canvas is reparented across tabs, so a reply requested for a
         # previously-active single-stat tab (also a list payload) must not paint the new tab.
