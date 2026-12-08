@@ -32,4 +32,4 @@ winrt-Windows.Networking.Connectivity==3.2.1 ; sys_platform == "win32"
 # C8 (2.3): GPU utilization / temperature / power as the GPU maker reports it (#638). Both pure Python,
 # imported lazily and only with that maker's GPU present; they load the driver's own signed DLLs.
 nvidia-ml-py==13.615.71 ; sys_platform == "win32"   # NVIDIA's official NVML binding (BSD-3-Clause); replaces the nvidia-smi subprocess
-pyzes==0.1.4 ; sys_platform == "win32"              # Intel's official Level Zero Sysman binding (MIT); 'Beta' on PyPI - pinned exactly
+pyzes==0.1.5 ; sys_platform == "win32"              # Intel's official Level Zero Sysman binding (MIT); 'Beta' on PyPI - pinned exactly
