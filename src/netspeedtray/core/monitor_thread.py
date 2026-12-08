@@ -46,6 +46,7 @@ from netspeedtray.core.lhm_http import LhmGpu, LhmHttpClient, LhmSensor, LhmSnap
 from netspeedtray.utils import secret_store
 from netspeedtray.utils.rdp_utils import is_rdp_session
 from netspeedtray.utils.network_identity_monitor import NetworkIdentityMonitor
+from netspeedtray.utils.connectivity_watcher import ConnectivityWatcher
 
 logger = logging.getLogger("NetSpeedTray.StatsMonitorThread")
 
@@ -373,6 +374,9 @@ class StatsMonitorThread(QThread):
         self._last_emitted_network_identity = None
         self._network_identity_update_requested = threading.Event()
         self._network_identity_update_lock = threading.Lock()
+        # Windows' own connectivity verdict for the connection state (2.3): its OWN subscription,
+        # independent of the identity readout above; off while latency checks are off.
+        self._conn_watcher = ConnectivityWatcher()
         self._com_initialized = False
         self._last_link_stats_poll: float = 0.0  # monotonic ts of the last net_if_stats sub-poll (v8 link history)
         self._nvidia_smi_path: Optional[str] = self._get_cached_path("nvidia-smi")
@@ -2852,6 +2856,7 @@ class StatsMonitorThread(QThread):
 
                 # The event-driven cache does no Windows work on unchanged ticks.
                 self._collect_network_identity(stats)
+                self._collect_conn_windows(stats)
 
                 # Monitor-window override forces hardware collection even with the widget's flags off.
                 _force_hw = self._force_hardware_collection
@@ -2974,7 +2979,7 @@ class StatsMonitorThread(QThread):
     def _release_thread_resources(self) -> None:
         """End-of-thread cleanup, on this thread: every step runs even if an earlier one fails, and
         COM is uninitialized last (after the WMI objects that need it are gone)."""
-        for step in (self._network_identity_monitor.close, self._cleanup_gpu_query, self._close_vendor_libraries,
+        for step in (self._network_identity_monitor.close, self._close_conn_watcher, self._cleanup_gpu_query, self._close_vendor_libraries,
                      self._cleanup_thermal_query, self._cleanup_power_query, self._cleanup_ohm_wmi,
                      self._cleanup_com):
             try:
@@ -3055,6 +3060,25 @@ class StatsMonitorThread(QThread):
         if force_update or identity != self._last_emitted_network_identity:
             stats['network_identity'] = identity
             self._last_emitted_network_identity = identity
+
+    def _close_conn_watcher(self) -> None:
+        """End-of-thread: Windows' verdict subscription is closed here, on its owning thread, before
+        COM is uninitialized."""
+        watcher = getattr(self, "_conn_watcher", None)
+        if watcher is not None:
+            watcher.close()
+
+    def _collect_conn_windows(self, stats: Dict[str, Any]) -> None:
+        """Windows' verdict for the connection state, every tick while latency checks are on (the
+        watcher only calls Windows on a network change or its safety refresh). Off - and its
+        subscription closed, here on its owning thread - while they are off: no claim to support."""
+        if not self.config.get('latency_enabled', True):
+            self._conn_watcher.close()
+            return
+        try:
+            stats['conn_windows'] = self._conn_watcher.read()
+        except Exception as e:
+            self.logger.debug("Windows connectivity verdict not read: %s", e)
 
     def _run_child(self, argv, timeout: float) -> str:
         """Run a short-lived helper (nvidia-smi) and return its stdout, like check_output - but the

@@ -138,6 +138,8 @@ def gap_threshold_ms(poll_ms: int) -> int:
 def _unit_for(name: str) -> str:
     if name.endswith("_lost_run"):   # latency_*_lost_run: lost checks in a row (2.2.3 F7)
         return "count"
+    if name.startswith("conn_windows_"):   # Windows' verdict lane (2.3): 1.0 while it holds
+        return "flag"
     if name in ("cpu", "gpu", "ram", "vram"):
         return "percent"
     if name.endswith("_timeout"):

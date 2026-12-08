@@ -97,3 +97,38 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if item.get_closest_marker("native_desktop") is not None:
             item.add_marker(pytest.mark.xdist_group("native_desktop"))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _process_com_apartment():
+    """Keep one COM apartment alive for the whole test process, as the app always has one.
+
+    pywinrt / C++/WinRT caches activation factories (NetworkInformation's, used by the connectivity
+    watcher and NetworkIdentityMonitor) process-wide, and the cache goes stale once EVERY COM
+    apartment in the process has been torn down: the next WinRT call is an access violation. The app
+    never gets there - Qt's main-thread STA and the stats worker's MTA live as long as the process.
+    Under the tests' offscreen Qt platform the main thread has NO apartment, so each inline run() or
+    short QThread created and destroyed the only one, and a later WinRT read crashed its xdist worker.
+    A parked thread holding an MTA for the session restores the app's invariant."""
+    import sys
+    import threading
+    if sys.platform != "win32":
+        yield
+        return
+    ready, release = threading.Event(), threading.Event()
+
+    def hold():
+        import pythoncom
+        pythoncom.CoInitializeEx(pythoncom.COINIT_MULTITHREADED)
+        try:
+            ready.set()
+            release.wait()
+        finally:
+            pythoncom.CoUninitialize()
+
+    t = threading.Thread(target=hold, name="test-com-apartment", daemon=True)
+    t.start()
+    ready.wait(10)
+    yield
+    release.set()
+    t.join(5)
