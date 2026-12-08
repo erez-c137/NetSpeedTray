@@ -16,6 +16,7 @@ from typing import Optional
 
 from PyQt6.QtCore import QObject, QThread, QTimer, pyqtSignal
 
+from netspeedtray.core.thread_reaper import retire_qt_thread
 from netspeedtray.views.app_activity.worker import AppActivityWorker
 
 
@@ -50,13 +51,16 @@ class AppActivityFeed(QObject):
         self._worker = AppActivityWorker()
         self._worker.moveToThread(self._thread)
         self._worker.data_ready.connect(self.payload_ready)
-        self._worker.error.connect(lambda m: self.logger.debug("app feed worker error: %s", m))
+        self._worker.error.connect(self._on_worker_error)
         self._request_sample.connect(self._worker.sample)
         # Delete the worker on ITS OWN loop while the thread is still draining its event queue during
         # quit() - a deleteLater() posted after the loop has stopped would never be processed (the
         # worker, and its psutil name cache, would leak on every Monitor open/close).
         self._thread.finished.connect(self._worker.deleteLater)
         self._thread.start()
+
+    def _on_worker_error(self, message: str) -> None:
+        self.logger.debug("app feed worker error: %s", message)
 
     def start(self) -> None:
         self._ensure_worker()
@@ -70,29 +74,17 @@ class AppActivityFeed(QObject):
         self._timer.stop()
 
     def teardown(self) -> None:
-        """Stop polling, finish the worker thread, then release it. Idempotent."""
+        """Stop polling and let the thread finish without blocking the Monitor's close event."""
         self.stop()
-        try:
-            if self._worker is not None:
-                self._worker.data_ready.disconnect(self.payload_ready)
-                self._request_sample.disconnect(self._worker.sample)
-        except Exception:
-            pass
-        try:
-            if self._thread is not None:
-                # quit() lets the loop process the finished->worker.deleteLater above before it stops.
-                self._thread.quit()
-                if not self._thread.wait(1500):
-                    # Don't hang the GUI if a net_connections sweep is mid-flight; finished ->
-                    # deleteLater still runs when it completes (safe on a finished loop).
-                    self.logger.debug("app feed thread slow to quit; releasing without blocking")
-                    return
-        except Exception:
-            pass
-        try:
-            if self._thread is not None:
-                self._thread.deleteLater()   # the worker was deleted on its own loop via finished
-        except Exception:
-            pass
+        thread, worker = self._thread, self._worker
         self._worker = None
         self._thread = None
+        if thread is None:
+            return
+        if worker is not None:
+            try:
+                worker.data_ready.disconnect(self.payload_ready)
+                self._request_sample.disconnect(worker.sample)
+            except (TypeError, RuntimeError):
+                pass
+        retire_qt_thread(thread, worker)

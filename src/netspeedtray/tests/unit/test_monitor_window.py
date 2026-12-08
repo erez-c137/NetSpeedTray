@@ -7,6 +7,7 @@ the idle-RAM win.
 import os
 import subprocess
 import sys
+import threading
 from unittest.mock import MagicMock
 
 import pytest
@@ -77,6 +78,65 @@ def test_monitor_forces_hardware_collection_while_open(q_app):
     assert mw.monitor_thread._force_hardware_collection is True
     win._set_force_hardware(False)
     assert mw.monitor_thread._force_hardware_collection is False
+
+
+@pytest.mark.parametrize("kind", ["hardware", "network"])
+def test_closing_process_feed_leaves_an_inflight_poll_to_finish(kind, qtbot, monkeypatch, mocker):
+    from PyQt6 import sip
+    from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
+
+    from netspeedtray.core import thread_reaper
+    from netspeedtray.utils import rdp_utils
+    from netspeedtray.views.monitor.hardware import feed as hardware
+    from netspeedtray.views.monitor.network import app_feed as network
+
+    entered, release, gpu_closed = threading.Event(), threading.Event(), threading.Event()
+
+    class HeldSampler(QObject):
+        data_ready = pyqtSignal(object)
+        error = pyqtSignal(str)
+
+        @pyqtSlot()
+        def sample(self):
+            entered.set()
+            release.wait(5)
+            self.data_ready.emit({})
+
+        @pyqtSlot()
+        def close_gpu_query(self):
+            gpu_closed.set()
+
+    monkeypatch.setattr(rdp_utils, "is_rdp_session", lambda: False)
+    if kind == "hardware":
+        monkeypatch.setattr(hardware, "HardwareActivityWorker", HeldSampler)
+        feed = hardware.HardwareFeed()
+    else:
+        monkeypatch.setattr(network, "AppActivityWorker", HeldSampler)
+        feed = network.AppActivityFeed()
+
+    values = []
+    feed.payload_ready.connect(values.append)
+    feed.start()
+    thread = feed._thread
+    join = thread.wait
+    wait = mocker.spy(thread, "wait")
+    try:
+        qtbot.waitUntil(entered.is_set)
+        feed.teardown()
+        wait.assert_not_called()
+        assert feed._thread is None and thread.isRunning()
+        assert thread_reaper.any_running()
+        feed.teardown()
+    finally:
+        release.set()
+        if not sip.isdeleted(thread):
+            thread.quit()
+            assert join(2000)
+
+    qtbot.waitUntil(lambda: sip.isdeleted(thread))
+    assert id(thread) not in thread_reaper._RETIRING_QT_THREADS
+    assert not values
+    assert gpu_closed.is_set() == (kind == "hardware")
 
 
 def test_import_firewall_no_matplotlib_at_module_scope():

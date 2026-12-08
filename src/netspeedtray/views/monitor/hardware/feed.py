@@ -15,6 +15,7 @@ from typing import Optional
 
 from PyQt6.QtCore import QObject, QThread, QTimer, pyqtSignal
 
+from netspeedtray.core.thread_reaper import retire_qt_thread
 from netspeedtray.views.monitor.hardware.worker import HardwareActivityWorker
 
 
@@ -49,13 +50,16 @@ class HardwareFeed(QObject):
         self._worker = HardwareActivityWorker()
         self._worker.moveToThread(self._thread)
         self._worker.data_ready.connect(self.payload_ready)
-        self._worker.error.connect(lambda m: self.logger.debug("hardware feed worker error: %s", m))
+        self._worker.error.connect(self._on_worker_error)
         self._request_sample.connect(self._worker.sample)
         # On thread finish (during quit), release the PDH query then delete the worker - both on the
         # worker's own loop, so neither is lost to a stopped event loop.
         self._thread.finished.connect(self._worker.close_gpu_query)
         self._thread.finished.connect(self._worker.deleteLater)
         self._thread.start()
+
+    def _on_worker_error(self, message: str) -> None:
+        self.logger.debug("hardware feed worker error: %s", message)
 
     def start(self) -> None:
         self._ensure_worker()
@@ -70,27 +74,15 @@ class HardwareFeed(QObject):
 
     def teardown(self) -> None:
         self.stop()
-        try:
-            if self._worker is not None:
-                self._worker.data_ready.disconnect(self.payload_ready)
-                self._request_sample.disconnect(self._worker.sample)
-        except Exception:
-            pass
-        try:
-            if self._thread is not None:
-                self._thread.quit()
-                if not self._thread.wait(1500):
-                    # Don't hang the GUI on an in-flight psutil.process_iter sweep - finished ->
-                    # close_gpu_query/deleteLater still run when the sample completes (safe on a
-                    # finished loop). The orphaned thread/worker self-release shortly after.
-                    self.logger.debug("hardware feed thread slow to quit; releasing without blocking")
-                    return
-        except Exception:
-            pass
-        try:
-            if self._thread is not None:
-                self._thread.deleteLater()
-        except Exception:
-            pass
+        thread, worker = self._thread, self._worker
         self._worker = None
         self._thread = None
+        if thread is None:
+            return
+        if worker is not None:
+            try:
+                worker.data_ready.disconnect(self.payload_ready)
+                self._request_sample.disconnect(worker.sample)
+            except (TypeError, RuntimeError):
+                pass
+        retire_qt_thread(thread, worker)
