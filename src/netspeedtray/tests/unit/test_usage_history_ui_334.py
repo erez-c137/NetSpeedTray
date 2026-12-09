@@ -4,17 +4,19 @@ WidgetState wiring (same adapters as the card's Today), and Settings > Advanced 
 """
 import csv
 import sqlite3
+import threading
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
 from netspeedtray.constants.i18n import I18nStrings
 from netspeedtray.core.db import schema_v8 as S8
-from netspeedtray.core.db.history_reader import DayVolume, V8HistoryReader
+from netspeedtray.core.db.history_reader import DayVolume, HourVolume, V8HistoryReader, local_day_bounds
 from netspeedtray.core.widget_state import WidgetState
 from netspeedtray.views.monitor.usage_history_sheet import (
     UsageHistorySheet, VIEW_DAYS, VIEW_MONTHS, VIEW_YEARS)
@@ -135,6 +137,74 @@ def test_export_writes_the_shown_view_in_bytes(qt_owned, tmp_path, monkeypatch):
     assert sum(int(r[1]) for r in rows[1:]) == 300 * 10 ** 9
     assert rows[-1][0] == f"{TODAY.year:04d}-{TODAY.month:02d}"     # oldest first in the file
     assert {r[4] for r in rows[1:]} <= {"true", "false"}
+
+
+def test_open_day_click_bar_and_export_the_same_hourly_rows(qt_owned, qtbot, tmp_path, monkeypatch):
+    sheet, ws = _sheet(qt_owned)
+    queries = []
+    start, _ = local_day_bounds(TODAY)
+
+    def read(day):
+        queries.append((day, threading.get_ident()))
+        return [HourVolume(start, 500, 1500, False), HourVolume(start + 7200, 100, 900, True)]
+
+    ws.get_metered_hourly_volume = read
+    sheet.show()
+    qtbot.waitUntil(sheet.is_loaded)
+    day = sheet._table.visualItemRect(sheet._table.item(0, 0)).center()
+    qtbot.mouseClick(sheet._table.viewport(), Qt.MouseButton.LeftButton, pos=day)
+    qtbot.waitUntil(lambda: sheet._hour_table.isVisible())
+    assert [day for day, _ in queries] == [TODAY]
+    assert queries[0][1] != threading.get_ident()
+    assert sheet._hour_table.rowCount() == 2
+    assert sheet._chart._hours[1][2] is None
+    assert sheet._chart._hours[2][2] == 1000
+    assert sheet._hour_table.item(1, 3).text().startswith("~")
+
+    plot = sheet._chart._plot()
+    bar = QPoint(round(plot.left() + 2.5 * plot.width() / len(sheet._chart._hours)), round(plot.center().y()))
+    qtbot.mouseClick(sheet._chart, Qt.MouseButton.LeftButton, pos=bar)
+    assert sheet._hour_table.currentRow() == 1
+    assert sheet._chart._selected == start + 7200
+
+    out = tmp_path / "hours.csv"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(out), ""))
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: 0)
+    sheet._export_btn.click()
+    with out.open(encoding="utf-8") as f:
+        rows = list(csv.reader(f))
+    assert datetime.fromisoformat(rows[1][0]).timestamp() == start
+    assert rows[1][1:] == ["1500", "500", "2000", "false"]
+    assert rows[2][1:] == ["900", "100", "1000", "true"]
+    sheet._back_btn.click()
+    assert sheet._table.isVisible() and sheet._hour_table.isHidden()
+    assert sheet._table.rowCount() == 60
+
+
+def test_switching_days_drops_an_older_hourly_read(qt_owned, qtbot):
+    sheet, ws = _sheet(qt_owned)
+    entered, release = threading.Event(), threading.Event()
+    yesterday = TODAY - timedelta(days=1)
+
+    def read(day):
+        if day == TODAY:
+            entered.set()
+            release.wait(5)
+        start, _ = local_day_bounds(day)
+        return [HourVolume(start, 0, 100, False)]
+
+    ws.get_metered_hourly_volume = read
+    qtbot.waitUntil(sheet.is_loaded)
+    try:
+        sheet._table.cellClicked.emit(0, 0)
+        qtbot.waitUntil(entered.is_set)
+        sheet._back_btn.click()
+        sheet._table.cellClicked.emit(1, 0)
+        assert sheet._hour_day == yesterday
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: bool(sheet._hours))
+    assert sheet._hours[0].start.date() == yesterday
 
 
 @pytest.mark.parametrize("lang", ["de_DE", "he_IL", "ja_JP", "hu_HU"])
