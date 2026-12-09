@@ -249,6 +249,19 @@ def test_teach_line_once_and_never_under_disable_tips(monkeypatch):
     assert fake._hover_conn_row().teach is False
 
 
+@pytest.mark.parametrize("action", sorted(constants.config.defaults.CLICK_ACTION_CHOICES))
+def test_teach_line_only_when_double_click_opens_the_history(monkeypatch, action):
+    """The line says "Double-click for your connection history": only true for the "Open Monitor"
+    double-click (input_handler routes only that one to the history while a mark shows)."""
+    from netspeedtray.core import startup_notices
+    monkeypatch.setattr(startup_notices, "tips_disabled_by_policy", lambda: False)
+    fake = _fake(ConnKind.ROUTER_LOST, double_click_action=action)
+    fake._hover_internet_offer = lambda: None
+    want = action == constants.config.defaults.CLICK_ACTION_OPEN_MONITOR
+    assert fake._hover_conn_row().teach is want
+    assert bool(fake.config.get("conn_state_taught", False)) is want   # not used up while untrue
+
+
 def test_hover_offer_follows_internet_offer_available(monkeypatch):
     from netspeedtray.views.monitor import internet_offer as IO
     monkeypatch.setattr(IO, "offers_disabled_by_policy", lambda: False)

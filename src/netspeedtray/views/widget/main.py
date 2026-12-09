@@ -1928,8 +1928,14 @@ class NetworkSpeedWidget(QWidget):
 
     def _conn_teach_due(self) -> bool:
         """The one-time "Double-click for your connection history" line is due: enabled (it waits for
-        the connection history, TEACH_LINE_ENABLED), not shown before, and IT has not turned tips off."""
+        the connection history, TEACH_LINE_ENABLED), not shown before, IT has not turned tips off, and a
+        double-click does open the history (input_handler: only the default "Open Monitor" action
+        opens it while a mark shows - with any other action the line would teach a gesture that does
+        something else)."""
         if not constants.network.connection.TEACH_LINE_ENABLED:
+            return False
+        d = constants.config.defaults
+        if self.config.get("double_click_action", d.DEFAULT_DOUBLE_CLICK_ACTION) != d.CLICK_ACTION_OPEN_MONITOR:
             return False
         if bool(self.config.get("conn_state_taught", False)):
             return False
