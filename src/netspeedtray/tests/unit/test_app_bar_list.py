@@ -82,6 +82,33 @@ def test_no_spacer_or_widget_leak_across_ticks(q_app):
     assert lst._list_layout.count() == 3   # 2 rows + 1 trailing stretch, not growing
 
 
+def test_refresh_keeps_layout_items_and_styles_until_they_change(qt_owned, mocker, monkeypatch):
+    from netspeedtray.utils import styles
+
+    lst = qt_owned(AppBarList(I18nStrings("en_US")))
+    payload = _payload([_row("a", 4, est=1), _row("b", 2)])
+    lst.set_payload(payload)
+    layout = lst._list_layout
+    item_a, item_b = layout.itemAt(0), layout.itemAt(1)
+    row_a = lst._rows["a"]
+    frame_style = mocker.spy(row_a, "setStyleSheet")
+    name_style = mocker.spy(row_a._name, "setStyleSheet")
+
+    lst.set_payload(_payload([_row("a", 5, est=2), _row("b", 2)]))
+    assert layout.itemAt(0) is item_a and layout.itemAt(1) is item_b
+    frame_style.assert_not_called()
+    name_style.assert_not_called()
+    assert row_a._count.text() == "5" and "2 active" in row_a.accessibleName()
+
+    changed = {**styles.semantic_colors(), "subtle_fill": "#112233", "text_primary": "#223344"}
+    monkeypatch.setattr(styles, "semantic_colors", lambda: changed)
+    lst.set_payload(_payload([_row("a", 4), _row("b", 2, est=1)]))
+    assert layout.itemAt(0).widget() is lst._rows["b"]
+    assert layout.itemAt(1).widget() is row_a
+    assert "#112233" in row_a.styleSheet()
+    assert "#223344" in lst._rows["b"]._name.styleSheet()
+
+
 def test_activity_bar_paints(q_app):
     bar = _ActivityBar()
     bar.resize(120, 8)
