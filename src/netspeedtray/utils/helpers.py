@@ -980,12 +980,14 @@ def clock_label(when: datetime, language: Optional[str]) -> str:
 
 
 def drop_time_label(last: datetime, now: datetime, language: Optional[str]) -> str:
-    """The "last" drop's time: HH:MM today, else the locale's numeric short date without the year
-    plus HH:MM ("10/11 16:48", "11.10 16:48") - an old drop must not read as this morning's. The
-    locale gives the day/month ORDER only: digits stay Western in every language, as every clock
-    and value does (helpers.fixed_digits) - formatted under QLocale "C", never "১১/১০"."""
+    """The "last" drop's time: the clock today, else the locale's numeric short date without the year
+    plus the clock ("10/11 4:48 PM", "11.10 16:48") - an old drop must not read as this morning's.
+    The clock is ``clock_label`` (the language's own 12 h / 24 h), the same as the drop
+    notifications', so the widget, the Monitor and a notification always agree. The locale gives the
+    day/month ORDER only: digits stay Western in every language, as every clock and value does
+    (helpers.fixed_digits) - formatted under QLocale "C", never "১১/১০"."""
     import re
-    hm = last.strftime("%H:%M")
+    hm = clock_label(last, language)
     if last.date() == now.date():
         return hm
     fallback = constants.network.latency.OUTAGE_LAST_DATE_FALLBACK_FORMAT

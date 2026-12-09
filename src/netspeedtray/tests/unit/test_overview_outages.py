@@ -637,8 +637,8 @@ def test_the_overview_matches_the_stats_sheets_internet_block(router_and_interne
 def test_last_drop_shows_a_date_when_it_was_not_today():
     from netspeedtray.views.monitor.overview.tab import drop_time_label
     now = datetime(2026, 11, 18, 10, 0)
-    assert drop_time_label(datetime(2026, 11, 18, 8, 40), now, "en_US") == "08:40"
-    assert drop_time_label(datetime(2026, 10, 11, 16, 48), now, "en_US") == "10/11 16:48"
+    assert drop_time_label(datetime(2026, 11, 18, 8, 40), now, "en_US") == "8:40 AM"
+    assert drop_time_label(datetime(2026, 10, 11, 16, 48), now, "en_US") == "10/11 4:48 PM"
     de = drop_time_label(datetime(2026, 10, 11, 16, 48), now, "de_DE")
     assert de.startswith("11.10") and de.endswith("16:48") and "2026" not in de and "26 " not in de
 
@@ -664,7 +664,7 @@ def test_red_means_a_recent_drop(q_app):
     assert colors["good"] in ov._context_right_text(mw)
 
 
-@pytest.mark.parametrize("lang, want", [("en_US", "10/11 16:48"), ("de_DE", "11.10 16:48"),
+@pytest.mark.parametrize("lang, want", [("en_US", "10/11 4:48 PM"), ("de_DE", "11.10 16:48"),
                                         ("bn_BD", None), ("he_IL", None), ("ja_JP", None)])
 def test_the_last_drops_date_keeps_western_digits_in_every_language(lang, want):
     """A clock or value stays in Western digits in every language (helpers.fixed_digits); the locale
@@ -672,7 +672,7 @@ def test_the_last_drops_date_keeps_western_digits_in_every_language(lang, want):
     import re as _re
     from netspeedtray.views.monitor.overview.tab import drop_time_label
     got = drop_time_label(datetime(2026, 10, 11, 16, 48), datetime(2026, 11, 18, 10, 0), lang)
-    assert _re.fullmatch(r"[0-9./\- ]+ 16:48", got), got
+    assert _re.fullmatch(r"[0-9./\- ]+ (16:48|4:48 PM)", got), got
     assert "11" in got and "10" in got and "2026" not in got
     if want:
         assert got == want
@@ -694,8 +694,28 @@ def test_across_local_midnight_a_recent_drop_is_dated_and_still_red():
     from netspeedtray.views.monitor.overview.tab import drop_color, drop_time_label
     last, now = datetime(2026, 11, 17, 23, 50), datetime(2026, 11, 18, 0, 10)
     assert drop_color(last, now) == constants.network.latency.VERDICT_COLORS["slow"]
-    assert drop_time_label(last, now, "en_US") == "11/17 23:50"
-    assert drop_time_label(datetime(2026, 11, 18, 0, 5), now, "en_US") == "00:05"
+    assert drop_time_label(last, now, "en_US") == "11/17 11:50 PM"
+    assert drop_time_label(datetime(2026, 11, 18, 0, 5), now, "en_US") == "12:05 AM"
+
+
+_ALL_LANGS = ("en_US de_DE es_ES fr_FR nl_NL pl_PL ru_RU ko_KR sl_SI ja_JP zh_CN zh_TW he_IL tr_TR "
+              "it_IT hu_HU bn_BD").split()
+
+
+@pytest.mark.parametrize("lang", _ALL_LANGS)
+def test_drop_times_use_the_same_clock_as_the_notifications(lang):
+    """The widget's "since", the Monitor's "last" and a drop notification's time read the same in
+    every language: helpers.clock_label (12 h / 24 h as the language writes it), Western digits."""
+    import re as _re
+    from netspeedtray.utils.helpers import clock_label, drop_time_label
+    now = datetime(2026, 11, 18, 23, 0)
+    for h, m in ((9, 5), (15, 5), (0, 30)):
+        t = datetime(2026, 11, 18, h, m)
+        got = drop_time_label(t, now, lang)
+        assert got == clock_label(t, lang)
+        assert all(ch in "0123456789" for ch in got if ch.isdigit()), got
+    older = drop_time_label(datetime(2026, 10, 11, 16, 48), now, lang)
+    assert older.endswith(clock_label(datetime(2026, 10, 11, 16, 48), lang)), older
 
 
 # --- the internet line's coverage (2.2.2 live test F2) -----------------------------------------------
