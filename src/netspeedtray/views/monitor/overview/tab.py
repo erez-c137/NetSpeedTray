@@ -549,10 +549,11 @@ class OverviewTab(QWidget):
         # Tab-reachable: after Turn on / Not now focus lands here, so Narrator reads the new status.
         # Only while it says something (_render_health_strip): an empty line is no Tab stop - Narrator
         # would read an unnamed "group"/"text" (VM round 2).
-        self._context_r_lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         # 2.3 C5: the health line is the door to the connection history (a link: click, or Tab + Enter).
         self._context_r_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse
                                                     | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        # AFTER the flags: keyboard-accessible links switch QLabel to a Tab stop, so an empty line would be one.
+        self._context_r_lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._context_r_lbl.setOpenExternalLinks(False)
         self._context_r_lbl.linkActivated.connect(lambda _href: self._open_connection_history())
         strip.addWidget(self._session_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
