@@ -397,15 +397,82 @@ def test_overview_health_line_is_a_link_to_the_history(qt_owned, monkeypatch):
     assert "href" not in lbl.text()
 
 
-def test_overview_link_opens_at_the_overview_period(monkeypatch):
+def _overview(key, events, monkeypatch=None, got=None):
+    """An OverviewTab stand-in with the real health-line and link methods."""
+    from netspeedtray.views.monitor.overview import tab as T
+    ov = types.SimpleNamespace(_main_widget=types.SimpleNamespace(config=dict(CFG)), _config=dict(CFG),
+                               _i18n=EN, window=lambda: None, _period_key=lambda: key,
+                               _latency_events=events, _health_hop_reload=False,
+                               _window=lambda: (datetime.fromtimestamp(NOW - DAY), datetime.fromtimestamp(NOW), False))
+    for name in ("_tr", "_latency_label", "_covered_since", "_checking_html"):
+        setattr(ov, name, getattr(T.OverviewTab, name).__get__(ov))
+    if monkeypatch is not None:
+        monkeypatch.setattr(S, "open_connection_history", lambda mw, cfg, i18n, **kw: got.update(kw))
+    return ov
+
+
+def test_overview_link_opens_at_the_overview_window(monkeypatch):
     from netspeedtray.views.monitor.overview import tab as T
     got = {}
-    monkeypatch.setattr(S, "open_connection_history",
-                        lambda mw, cfg, i18n, parent=None, outage_id=0, range_key=None: got.update(rk=range_key))
-    ov = types.SimpleNamespace(_main_widget=types.SimpleNamespace(config={}), _config={}, _i18n=EN,
-                               window=lambda: None, _period_key=lambda: "TIMELINE_WEEK")
+    a, b = datetime.fromtimestamp(NOW - 4 * 3600), datetime.fromtimestamp(NOW)
+    T.OverviewTab._open_connection_history(_overview(
+        "TIMELINE_4_HOURS", {"hop": "anchor", "window_start": a, "window_end": b}, monkeypatch, got))
+    assert got["range_key"] == "TIMELINE_4_HOURS" and got["window"] == (a, b)
+    # Nothing read yet: the period resolved now, never no window.
+    got.clear()
+    T.OverviewTab._open_connection_history(_overview("TIMELINE_4_HOURS", None, monkeypatch, got))
+    assert got["window"] == (datetime.fromtimestamp(NOW - DAY), datetime.fromtimestamp(NOW))
+
+
+@pytest.mark.parametrize("index", sorted(constants.data.history_period.PERIOD_MAP))
+def test_sheet_counts_what_the_overview_line_counted(qt_owned, qtbot, ws, monkeypatch, index):
+    """For every Overview period: the Overview's health line (its own read and render) and the sheet
+    its link opens say the same drop count, and the sheet lists that many drop rows."""
+    from netspeedtray.views.monitor.overview import tab as T
+    key = constants.data.history_period.PERIOD_MAP[index]
+    now = datetime.fromtimestamp(NOW)
+    monkeypatch.setattr(T, "_boot_time", lambda: now - timedelta(days=3))
+    ws.get_overview_window = lambda *a: (None, {}, True)
+    # A 30-hour session holds the router drop 25 h ago: resolving "Session" without the Overview's
+    # session start (a 24 h fallback) would miss it.
+    start, end, _s = T._resolve_window(ws, key, now, now - timedelta(hours=30),
+                                       lambda: ws.get_earliest_data_timestamp(flush=False))
+    _series, _summ, events, _cov, ok = T._read_db(ws, start, end, False, 1.0, True, None, True)
+    assert ok
+    got = {}
+    ov = _overview(key, events, monkeypatch, got)
+    html, _hop = T.OverviewTab._connection_health(ov, types.SimpleNamespace(latency_gw=3.0, latency_anchor=14.0))
+    count = events["count"]
+    assert (f">{count} drops<" in html) if count else ("steady" in html)
     T.OverviewTab._open_connection_history(ov)
-    assert got == {"rk": "TIMELINE_WEEK"}
+    s = _sheet(qt_owned, ws, range_key=got["range_key"], window=got["window"])
+    h = _loaded(qtbot, s)
+    assert s.range_key() == key
+    assert h.summary.count == count
+    assert sum(1 for e in h.entries if e.kind == CH.KIND_DROP) == count
+    if count:
+        assert (f"{count} drops" if count > 1 else "1 drop") in s.summary_label()
+    if key not in constants.network.history.RANGES:
+        # The opener's own period, as a temporary segment named with the Monitor's label.
+        assert any(v == key for v, _b in s._seg._items)
+
+
+def test_the_extra_segment_keeps_its_window_and_the_sheet_ranges_still_work(qt_owned, qtbot, ws):
+    # The Overview read a minute before the click: the sheet reads that window, not a fresh one.
+    a, b = datetime.fromtimestamp(NOW - 4 * 3600 - 60), datetime.fromtimestamp(NOW - 60)
+    s = _sheet(qt_owned, ws, range_key="TIMELINE_4_HOURS", window=(a, b))
+    h = _loaded(qtbot, s)
+    assert (h.start, h.end) == (a.timestamp(), b.timestamp())
+    keys = [v for v, _b in s._seg._items]
+    assert keys[0] == "TIMELINE_4_HOURS" and keys[1:] == list(constants.network.history.RANGES)
+    # No "in the last 4 Hours": the segment names the period.
+    assert S.summary_text(_hist([], summary=CH.Summary("anchor", 0, 0.0, None, 9)), "TIMELINE_4_HOURS",
+                          EN, b) == "No drops recorded."
+    s._seg.setValue("TIMELINE_WEEK")
+    qtbot.waitUntil(lambda: s.history() is not None and s.history().end - s.history().start > 6 * DAY,
+                    timeout=10000)
+    s._seg.setValue("TIMELINE_4_HOURS")
+    qtbot.waitUntil(lambda: s.history() is not None and s.history().start == a.timestamp(), timeout=10000)
 
 
 def test_network_header_has_the_history_button(qt_owned):

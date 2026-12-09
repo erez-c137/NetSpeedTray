@@ -165,7 +165,7 @@ def window_outages(ws, start: datetime, end: datetime, latency_enabled: bool,
     else:
         events["rows"] = len(rows)
         events["first"] = min((r.ts for r in rows if getattr(r, "ts", None) is not None), default=None)
-    events["window_start"] = start
+    events["window_start"], events["window_end"] = start, end
     return events
 
 

@@ -96,26 +96,6 @@ def test_a_lane_without_rows_is_not_measured(tmp_path):
 
 # --------------------------------------------------------------------------- counts match Overview
 
-def test_summary_is_the_overview_call(week):
-    """The sheet's summary IS window_outages - the call the Overview's health line makes - so the two
-    always say the same count for the same window."""
-    ws, h, _info, (start, end) = week
-    ev = CH.window_outages(ws, start, end, True, True)
-    assert ev["hop"] == HOP_ANCHOR
-    assert h.summary.count == ev["count"] > 0
-    assert h.summary.total_down_seconds == pytest.approx(ev["total_down_seconds"])
-    assert h.summary.last_start == ev["last_start"]
-
-
-def test_overview_reads_through_window_outages():
-    """The Overview's _read_db makes the same call (one code path - a copy would drift)."""
-    import inspect
-    from netspeedtray.views.monitor.overview import tab
-    src = inspect.getsource(tab._read_db)
-    assert "window_outages(" in src
-    assert "monitor_outages(" not in src
-
-
 def test_every_counted_drop_is_a_row(week):
     """Every drop the summary counts is listed (by start), and nothing else is listed as a drop."""
     ws, h, _info, (start, end) = week

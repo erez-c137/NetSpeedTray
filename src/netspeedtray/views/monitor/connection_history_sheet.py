@@ -92,6 +92,10 @@ def _lang(i18n) -> Optional[str]:
 
 
 def range_text(key: str, i18n) -> str:
+    """A segment's label: the sheet's own range words, or - for the temporary segment an opener's
+    period adds (30 minutes, Session, ...) - the Monitor's own label for that period."""
+    if key not in _RANGE_TEXT and key in constants.data.history_period.PERIOD_MAP.values():
+        return _tr(i18n, key, key)
     k, default = _RANGE_TEXT.get(key, _RANGE_TEXT[constants.network.history.DEFAULT_RANGE])
     return _tr(i18n, k, default)
 
@@ -177,7 +181,9 @@ def summary_text(h: CH.ConnectionHistory, range_key: str, i18n, now: datetime) -
         word = _tr(i18n, "CONN_HEALTH_STEADY_SINCE", "steady since {time}").format(
             time=_ltr(drop_time_label(since, now, _lang(i18n)), i18n))
         return _line(f"{hop}: {word}", i18n)
-    every = range_key == "TIMELINE_ALL"
+    # An opener's own period (Session, 4 hours, ...) has no "in the last {range}" phrase: the segment
+    # beside the line names it, so it reads as "All" does.
+    every = range_key == "TIMELINE_ALL" or range_key not in _RANGE_TEXT
     rng = range_text(range_key, i18n)
     if not h.public_enabled and h.internet_checked:
         # The internet WAS checked in this range (turned off since): never "aren't checked".
@@ -832,7 +838,8 @@ class ConnectionHistorySheet(QDialog):
 
     def __init__(self, widget_state, config: Dict[str, Any], i18n, *, range_key: Optional[str] = None,
                  outage_id: int = 0, state_fn: Optional[Callable[[], Any]] = None, main_widget=None,
-                 parent=None, clock: Callable[[], float] = time.time) -> None:
+                 parent=None, clock: Callable[[], float] = time.time,
+                 window: Optional[Tuple[datetime, datetime]] = None) -> None:
         super().__init__(parent)
         self._ws = widget_state
         self._config = config
@@ -841,7 +848,23 @@ class ConnectionHistorySheet(QDialog):
         self._mw = main_widget
         self._clock = clock
         self.logger = logging.getLogger("NetSpeedTray.ConnectionHistory")
-        self._range = range_for(range_key, outage_id, clock())
+        # ``window``: the opener's exact (start, end) for ``range_key`` - the Overview's, so the sheet
+        # counts the drops its line counted. A period the sheet has no range for (Session, 4 hours,
+        # ...) gets a temporary extra segment that keeps reading that window; one of the sheet's own
+        # ranges reads it once, then resolves afresh like any range.
+        self._extra: Optional[str] = None
+        self._fixed: Dict[str, Tuple[datetime, datetime]] = {}
+        self._fixed_once: Optional[str] = None
+        ranges = constants.network.history.RANGES
+        if window is not None and range_key and (not outage_id or self._holds(window, outage_id)):
+            self._range = range_key
+            self._fixed[range_key] = (window[0], window[1])
+            if range_key in ranges:
+                self._fixed_once = range_key
+            else:
+                self._extra = range_key
+        else:
+            self._range = range_for(range_key, outage_id, clock())
         self._pending_outage = int(outage_id or 0)
         self._history: Optional[CH.ConnectionHistory] = None
         self._seq = 0
@@ -868,7 +891,7 @@ class ConnectionHistorySheet(QDialog):
         title.setStyleSheet(f"color: {c['text_primary']}; background: transparent;")
         head.addWidget(title)
         head.addStretch(1)
-        self._seg = Win11Segmented([(range_text(key, i18n), key) for key in constants.network.history.RANGES])
+        self._seg = Win11Segmented([(range_text(key, i18n), key) for key in self._segment_keys()])
         self._seg.setValue(self._range)
         self._seg.valueChanged.connect(self._on_range_changed)
         head.addWidget(self._seg)
@@ -1022,8 +1045,13 @@ class ConnectionHistorySheet(QDialog):
                 state = None
         now = self._clock()
 
+        fixed = self._fixed.get(key)
+        if key == self._fixed_once:
+            self._fixed.pop(key, None)
+            self._fixed_once = None
+
         def read():
-            start, end = resolve_window(ws, key, datetime.fromtimestamp(now))
+            start, end = fixed if fixed is not None else resolve_window(ws, key, datetime.fromtimestamp(now))
             return CH.read_connection_history(ws, start, end, cfg, state=state, now=now)
 
         self._summary.setText(self._tr("STATS_DETAIL_LOADING", "Reading history…"))
@@ -1070,8 +1098,23 @@ class ConnectionHistorySheet(QDialog):
         self.history_loaded.emit()
 
     # ----------------------------------------------------------------- interaction
+    def _segment_keys(self) -> List[str]:
+        """The segments: the sheet's ranges, plus the opener's own period (if any) where it falls."""
+        keys = list(constants.network.history.RANGES)
+        if self._extra is not None:
+            cut = constants.data.history_period.CUTOFF_DAYS
+            days = cut.get(self._extra)
+            at = 0 if days is None else sum(1 for k in keys if k != "TIMELINE_ALL" and cut.get(k, 0) < days)
+            keys.insert(at, self._extra)
+        return keys
+
+    @staticmethod
+    def _holds(window: Tuple[datetime, datetime], outage_id: int) -> bool:
+        match = constants.network.history.ENTRY_MATCH_SEC
+        return window[0].timestamp() - match <= float(outage_id) <= window[1].timestamp() + match
+
     def _on_range_changed(self, value) -> None:
-        if value in constants.network.history.RANGES and value != self._range:
+        if value in self._segment_keys() and value != self._range:
             self._range = value
             self._request()
 
@@ -1084,7 +1127,11 @@ class ConnectionHistorySheet(QDialog):
     def select_outage(self, outage_id: int) -> None:
         """A later notification click while the sheet is open: select it, widening the range if it is
         outside the current one."""
-        want = range_for(self._range, outage_id, self._clock())
+        fixed = self._fixed.get(self._range) if self._range == self._extra else None
+        if fixed is not None and self._holds(fixed, outage_id):
+            want = self._range
+        else:
+            want = range_for(self._range, outage_id, self._clock())
         self._pending_outage = int(outage_id or 0)
         if want != self._range:
             self._range = want
@@ -1228,11 +1275,12 @@ def open_sheet() -> Optional[ConnectionHistorySheet]:
 
 
 def open_connection_history(main_widget, config: Optional[Dict[str, Any]], i18n, parent=None,
-                            outage_id: int = 0, range_key: Optional[str] = None) -> None:
+                            outage_id: int = 0, range_key: Optional[str] = None,
+                            window: Optional[Tuple[datetime, datetime]] = None) -> None:
     """Open the sheet modally - the one opener every entry point shares (Overview health line, the
     notification's "Show history", the widget's hover card / double-click, the Network tab). An open
     sheet is reused: it selects ``outage_id`` instead of stacking a second one. No-op without a widget
-    state."""
+    state. ``window``: the opener's exact (start, end) for ``range_key`` (the Overview's)."""
     global _open_sheet
     existing = open_sheet()
     if existing is not None:
@@ -1253,7 +1301,8 @@ def open_connection_history(main_widget, config: Optional[Dict[str, Any]], i18n,
     sheet = None
     try:
         sheet = ConnectionHistorySheet(ws, cfg, i18n, range_key=range_key, outage_id=outage_id,
-                                       state_fn=state, main_widget=main_widget, parent=parent)
+                                       state_fn=state, main_widget=main_widget, parent=parent,
+                                       window=window)
         _open_sheet = weakref.ref(sheet)
         sheet.exec()
     except Exception as e:

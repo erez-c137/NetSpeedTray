@@ -1543,12 +1543,17 @@ class OverviewTab(QWidget):
         open_usage_history(mw, getattr(mw, "config", None) or self._config, self._i18n, parent=self.window())
 
     def _open_connection_history(self) -> None:
-        """The health line's link (2.3 C5): the connection history sheet, at the Overview's period (the
-        nearest of the sheet's ranges - the same drops the line counted when the period is one of them)."""
+        """The health line's link (2.3 C5): the connection history sheet over the very window the line
+        counted (its read's start / end; the period resolved now while none is read yet), so the sheet
+        says the same count. A period the sheet has no range for shows as an extra segment."""
         from netspeedtray.views.monitor.connection_history_sheet import open_connection_history
         mw = self._main_widget
+        ev = self._latency_events or {}
+        start, end = ev.get("window_start"), ev.get("window_end")
+        if not isinstance(start, datetime) or not isinstance(end, datetime):
+            start, end, _s = self._window()
         open_connection_history(mw, getattr(mw, "config", None) or self._config, self._i18n,
-                                parent=self.window(), range_key=self._period_key())
+                                parent=self.window(), range_key=self._period_key(), window=(start, end))
 
     def _open_connection_check(self) -> None:
         """The hero's "Check connection" action - the one-shot report sheet (2.2 D3)."""
