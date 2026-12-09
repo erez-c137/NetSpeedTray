@@ -40,6 +40,7 @@ _COLOR_WINDOW = 5
 _COLOR_WINDOWTEXT = 8
 _COLOR_HIGHLIGHT = 13
 _COLOR_HIGHLIGHTTEXT = 14   # integration 2.2.2: #592's Flyout HC colours (moved up beside #590's)
+_COLOR_GRAYTEXT = 17
 _COLOR_HOTLIGHT = 26     # the system hyperlink colour (High Contrast themes set it per theme)
 
 
@@ -50,6 +51,9 @@ class TaskbarAppearance:
     high_contrast: bool = False
     hc_text: Optional[str] = None          # COLOR_WINDOWTEXT as #RRGGBB, in High Contrast only
     hc_background: Optional[str] = None    # COLOR_WINDOW as #RRGGBB, in High Contrast only
+    # COLOR_GRAYTEXT as #RRGGBB, in High Contrast only: the widget's values while a connection mark is
+    # up (2.3 C10) - the theme's own "dimmed" text, never an opacity.
+    hc_gray_text: Optional[str] = None
     accent_on: bool = False
     accent_bar: Optional[str] = None       # the accent taskbar's colour as #RRGGBB
 
@@ -84,6 +88,19 @@ def read_high_contrast() -> tuple:
     except Exception as e:   # pragma: no cover - defensive; a failed read is "not on"
         logger.debug("High Contrast read failed: %s", e)
         return False, None, None
+
+
+def _read_sys_color(index: int) -> Optional[str]:
+    """GetSysColor(``index``) as #RRGGBB, or None when unreadable (or not Windows)."""
+    if sys.platform != "win32":
+        return None
+    try:
+        get = ctypes.windll.user32.GetSysColor
+        get.restype = ctypes.c_uint32
+        return _colorref_hex(get(index))
+    except Exception as e:   # pragma: no cover - defensive
+        logger.debug("System colour %d unreadable: %s", index, e)
+        return None
 
 
 def read_high_contrast_link_colors() -> Optional[dict]:
@@ -181,6 +198,7 @@ def read_taskbar_appearance(shell_light: bool) -> TaskbarAppearance:
     utils/color_scheme and refreshed on a theme-change broadcast)."""
     hc_on, hc_text, hc_back = read_high_contrast()
     if hc_on:
-        return TaskbarAppearance(high_contrast=True, hc_text=hc_text, hc_background=hc_back)
+        return TaskbarAppearance(high_contrast=True, hc_text=hc_text, hc_background=hc_back,
+                                 hc_gray_text=_read_sys_color(_COLOR_GRAYTEXT))
     accent_on, bar = read_accent_taskbar(shell_light)
     return TaskbarAppearance(accent_on=accent_on, accent_bar=bar)

@@ -699,5 +699,21 @@
     "SUPPORT_PROMPT_RATE_BUTTON": "Store-এ রেটিং দিন",
     "SUPPORT_PROMPT_STAR_BUTTON": "GitHub-এ স্টার দিন",
     "SUPPORT_PROMPT_SUPPORT_LINK": "প্রজেক্টটি সমর্থন করুন",
-    "SUPPORT_PROMPT_DISMISS": "বাতিল"
+    "SUPPORT_PROMPT_DISMISS": "বাতিল",
+    "CONN_STATE_OK_ROUTER": "রাউটার: ঠিক আছে",
+    "CONN_STATE_OK_BOTH": "রাউটার ও ইন্টারনেট: ঠিক আছে",
+    "CONN_STATE_CHECKS_OFF": "সংযোগ পরীক্ষা বন্ধ আছে",
+    "CONN_STATE_CHECKING": "সংযোগ পরীক্ষা করা হচ্ছে…",
+    "CONN_STATE_CANT_CHECK": "পরীক্ষা করা যাচ্ছে না - আপনার রাউটার পিং-এর উত্তর দেয় না",
+    "CONN_STATE_DISCONNECTED": "সংযোগ বিচ্ছিন্ন",
+    "CONN_STATE_ROUTER_LOST": "আপনার রাউটারে পৌঁছানো যাচ্ছে না",
+    "CONN_STATE_INTERNET_LOST": "রাউটার ঠিক আছে - ইন্টারনেট সাড়া দিচ্ছে না",
+    "CONN_STATE_WINDOWS_NO_INTERNET": "Windows জানাচ্ছে ইন্টারনেট নেই",
+    "CONN_STATE_WINDOWS_LIMITED": "Windows জানাচ্ছে ইন্টারনেট সীমিত (সাইন-ইন লাগতে পারে)",
+    "CONN_STATE_WINDOWS_DETAIL": "আপনার রাউটার উত্তর দিচ্ছে। Windows-এর নিজের পরীক্ষা ইন্টারনেটে পৌঁছাতে পারছে না - এটি টের পেতে কয়েক মিনিট লাগতে পারে, আর কিছু নেটওয়ার্ক এটি আটকে দেয়। NetSpeedTray এর জন্য কিছুই পাঠায় না।",
+    "CONN_STATE_WINDOWS_DETAIL_NO_ROUTER": "Windows-এর নিজের পরীক্ষা ইন্টারনেটে পৌঁছাতে পারছে না - এটি টের পেতে কয়েক মিনিট লাগতে পারে, আর কিছু নেটওয়ার্ক এটি আটকে দেয়। NetSpeedTray এর জন্য কিছুই পাঠায় না।",
+    "CONN_STATE_WINDOWS_LIMITED_DETAIL": "এই নেটওয়ার্কে সাইন ইন করতে হতে পারে - Windows সাধারণত সাইন-ইন পৃষ্ঠাটি খোলে। NetSpeedTray এর জন্য কিছুই পাঠায় না।",
+    "CONN_STATE_SINCE": "{time} থেকে",
+    "CONN_STATE_TEACH": "আপনার সংযোগের ইতিহাস দেখতে ডাবল-ক্লিক করুন",
+    "CONN_STATE_WIDGET_LABEL": "উইজেটে সংযোগের সমস্যা দেখান"
 }

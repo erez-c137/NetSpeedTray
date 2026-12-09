@@ -115,6 +115,45 @@ class RendererConstants:
     INK_REFERENCE_STRINGS: Final[tuple] = ("0123456789.,", "100%", "(99°C, 250.0W)", "(N/A)",
                                            "CPU GPU", "RAM VRAM", "99.9/99.9G")
 
+    # --- Connection-state mark (2.3 C10) ---
+    # One grammar, SOLID vs HOLLOW - never colour alone: solid = what we measured ("lost": cable, router
+    # or internet), hollow / broken = Windows' second-hand verdict ("windows": no / limited internet). With
+    # arrows a small round PIP takes the upload arrow's cell (a disc / a ring); with no arrow cell ("Hide
+    # arrows", or a side bar too narrow for arrows) a thin RAIL in the free left margin (a solid bar / a
+    # tall "!"), or - no room in the margin - the dimmed values alone. Never a font glyph, never any width.
+    CONN_MARK_LOST: Final[str] = "lost"
+    CONN_MARK_WINDOWS: Final[str] = "windows"
+    # The arrow cell's box: this fraction of the arrow font's ascent (about the arrow glyph's own height),
+    # never smaller than the floor, never wider than the arrow cell (arrow + gap, minus 1 px clear).
+    CONN_MARK_HEIGHT_RATIO: Final[float] = 0.72
+    CONN_MARK_MIN_PX: Final[int] = 7
+    # The pip's diameter: this fraction of the box, made odd (a 9 px box -> a 7 px dot, about a digit's
+    # x-height: present, not loud), at least the floor. The ring's stroke: this fraction of the diameter, at least
+    # the floor - thick enough to read as a ring, not a smudge, at 100 %.
+    CONN_PIP_RATIO: Final[float] = 0.78
+    CONN_PIP_MIN_PX: Final[int] = 5
+    CONN_RING_STROKE_RATIO: Final[float] = 0.2
+    CONN_RING_STROKE_MIN_PX: Final[float] = 1.25
+    # The rail: this fraction of the rows' height tall, this fraction of it wide (at least MIN - 3 px on
+    # a two-row 100 % readout), centred in the margin left of the number area with at least PAD px clear
+    # either side; "windows" splits it into a bar, a gap one rail-width tall and a square dot.
+    CONN_RAIL_HEIGHT_RATIO: Final[float] = 0.82
+    CONN_RAIL_WIDTH_RATIO: Final[float] = 0.09
+    CONN_RAIL_MIN_WIDTH_PX: Final[int] = 2
+    CONN_RAIL_PAD_PX: Final[int] = 1
+    # Calm tints, per taskbar theme (dark, light): a soft rose for "lost", a warm amber for "windows" -
+    # quieter than Fluent's critical / caution foregrounds (#FF99A4 / #FCE100 read as a warning light on
+    # an all-day widget), still >= 3:1 against the taskbar (pip and rail alike). High Contrast draws both
+    # in WindowText instead.
+    CONN_MARK_COLORS: Final[dict] = {
+        "lost": ("#F2A0A6", "#B4262A"),
+        "windows": ("#E8C36A", "#8A5A00"),
+    }
+    # The values while a mark is up: Fluent's TextFillColorSecondary - the text colour at this alpha
+    # (dark taskbar: #FFFFFF at C5 = 0.77; light taskbar: #000000 at 9E = 0.62). High Contrast uses the
+    # system GrayText colour, no opacity.
+    CONN_DIM_ALPHA: Final[tuple] = (0.77, 0.62)
+
     # --- Side (LEFT/RIGHT) taskbar compact readout (the "fits" ladder T1-T5) ---
     # Tighter than ARROW_NUMBER_GAP / VALUE_UNIT_GAP: on a 48 px bar (44 px inside the margins) the
     # classic gaps alone cost 10 px. About one space wide in the default 9 pt font.

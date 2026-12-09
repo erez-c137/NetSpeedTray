@@ -699,5 +699,21 @@
     "SUPPORT_PROMPT_RATE_BUTTON": "在 Store 評分",
     "SUPPORT_PROMPT_STAR_BUTTON": "在 GitHub 上加星",
     "SUPPORT_PROMPT_SUPPORT_LINK": "支持這個專案",
-    "SUPPORT_PROMPT_DISMISS": "關閉"
+    "SUPPORT_PROMPT_DISMISS": "關閉",
+    "CONN_STATE_OK_ROUTER": "路由器：正常",
+    "CONN_STATE_OK_BOTH": "路由器和網際網路：正常",
+    "CONN_STATE_CHECKS_OFF": "連線檢查已關閉",
+    "CONN_STATE_CHECKING": "正在檢查連線…",
+    "CONN_STATE_CANT_CHECK": "無法檢查 - 你的路由器不回應 ping",
+    "CONN_STATE_DISCONNECTED": "已中斷連線",
+    "CONN_STATE_ROUTER_LOST": "無法連線到你的路由器",
+    "CONN_STATE_INTERNET_LOST": "路由器正常 - 網際網路沒有回應",
+    "CONN_STATE_WINDOWS_NO_INTERNET": "Windows 回報沒有網際網路",
+    "CONN_STATE_WINDOWS_LIMITED": "Windows 回報網際網路受限（可能需要登入）",
+    "CONN_STATE_WINDOWS_DETAIL": "你的路由器有回應。Windows 自己的檢查無法連到網際網路 - 可能要幾分鐘才會發現，而且有些網路會封鎖它。NetSpeedTray 不會為此傳送任何內容。",
+    "CONN_STATE_WINDOWS_DETAIL_NO_ROUTER": "Windows 自己的檢查無法連到網際網路 - 可能要幾分鐘才會發現，而且有些網路會封鎖它。NetSpeedTray 不會為此傳送任何內容。",
+    "CONN_STATE_WINDOWS_LIMITED_DETAIL": "此網路可能需要你登入 - Windows 通常會開啟登入頁面。NetSpeedTray 不會為此傳送任何內容。",
+    "CONN_STATE_SINCE": "自 {time} 起",
+    "CONN_STATE_TEACH": "按兩下查看連線記錄",
+    "CONN_STATE_WIDGET_LABEL": "在小工具上顯示連線問題"
 }

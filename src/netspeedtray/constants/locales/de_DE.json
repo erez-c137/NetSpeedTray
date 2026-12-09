@@ -699,5 +699,21 @@
     "SUPPORT_PROMPT_RATE_BUTTON": "Im Store bewerten",
     "SUPPORT_PROMPT_STAR_BUTTON": "Auf GitHub einen Stern geben",
     "SUPPORT_PROMPT_SUPPORT_LINK": "Projekt unterstützen",
-    "SUPPORT_PROMPT_DISMISS": "Schließen"
+    "SUPPORT_PROMPT_DISMISS": "Schließen",
+    "CONN_STATE_OK_ROUTER": "Router: OK",
+    "CONN_STATE_OK_BOTH": "Router und Internet: OK",
+    "CONN_STATE_CHECKS_OFF": "Verbindungsprüfungen sind aus",
+    "CONN_STATE_CHECKING": "Verbindung wird geprüft…",
+    "CONN_STATE_CANT_CHECK": "Keine Prüfung möglich - dein Router antwortet nicht auf Pings",
+    "CONN_STATE_DISCONNECTED": "Getrennt",
+    "CONN_STATE_ROUTER_LOST": "Router nicht erreichbar",
+    "CONN_STATE_INTERNET_LOST": "Router OK - Internet antwortet nicht",
+    "CONN_STATE_WINDOWS_NO_INTERNET": "Windows meldet kein Internet",
+    "CONN_STATE_WINDOWS_LIMITED": "Windows meldet eingeschränktes Internet (Anmeldung evtl. nötig)",
+    "CONN_STATE_WINDOWS_DETAIL": "Dein Router antwortet. Die eigene Prüfung von Windows erreicht das Internet nicht - das kann einige Minuten dauern, und manche Netzwerke blockieren sie. NetSpeedTray sendet dafür nichts.",
+    "CONN_STATE_WINDOWS_DETAIL_NO_ROUTER": "Die eigene Prüfung von Windows erreicht das Internet nicht - das kann einige Minuten dauern, und manche Netzwerke blockieren sie. NetSpeedTray sendet dafür nichts.",
+    "CONN_STATE_WINDOWS_LIMITED_DETAIL": "Dieses Netzwerk verlangt evtl. eine Anmeldung - Windows öffnet die Anmeldeseite meist selbst. NetSpeedTray sendet dafür nichts.",
+    "CONN_STATE_SINCE": "seit {time}",
+    "CONN_STATE_TEACH": "Doppelklick für deinen Verbindungsverlauf",
+    "CONN_STATE_WIDGET_LABEL": "Verbindungsprobleme im Widget anzeigen"
 }

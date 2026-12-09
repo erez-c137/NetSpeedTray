@@ -699,5 +699,21 @@
     "SUPPORT_PROMPT_RATE_BUTTON": "Ocenite v trgovini Microsoft Store",
     "SUPPORT_PROMPT_STAR_BUTTON": "Dodajte zvezdico na GitHubu",
     "SUPPORT_PROMPT_SUPPORT_LINK": "Podprite projekt",
-    "SUPPORT_PROMPT_DISMISS": "Opusti"
+    "SUPPORT_PROMPT_DISMISS": "Opusti",
+    "CONN_STATE_OK_ROUTER": "Usmerjevalnik: v redu",
+    "CONN_STATE_OK_BOTH": "Usmerjevalnik in internet: v redu",
+    "CONN_STATE_CHECKS_OFF": "Preverjanje povezave je izklopljeno",
+    "CONN_STATE_CHECKING": "Preverjanje povezave …",
+    "CONN_STATE_CANT_CHECK": "Preverjanje ni mogoče - usmerjevalnik ne odgovarja na pinge",
+    "CONN_STATE_DISCONNECTED": "Povezava prekinjena",
+    "CONN_STATE_ROUTER_LOST": "Usmerjevalnik ni dosegljiv",
+    "CONN_STATE_INTERNET_LOST": "Usmerjevalnik v redu - internet se ne odziva",
+    "CONN_STATE_WINDOWS_NO_INTERNET": "Windows poroča, da ni interneta",
+    "CONN_STATE_WINDOWS_LIMITED": "Windows poroča o omejenem internetu (morda je potrebna prijava)",
+    "CONN_STATE_WINDOWS_DETAIL": "Usmerjevalnik odgovarja. Lastno preverjanje sistema Windows ne doseže interneta - da to opazi, lahko traja nekaj minut, nekatera omrežja pa ga blokirajo. NetSpeedTray za to ne pošilja ničesar.",
+    "CONN_STATE_WINDOWS_DETAIL_NO_ROUTER": "Lastno preverjanje sistema Windows ne doseže interneta - da to opazi, lahko traja nekaj minut, nekatera omrežja pa ga blokirajo. NetSpeedTray za to ne pošilja ničesar.",
+    "CONN_STATE_WINDOWS_LIMITED_DETAIL": "To omrežje morda zahteva prijavo - Windows običajno odpre stran za prijavo. NetSpeedTray za to ne pošilja ničesar.",
+    "CONN_STATE_SINCE": "od {time}",
+    "CONN_STATE_TEACH": "Dvokliknite za zgodovino povezave",
+    "CONN_STATE_WIDGET_LABEL": "Prikaži težave s povezavo na pripomočku"
 }

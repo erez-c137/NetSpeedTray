@@ -185,6 +185,9 @@ class PaintColors(Dict[str, Any]):
     # The stems the accent-bar guard swapped for the fallback text colour (#556 follow-up): Settings
     # says so under its colour rows instead of the swap being silent.
     replaced: Tuple[str, ...] = ()
+    # Which half of the scheme was painted: True light backdrop (light taskbar, or a light widget
+    # background), False dark - backdrop_is_light, the same answer the themed colours were picked by.
+    light: Optional[bool] = None
 
 
 def paint_colors(config: Dict[str, Any], light: Optional[bool] = None) -> PaintColors:
@@ -201,6 +204,7 @@ def paint_colors(config: Dict[str, Any], light: Optional[bool] = None) -> PaintC
     if light is None:
         light = backdrop_is_light(config, shell_light)
     colors = PaintColors(resolve(config, light))
+    colors.light = bool(light)
     # 7a's light-taskbar text is Windows' near-black #1B1B1B, not pure black: on the light bar itself that
     # is 14.8:1, but over a mid-grey widget background (say 50 % black on a light bar) it is the
     # difference between 3.9 and 4.7:1. The factory value only - a chosen colour is the user's.

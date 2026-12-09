@@ -1,7 +1,8 @@
 """
 "Connection" settings section - latency monitoring + advertised-plan speeds (Network page, 2.0 IA).
 
-Surfaces three already-built-but-dormant features:
+Surfaces three already-built-but-dormant features (and, since 2.3, show_connection_state - the
+widget's connection mark, C10 - inside the latency section, which it needs):
   • latency_enabled - ping + loss to the default gateway, and connection-drop events over time (on by
     default; LAN-only, never leaves the network).
   • latency_public_enabled / latency_public_host - the OPT-IN public anchor that measures latency to the
@@ -37,6 +38,14 @@ class ConnectionSettings(QWidget):
             header_toggle=True, initial_on=True, i18n=self._i18n)
         self._lat.toggled.connect(lambda _on: self.on_change())
         body = self._lat.contentLayout()
+
+        # 2.3 C10: the widget's connection mark (needs the checks, so it lives in their body).
+        self._show_state = Win11Toggle(initial_state=True)
+        self._show_state.toggled.connect(lambda _v: self.on_change())
+        self._show_state_card = SettingCard(
+            self._tr("CONN_STATE_WIDGET_LABEL", "Show connection problems on the widget"),
+            control=self._show_state)
+        body.addWidget(self._show_state_card)
 
         self._public = Win11Toggle(initial_state=False)
         self._public.toggled.connect(lambda _v: self._sync_description())
@@ -121,6 +130,7 @@ class ConnectionSettings(QWidget):
         off that body is hidden, and the dialog lands on the section's header switch instead."""
         return {
             "latency_enabled": [self._lat],
+            "show_connection_state": [self._show_state],
             "latency_public_enabled": [self._public],
             "latency_public_host": [self._host],
             "plan_speed": [self._plan],
@@ -128,6 +138,7 @@ class ConnectionSettings(QWidget):
 
     def load_settings(self, config: Dict[str, Any]) -> None:
         self._lat.setChecked(bool(config.get("latency_enabled", True)))
+        self._show_state.setChecked(bool(config.get("show_connection_state", True)))
         self._public.setChecked(bool(config.get("latency_public_enabled", False)))
         self._sync_description()   # setChecked does not emit when the state is unchanged
         su.set_combo_text_in_face(self._host, self._io.host_label(str(config.get("latency_public_host", "1.1.1.1"))))
@@ -138,6 +149,7 @@ class ConnectionSettings(QWidget):
     def get_settings(self) -> Dict[str, Any]:
         return {
             "latency_enabled": self._lat.isChecked(),
+            "show_connection_state": self._show_state.isChecked(),
             "latency_public_enabled": self._public.isChecked(),
             "latency_public_host": self._current_host(),
             "plan_down_mbps": int(self._down.value()),

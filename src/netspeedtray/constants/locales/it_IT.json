@@ -699,5 +699,21 @@
     "SUPPORT_PROMPT_RATE_BUTTON": "Valutalo nello Store",
     "SUPPORT_PROMPT_STAR_BUTTON": "Aggiungi una stella su GitHub",
     "SUPPORT_PROMPT_SUPPORT_LINK": "Sostieni il progetto",
-    "SUPPORT_PROMPT_DISMISS": "Chiudi"
+    "SUPPORT_PROMPT_DISMISS": "Chiudi",
+    "CONN_STATE_OK_ROUTER": "Router: OK",
+    "CONN_STATE_OK_BOTH": "Router e Internet: OK",
+    "CONN_STATE_CHECKS_OFF": "I controlli della connessione sono disattivati",
+    "CONN_STATE_CHECKING": "Verifica della connessione…",
+    "CONN_STATE_CANT_CHECK": "Impossibile controllare - il router non risponde ai ping",
+    "CONN_STATE_DISCONNECTED": "Disconnesso",
+    "CONN_STATE_ROUTER_LOST": "Impossibile raggiungere il router",
+    "CONN_STATE_INTERNET_LOST": "Router OK - Internet non risponde",
+    "CONN_STATE_WINDOWS_NO_INTERNET": "Windows segnala nessuna connessione Internet",
+    "CONN_STATE_WINDOWS_LIMITED": "Windows segnala Internet limitato (potrebbe servire l'accesso)",
+    "CONN_STATE_WINDOWS_DETAIL": "Il router risponde. Il controllo di Windows non raggiunge Internet: può impiegare qualche minuto ad accorgersene e alcune reti lo bloccano. NetSpeedTray non invia nulla per questo.",
+    "CONN_STATE_WINDOWS_DETAIL_NO_ROUTER": "Il controllo di Windows non raggiunge Internet: può impiegare qualche minuto ad accorgersene e alcune reti lo bloccano. NetSpeedTray non invia nulla per questo.",
+    "CONN_STATE_WINDOWS_LIMITED_DETAIL": "Questa rete potrebbe richiedere l'accesso: di solito Windows apre la pagina di accesso. NetSpeedTray non invia nulla per questo.",
+    "CONN_STATE_SINCE": "dalle {time}",
+    "CONN_STATE_TEACH": "Doppio clic per la cronologia della connessione",
+    "CONN_STATE_WIDGET_LABEL": "Mostra i problemi di connessione sul widget"
 }

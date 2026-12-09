@@ -65,6 +65,9 @@ class WidgetMetrics:
     # The live widget's held unit tiers in automatic units (#633): (upload, download, side-taskbar
     # shared), each 0 base .. 3 giga. None (previews, the fixed mode) = each value's own unit.
     unit_tiers: Optional[Tuple[int, int, int]] = None
+    # The connection-state mark (2.3 C10): renderer CONN_MARK_LOST / CONN_MARK_WINDOWS, or None (all is
+    # well, the checks are off, or the setting is off - views/widget/conn_state_ui.widget_mark).
+    conn_mark: Optional[str] = None
 
     def net_bytes(self) -> Tuple[float, float]:
         """(upload, download) in bytes/sec from the stored Mbps - the renderer's unit."""
@@ -605,7 +608,7 @@ def _draw_side_compact(painter: QPainter, renderer: WidgetRenderer, width: int, 
                                      identity_ssid=metrics.identity_ssid)
     elif mode in SPLIT_PHASES:
         renderer.draw_network_compact(painter, up_bytes, dw_bytes, width, height, config, fit,
-                                      only_upload=(mode == "network_upload"))
+                                      only_upload=(mode == "network_upload"), lone_row=True)
     else:
         renderer.draw_network_compact(painter, up_bytes, dw_bytes, width, height, config, fit)
 
@@ -798,10 +801,19 @@ def render_widget(painter: QPainter, rect: QRect, renderer: WidgetRenderer, conf
     # The frame's held units (#633), set for this frame only, so nothing else drawn through the same
     # renderer inherits them.
     renderer.held_unit_tiers = metrics.unit_tiers
+    # The connection mark, likewise for this frame only (2.3 C10). It never changes a size: a pip takes
+    # the upload arrow's cell, or - rows with no arrow cell - a rail sits in the free left margin after
+    # the content; the paused cue wins both, and the values are drawn dimmed.
+    renderer.conn_mark = metrics.conn_mark
     try:
         _render_widget_frame(painter, rect, renderer, config, metrics, paused, kwargs)
+        if metrics.conn_mark and not paused:
+            rail = _conn_rail_rect(rect, renderer)
+            if rail is not None:
+                renderer._draw_conn_rail(painter, rail)
     finally:
         renderer.held_unit_tiers = None
+        renderer.conn_mark = None
 
 
 def _render_widget_frame(painter: QPainter, rect: QRect, renderer: WidgetRenderer, config: RenderConfig,
@@ -859,6 +871,28 @@ def _pause_glyph_rects(rect: QRect, renderer: WidgetRenderer,
     if free < w + 2 * r.PAUSE_GLYPH_MARGIN_PAD:
         return []          # no room beside the content: dimming alone carries the cue
     return [QRectF(rect.left() + (free - w) / 2.0, rect.top() + (rect.height() - h) / 2.0, w, h)]
+
+
+def _conn_rail_rect(rect: QRect, renderer: WidgetRenderer) -> Optional[QRectF]:
+    """The margin rail's rect (2.3 C10) when the frame's speed rows had no arrow cell for the pip ("Hide
+    arrows", a side bar too narrow for arrows): centred in the free margin left of those rows' number
+    area (``renderer._conn_rows``), CONN_RAIL_HEIGHT_RATIO of the rows' height, CONN_RAIL_WIDTH_RATIO of
+    it wide (at least CONN_RAIL_MIN_WIDTH_PX). None without such a row, or without room for the rail and
+    CONN_RAIL_PAD_PX either side - dimming alone carries the state then, like the pause glyph. Only the
+    margin, never the number area, so it never moves with the digit count."""
+    r = constants.renderer
+    rows = renderer._conn_rows
+    if rows.isNull():
+        return None
+    top, bottom = max(rect.top() + 1.0, rows.top()), min(rect.bottom() + 0.0, rows.bottom())
+    span = bottom - top
+    h = round(span * r.CONN_RAIL_HEIGHT_RATIO)
+    w = max(float(r.CONN_RAIL_MIN_WIDTH_PX), round(span * r.CONN_RAIL_WIDTH_RATIO))
+    free = rows.left() - rect.left()
+    if free < w + 2 * r.CONN_RAIL_PAD_PX or h < 3 * w:
+        return None
+    x = rect.left() + round((free - w) / 2.0)
+    return QRectF(x, round(top + (span - h) / 2.0), w, h)
 
 
 def _draw_pause_glyphs(painter: QPainter, rects: List[QRectF], color: QColor) -> None:

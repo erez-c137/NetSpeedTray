@@ -19,7 +19,7 @@ from netspeedtray.utils.helpers import (has_dedicated_vram, format_speed, calcul
                                         memory_label_width, memory_below_label_width, effective_display_mode,
                                         format_temperature, hw_suffix_reference, temperature_unit, line_spacing_px)
 from PyQt6.QtGui import QPainter, QColor, QFont, QFontMetrics, QPen, QPainterPath, QFontDatabase
-from PyQt6.QtCore import Qt, QPointF, QRect, QRectF
+from PyQt6.QtCore import Qt, QPoint, QPointF, QRect, QRectF
 from netspeedtray import constants
 from netspeedtray.utils.timer_utils import graph_sample_seconds
 from netspeedtray.utils import hardware_vendors
@@ -669,6 +669,13 @@ class RenderConfig:
     # On an accent-coloured taskbar (5a): what the text sits on (#RRGGBB), so the hardware label colours
     # - picked per paint, not themed - get the same contrast floor as the themed pens. None elsewhere.
     pen_backdrop: Optional[str] = None
+    # High Contrast's GrayText (#RRGGBB): the values while a connection mark is up (2.3 C10). None
+    # outside High Contrast, or when unreadable (the values then keep the text colour).
+    hc_gray_text: Optional[str] = None
+    # The backdrop the text sits on is light (color_scheme.backdrop_is_light: the taskbar's Windows mode,
+    # or the widget's own background when mostly opaque). Picks the connection mark's light / dark
+    # colours (2.3 C10); None (a hand-built config) falls back to the text colour's lightness.
+    backdrop_light: Optional[bool] = None
 
 
     @classmethod
@@ -783,6 +790,8 @@ class RenderConfig:
                 temperature_unit=temperature_unit(config),
                 high_contrast=hc,
                 pen_backdrop=colors.backdrop,
+                hc_gray_text=color_scheme.appearance().hc_gray_text if hc else None,
+                backdrop_light=colors.light,
             )
         except Exception as e:
             logger.error("Failed to create RenderConfig: %s", e)
@@ -812,6 +821,18 @@ class WidgetRenderer:
                 # and its cell is recorded (device coords) in _pause_slots, for the pause glyph to fill.
                 self._pause_cue = False
                 self._pause_slots: List[QRectF] = []
+                # The connection-state mark of this frame (2.3 C10; renderer CONN_MARK_* or None), set
+                # by widget_paint.render_widget for one frame like held_unit_tiers. While set, the upload
+                # row's arrow cell holds the pip and every value is drawn dimmed. _mark_lone_row: the
+                # readout being drawn has ONE row (an Auto-Cycle phase), which then carries the pip
+                # whichever direction it is. _conn_rows: the union of the number areas of the rows drawn
+                # WITHOUT an arrow cell ("Hide arrows", a side bar too narrow for arrows; device coords) -
+                # where widget_paint puts the margin rail. conn_mark_rects: the pips and rails drawn
+                # (device coords; tests).
+                self.conn_mark: Optional[str] = None
+                self._mark_lone_row = False
+                self._conn_rows = QRectF()
+                self.conn_mark_rects: List[QRectF] = []
                 
                 # Bounding rect for coordinates. _last_text_rect is the LAST segment drawn (the
                 # side-by-side layout advances by it); _content_bounds is the UNION of all segments
@@ -879,6 +900,35 @@ class WidgetRenderer:
             'arrow_up': QPen(QColor(self.config.arrow_up_color)),
             'arrow_down': QPen(QColor(self.config.arrow_down_color)),
         }
+        self._cached_pens.update(self._conn_pens(self.config))
+        self._conn_glyph_ink: Dict[str, QRectF] = {}
+
+    @staticmethod
+    def _conn_pens(config: "RenderConfig") -> Dict[str, QPen]:
+        """The connection mark's pens and the dimmed value pen (2.3 C10). Light / dark is the backdrop's
+        (RenderConfig.backdrop_light - the real taskbar theme, not the text colour: a user's dark text on
+        a dark taskbar still gets the dark-taskbar mark). High Contrast: the mark in WindowText (the text
+        colour there), the values in GrayText - no opacity. On an accent bar a mark colour too faint
+        against it falls back to the text colour, like every other pen (color_scheme.legible_on)."""
+        r = constants.renderer
+        text = QColor(config.default_color)
+        if config.backdrop_light is not None:
+            dark_bar = not config.backdrop_light
+        else:
+            dark_bar = text.lightnessF() >= 0.5
+        pens: Dict[str, QPen] = {}
+        for shape, (on_dark, on_light) in r.CONN_MARK_COLORS.items():
+            hex_code = config.default_color if config.high_contrast else (on_dark if dark_bar else on_light)
+            if config.pen_backdrop and not config.high_contrast:
+                hex_code = color_scheme.legible_on(hex_code, config.pen_backdrop, config.default_color)
+            pens['conn_' + shape] = QPen(QColor(hex_code))
+        if config.high_contrast:
+            dim = QColor(config.hc_gray_text or config.default_color)
+        else:
+            dim = QColor(text)
+            dim.setAlphaF(text.alphaF() * r.CONN_DIM_ALPHA[0 if dark_bar else 1])
+        pens['conn_dim'] = QPen(dim)
+        return pens
 
 
     def draw_background(self, painter: QPainter, rect: QRect, config: RenderConfig) -> None:
@@ -1088,7 +1138,7 @@ class WidgetRenderer:
     def draw_network_compact(self, painter: QPainter, upload: float, download: float, width: int,
                              height: int, config: RenderConfig, fit: Any, *, y_offset: int = 0,
                              only_upload: Optional[bool] = None, unit_row: bool = True,
-                             unit_only: bool = False) -> None:
+                             unit_only: bool = False, lone_row: bool = False) -> None:
         """The side-taskbar compact readout (``widget_paint.side_bar_fit`` tiers T1-T5): arrow + a
         <= 3-digit number per row in ONE shared unit, the unit inline (T1, short label) or on a row of
         its own under the numbers (T2+), whole numbers from 10 up (T3+), no arrows (T4+). Centred in
@@ -1096,7 +1146,8 @@ class WidgetRenderer:
 
         only_upload: True/False draws just that direction's row (a split panel / cycle phase).
         unit_row: False leaves the unit row to the caller (split panels share one); unit_only draws
-        only the unit row.
+        only the unit row. lone_row: the row drawn is the widget's only speed row (an Auto-Cycle
+        phase), so it carries the connection mark whichever direction it is.
         """
         from netspeedtray.utils.widget_paint import TIER_INLINE_UNIT, TIER_WHOLE, TIER_NO_ARROWS, TIER_CLIP
         from netspeedtray.utils.helpers import format_speed_compact, compact_speed_reference_strings
@@ -1172,13 +1223,18 @@ class WidgetRenderer:
             number_x = arrow_x + arrow_w + arrow_gap
             unit_x = number_x + num_col + unit_gap
             top = y
-            for is_up, text, raw in rows:
-                self._draw_speed_line(painter, is_up, text, unit, raw, arrow_x, number_x, unit_x, y,
-                                      row_cfg, num_col)
-                y += line_h + gap
+            lone, self._mark_lone_row = self._mark_lone_row, bool(lone_row) or self._mark_lone_row
+            try:
+                for is_up, text, raw in rows:
+                    self._draw_speed_line(painter, is_up, text, unit, raw, arrow_x, number_x, unit_x, y,
+                                          row_cfg, num_col)
+                    y += line_h + gap
+            finally:
+                self._mark_lone_row = lone
             if show_unit_row:
                 painter.setFont(unit_font)
-                painter.setPen(self._cached_pens['default'])
+                # Dimmed with the values while a connection mark is up: the unit is part of the reading.
+                painter.setPen(self._cached_pens['conn_dim' if self.conn_mark else 'default'])
                 draw_text(painter, max(margin, (width - unit_w) // 2), y, unit)
             painter.restore()
 
@@ -1294,12 +1350,15 @@ class WidgetRenderer:
                             identity_solid: bool = False, identity_ssid: Optional[str] = None) -> None:
         """One direction's speed row, vertically centered - the foreground of an Auto-Cycle upload or
         download phase when the graphs are split (render_widget draws that phase's graph)."""
+        lone, self._mark_lone_row = self._mark_lone_row, True   # its one row carries any mark
         try:
             cols = self._speed_columns(upload, download, config)
             self._draw_speed_row(painter, is_upload, upload, download, cols, QRect(0, 0, width, height), config,
                                  identity_text, identity_color, identity_solid, identity_ssid)
         except Exception as e:
             self.logger.error("Failed to draw network speed: %s", e)
+        finally:
+            self._mark_lone_row = lone
 
     def _draw_speed_row(self, painter: QPainter, is_upload: bool, upload: float, download: float,
                         cols: "_SpeedColumns", rect: QRect, config: RenderConfig,
@@ -1415,53 +1474,156 @@ class WidgetRenderer:
         return 'default'
 
     def _draw_speed_line(self, painter: QPainter, is_upload: bool, val: str, unit: str, raw_bytes: float, arrow_x: int, number_x: int, unit_x: int, y: int, config: RenderConfig, number_area_width: int) -> None:
-        """Unified helper to draw a single speed line (Arrow + Value + Unit) with stable alignment."""
-        # Color coding - band by the canonical speed (see _speed_band), never the
-        # on-screen number, so banding is correct in every display unit.
-        if config.color_coding:
-            band = self._speed_band(raw_bytes, config.high_speed_threshold, config.low_speed_threshold,
-                                    config.medium_speed_threshold)
-            painter.setPen(self._cached_pens[band])
-        else:
-            painter.setPen(self._cached_pens['default'])
+        """Unified helper to draw a single speed line (Arrow + Value + Unit) with stable alignment.
 
-        # 1. Draw Arrow - or, while paused, leave its cell (through the arrow gap) for the pause glyph.
+        While a connection mark is up (``self.conn_mark``, 2.3 C10) the row's text is drawn in the
+        dimmed pen, and the mark row (the upload row, or the only row) gets the pip in its arrow cell.
+        With "Hide arrows" there is no cell: the row's number area is recorded in ``_conn_rows`` and
+        widget_paint draws the margin rail left of it after the content (a pip in the number area's
+        slack came and went as the value's digit count changed). Nothing here moves: the cell, the
+        number area and the unit column are the same with or without it."""
+        dim = bool(self.conn_mark)
+        mark_row = dim and (is_upload or self._mark_lone_row)
+        if dim:
+            text_pen = self._cached_pens['conn_dim']
+            if config.hide_arrows:
+                row = painter.transform().mapRect(
+                    QRectF(number_x, y - self.metrics.ascent(), max(1, number_area_width), self.metrics.height()))
+                self._conn_rows = row if self._conn_rows.isNull() else self._conn_rows.united(row)
+        elif config.color_coding:
+            # Color coding - band by the canonical speed (see _speed_band), never the
+            # on-screen number, so banding is correct in every display unit.
+            text_pen = self._cached_pens[self._speed_band(raw_bytes, config.high_speed_threshold,
+                                                          config.low_speed_threshold,
+                                                          config.medium_speed_threshold)]
+        else:
+            text_pen = self._cached_pens['default']
+        painter.setPen(text_pen)
+
+        # 1. Draw Arrow - or, while paused, leave its cell (through the arrow gap) for the pause glyph
+        # (the pause cue wins the cell over a connection mark); or the connection mark in its place.
         if not config.hide_arrows and self._pause_cue:
             cell = QRectF(arrow_x, y - self.metrics.ascent(), max(0, number_x - arrow_x), self.metrics.height())
             self._pause_slots.append(painter.transform().mapRect(cell))
         elif not config.hide_arrows:
-            painter.setFont(self.arrow_font)
             if is_upload:
                 arrow = config.arrow_up_symbol or self.i18n.UPLOAD_ARROW
             else:
                 arrow = config.arrow_down_symbol or self.i18n.DOWNLOAD_ARROW
-            # Opt-in per-direction arrow color (#168). Off by default, so the arrow keeps sharing
-            # the band pen set above and the whole line stays one color signal.
-            if config.use_custom_arrow_colors:
-                painter.setPen(self._cached_pens['arrow_up' if is_upload else 'arrow_down'])
-            draw_text(painter, arrow_x, y, arrow)
-            if config.use_custom_arrow_colors:
-                # Restore the band pen BEFORE the number. Forgetting this makes the value silently
+            if mark_row:
+                self._draw_conn_mark(painter, self._conn_mark_cell_box(arrow, arrow_x, number_x, y))
+            else:
+                painter.setFont(self.arrow_font)
+                # Opt-in per-direction arrow color (#168). Off by default, so the arrow keeps sharing
+                # the band pen set above and the whole line stays one color signal.
+                if config.use_custom_arrow_colors and not dim:
+                    painter.setPen(self._cached_pens['arrow_up' if is_upload else 'arrow_down'])
+                draw_text(painter, arrow_x, y, arrow)
+                # Restore the text pen BEFORE the number. Forgetting this makes the value silently
                 # inherit the arrow color, which reads as a color-coding regression (cf. #153).
-                if config.color_coding:
-                    band = self._speed_band(raw_bytes, config.high_speed_threshold, config.low_speed_threshold,
-                                    config.medium_speed_threshold)
-                    painter.setPen(self._cached_pens[band])
-                else:
-                    painter.setPen(self._cached_pens['default'])
+                painter.setPen(text_pen)
 
         # 2. Draw Value (Right-aligned within fixed/expanded number area)
         painter.setFont(self.font)
         val_width = self.metrics.horizontalAdvance(val)
         aligned_number_x = number_x + (number_area_width - val_width)
         draw_text(painter, int(aligned_number_x), y, val)
-        
+
         # 3. Draw Unit
         if not config.hide_unit_suffix:
             draw_text(painter, unit_x, y, unit)
 
+    # --- Connection-state mark (2.3 C10) ------------------------------------------------------------
 
+    def _conn_mark_size(self) -> int:
+        """The pip's box side in logical px: about the arrow glyph's height (the arrow font's ascent x
+        CONN_MARK_HEIGHT_RATIO), at least CONN_MARK_MIN_PX, and odd - so its centre falls on a whole
+        pixel's centre."""
+        r = constants.renderer
+        s = max(r.CONN_MARK_MIN_PX, int(round(self.arrow_metrics.ascent() * r.CONN_MARK_HEIGHT_RATIO)))
+        return s if s % 2 else s - 1
 
+    def _arrow_ink(self, glyph: str) -> QRectF:
+        """The arrow glyph's ink box relative to its origin on the baseline (cached per glyph; the
+        cache resets with the fonts)."""
+        ink = self._conn_glyph_ink.get(glyph)
+        if ink is None:
+            ink = QRectF(self.arrow_metrics.tightBoundingRect(glyph))
+            if ink.isEmpty():
+                asc = self.arrow_metrics.ascent()
+                ink = QRectF(0, -asc * 0.7, self.arrow_metrics.horizontalAdvance(glyph), asc * 0.7)
+            self._conn_glyph_ink[glyph] = ink
+        return ink
+
+    def _conn_mark_cell_box(self, glyph: str, arrow_x: int, number_x: int, y: int) -> QRect:
+        """The mark's box in the arrow cell: centred where the arrow glyph's ink would be, never past
+        the cell (``arrow_x`` .. 1 px before ``number_x``) - so it can never touch the number."""
+        ink = self._arrow_ink(glyph)
+        room = max(1, number_x - arrow_x - 1)
+        s = self._conn_mark_size()
+        if s > room:
+            s = room if room % 2 else max(1, room - 1)
+        cx = arrow_x + ink.center().x()
+        cy = y + ink.center().y()
+        left = int(round(cx - s / 2.0))
+        left = max(arrow_x, min(left, number_x - 1 - s))
+        top = int(round(cy - s / 2.0))
+        return QRect(left, top, s, s)
+
+    def _draw_conn_mark(self, painter: QPainter, box: QRect) -> None:
+        """Draw this frame's pip, centred in ``box``: CONN_MARK_LOST - a solid disc (we measured it);
+        CONN_MARK_WINDOWS - a hollow ring (Windows' second-hand verdict). Round, so the same in a
+        right-to-left UI. Antialiased: a 6 px circle drawn aliased is a jagged plus sign."""
+        r = constants.renderer
+        shape = self.conn_mark
+        color = QColor(self._cached_pens.get('conn_' + str(shape), self._cached_pens['default']).color())
+        s = box.width()
+        # Odd, like the box: centred on a pixel's centre, its edge then falls on whole pixels - crisp.
+        d = max(r.CONN_PIP_MIN_PX, round(s * r.CONN_PIP_RATIO))
+        d = min(s, d if d % 2 else d - 1 if d - 1 >= r.CONN_PIP_MIN_PX else d + 1)
+        cx, cy = box.left() + s / 2.0, box.top() + s / 2.0
+        painter.save()
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            if shape == r.CONN_MARK_WINDOWS:
+                w = max(r.CONN_RING_STROKE_MIN_PX, d * r.CONN_RING_STROKE_RATIO)
+                pen = QPen(color)
+                pen.setWidthF(w)
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                rr = (d - w) / 2.0
+                painter.drawEllipse(QPointF(cx, cy), rr, rr)
+            else:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(color)
+                painter.drawEllipse(QPointF(cx, cy), d / 2.0, d / 2.0)
+        finally:
+            painter.restore()
+        self.conn_mark_rects.append(painter.transform().mapRect(QRectF(box)))
+
+    def _draw_conn_rail(self, painter: QPainter, box: QRectF) -> None:
+        """The pip's stand-in when the rows have no arrow cell ("Hide arrows", a side bar too narrow for
+        arrows): a vertical rail filling ``box`` in the free left margin (widget_paint._conn_rail_rect).
+        CONN_MARK_LOST - one solid bar (we measured it); CONN_MARK_WINDOWS - a tall "!" (a bar, a clear
+        gap one rail-width tall, a square dot: Windows' verdict). Same colours as the pip; High Contrast
+        draws it in WindowText."""
+        shape = self.conn_mark
+        color = QColor(self._cached_pens.get('conn_' + str(shape), self._cached_pens['default']).color())
+        w = box.width()
+        rad = w / 2.0
+        painter.save()
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(color)
+            if shape == constants.renderer.CONN_MARK_WINDOWS:
+                painter.drawRoundedRect(QRectF(box.left(), box.top(), w, box.height() - 2 * w), rad, rad)
+                painter.drawRoundedRect(QRectF(box.left(), box.bottom() - w, w, w), rad, rad)
+            else:
+                painter.drawRoundedRect(box, rad, rad)
+        finally:
+            painter.restore()
+        self.conn_mark_rects.append(painter.transform().mapRect(QRectF(box)))
 
     def _fmt_hw_percent(self, val: float) -> str:
         """CPU/GPU percent as plain text ("9%" / "100%"), or N/A when there is no measurement.
@@ -2231,6 +2393,8 @@ class WidgetRenderer:
         """Clear the per-paint content union; render_widget calls this before drawing the segments."""
         self._content_bounds = QRect()
         self._pause_slots = []
+        self.conn_mark_rects = []
+        self._conn_rows = QRectF()
 
     def _extend_content_bounds(self, rect: QRect) -> None:
         """Grow _content_bounds to include ``rect`` (each drawn segment)."""

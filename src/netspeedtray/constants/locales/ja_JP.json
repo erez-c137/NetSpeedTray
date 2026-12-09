@@ -699,5 +699,21 @@
     "SUPPORT_PROMPT_RATE_BUTTON": "Store で評価する",
     "SUPPORT_PROMPT_STAR_BUTTON": "GitHub でスターをつける",
     "SUPPORT_PROMPT_SUPPORT_LINK": "プロジェクトを支援",
-    "SUPPORT_PROMPT_DISMISS": "閉じる"
+    "SUPPORT_PROMPT_DISMISS": "閉じる",
+    "CONN_STATE_OK_ROUTER": "ルーター: OK",
+    "CONN_STATE_OK_BOTH": "ルーターとインターネット: OK",
+    "CONN_STATE_CHECKS_OFF": "接続チェックはオフです",
+    "CONN_STATE_CHECKING": "接続を確認しています…",
+    "CONN_STATE_CANT_CHECK": "チェックできません - ルーターが ping に応答しません",
+    "CONN_STATE_DISCONNECTED": "切断されています",
+    "CONN_STATE_ROUTER_LOST": "ルーターに接続できません",
+    "CONN_STATE_INTERNET_LOST": "ルーター OK - インターネットが応答しません",
+    "CONN_STATE_WINDOWS_NO_INTERNET": "Windows はインターネットなしと報告しています",
+    "CONN_STATE_WINDOWS_LIMITED": "Windows はインターネット接続が制限されていると報告しています (サインインが必要な場合があります)",
+    "CONN_STATE_WINDOWS_DETAIL": "ルーターは応答しています。Windows 自身のチェックがインターネットに届きません。気付くまで数分かかることがあり、このチェックをブロックするネットワークもあります。NetSpeedTray はこのために何も送信しません。",
+    "CONN_STATE_WINDOWS_DETAIL_NO_ROUTER": "Windows 自身のチェックがインターネットに届きません。気付くまで数分かかることがあり、このチェックをブロックするネットワークもあります。NetSpeedTray はこのために何も送信しません。",
+    "CONN_STATE_WINDOWS_LIMITED_DETAIL": "このネットワークではサインインが必要な場合があります。通常は Windows がサインイン ページを開きます。NetSpeedTray はこのために何も送信しません。",
+    "CONN_STATE_SINCE": "{time} から",
+    "CONN_STATE_TEACH": "ダブルクリックで接続履歴を表示",
+    "CONN_STATE_WIDGET_LABEL": "ウィジェットに接続の問題を表示する"
 }

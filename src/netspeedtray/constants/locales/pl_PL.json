@@ -699,5 +699,21 @@
     "SUPPORT_PROMPT_RATE_BUTTON": "Oceń w Sklepie",
     "SUPPORT_PROMPT_STAR_BUTTON": "Daj gwiazdkę na GitHubie",
     "SUPPORT_PROMPT_SUPPORT_LINK": "Wesprzyj projekt",
-    "SUPPORT_PROMPT_DISMISS": "Odrzuć"
+    "SUPPORT_PROMPT_DISMISS": "Odrzuć",
+    "CONN_STATE_OK_ROUTER": "Router: OK",
+    "CONN_STATE_OK_BOTH": "Router i internet: OK",
+    "CONN_STATE_CHECKS_OFF": "Sprawdzanie połączenia jest wyłączone",
+    "CONN_STATE_CHECKING": "Sprawdzanie połączenia…",
+    "CONN_STATE_CANT_CHECK": "Nie można sprawdzić - router nie odpowiada na pingi",
+    "CONN_STATE_DISCONNECTED": "Rozłączono",
+    "CONN_STATE_ROUTER_LOST": "Brak kontaktu z routerem",
+    "CONN_STATE_INTERNET_LOST": "Router OK - internet nie odpowiada",
+    "CONN_STATE_WINDOWS_NO_INTERNET": "Windows zgłasza brak internetu",
+    "CONN_STATE_WINDOWS_LIMITED": "Windows zgłasza ograniczony internet (może być potrzebne logowanie)",
+    "CONN_STATE_WINDOWS_DETAIL": "Router odpowiada. Własne sprawdzanie Windows nie dociera do internetu - zauważenie tego może potrwać kilka minut, a niektóre sieci je blokują. NetSpeedTray nic w tym celu nie wysyła.",
+    "CONN_STATE_WINDOWS_DETAIL_NO_ROUTER": "Własne sprawdzanie Windows nie dociera do internetu - zauważenie tego może potrwać kilka minut, a niektóre sieci je blokują. NetSpeedTray nic w tym celu nie wysyła.",
+    "CONN_STATE_WINDOWS_LIMITED_DETAIL": "Ta sieć może wymagać zalogowania - Windows zwykle otwiera stronę logowania. NetSpeedTray nic w tym celu nie wysyła.",
+    "CONN_STATE_SINCE": "od {time}",
+    "CONN_STATE_TEACH": "Kliknij dwukrotnie, aby zobaczyć historię połączenia",
+    "CONN_STATE_WIDGET_LABEL": "Pokazuj problemy z połączeniem na widżecie"
 }
