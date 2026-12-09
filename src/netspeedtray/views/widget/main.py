@@ -1032,9 +1032,9 @@ class NetworkSpeedWidget(QWidget):
         if ws is not None:
             try:
                 if sample.gw_ms is not None:
-                    ws.add_hardware_stat("latency_gw", float(sample.gw_ms), now=now_dt)
+                    ws.add_hardware_stat(lat.STAT_GW_RTT, float(sample.gw_ms), now=now_dt)
                 if sample.anchor_ms is not None:
-                    ws.add_hardware_stat("latency_anchor", float(sample.anchor_ms), now=now_dt)
+                    ws.add_hardware_stat(lat.STAT_ANCHOR_RTT, float(sample.anchor_ms), now=now_dt)
                 # The loss series: lost / sent of this cycle's burst (0, .25, .5, .75, 1). Old 0/1 rows
                 # (one echo per cycle) mean the same thing - the share of that cycle's probes lost - so
                 # every reader (rollup AVG, outage_summary's >= 0.5, the exporter) takes both unchanged.

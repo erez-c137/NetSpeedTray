@@ -45,7 +45,8 @@ KIND_ADAPTER = "adapter"                 # no physical adapter had a link
 
 HOP_OFF = "off"   # the summary was read while connection checks were off (as the Overview's)
 
-_RTT_FOR = {LANE_ROUTER: "latency_gw", LANE_INTERNET: "latency_anchor"}
+_RTT_FOR = {LANE_ROUTER: constants.network.latency.STAT_GW_RTT,
+            LANE_INTERNET: constants.network.latency.STAT_ANCHOR_RTT}
 
 
 class Summary(NamedTuple):

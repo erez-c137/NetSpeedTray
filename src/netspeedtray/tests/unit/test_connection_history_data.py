@@ -580,6 +580,18 @@ def test_metric_spans_split_at_silence_and_bins_keep_the_peak(tmp_path):
     assert worst[1] < 0.05                         # its average would hide it
 
 
+def test_the_graph_reads_the_rtt_series_the_widget_writes():
+    """One name per RTT series, in constants: the graph's _RTT_FOR, the widget's writes and the
+    exporter's loss pairing all use it (a hardcoded copy would drift silently: an empty graph)."""
+    import inspect
+    from netspeedtray.views.widget.main import NetworkSpeedWidget
+    lat = constants.network.latency
+    assert CH._RTT_FOR == {CH.LANE_ROUTER: lat.STAT_GW_RTT, CH.LANE_INTERNET: lat.STAT_ANCHOR_RTT}
+    assert set(lat.LOSS_SERIES_FOR) == {lat.STAT_GW_RTT, lat.STAT_ANCHOR_RTT}
+    src = inspect.getsource(NetworkSpeedWidget._on_latency)
+    assert "add_hardware_stat(lat.STAT_GW_RTT," in src and "add_hardware_stat(lat.STAT_ANCHOR_RTT," in src
+
+
 def test_base_reader_answers_none_for_the_new_calls():
     """v7 (and any reader without them): None, never an exception - the sheet says why it is empty."""
     from netspeedtray.core.db.history_reader import HistoryReader

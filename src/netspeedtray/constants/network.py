@@ -215,6 +215,9 @@ class LatencyConstants:
     # before 2.2 are 0/1 for a single echo). The rollups average either shape into a 0-1 rate.
     STAT_GW_TIMEOUT: Final[str] = "latency_gw_timeout"
     STAT_ANCHOR_TIMEOUT: Final[str] = "latency_anchor_timeout"
+    # Persisted per-cycle round-trip time (ms) per hop - written only for a cycle that got a reply.
+    STAT_GW_RTT: Final[str] = "latency_gw"
+    STAT_ANCHOR_RTT: Final[str] = "latency_anchor"
     # Per hop, "lost checks in a row" (2.2.3 F7): written beside a loss row only while > 0 - the
     # length of the current run of lost cycles (a cycle counts as lost from OUTAGE_LOST_FRACTION, the
     # same bar as outage_summary's bad row). The rollups keep MAX(value), so a minute / hour row holds
@@ -276,8 +279,8 @@ class LatencyConstants:
     }
     # RTT series -> the loss series of the same hop (the exporter's loss_pct).
     LOSS_SERIES_FOR: Final[Dict[str, str]] = {
-        "latency_gw": STAT_GW_TIMEOUT,
-        "latency_anchor": STAT_ANCHOR_TIMEOUT,
+        STAT_GW_RTT: STAT_GW_TIMEOUT,
+        STAT_ANCHOR_RTT: STAT_ANCHOR_TIMEOUT,
     }
     # The Good / OK / Slow verdict (the Overview pill and the connection check share it). A hop with
     # no RTT at all is Slow; otherwise the worse of its ms and its loss decides.
