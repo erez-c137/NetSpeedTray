@@ -288,15 +288,21 @@ class ConfigConstants:
     # monitoring off. On by default (owner decision 2026-11-10, design Q1).
     DEFAULT_HOVER_LIST_ALL_GPUS: Final[bool] = True
     # CPU/GPU label SHAPE and COLOUR are two settings (2.2): the style is "icons" | "text", the
-    # colour "brand" | "match_text" | "custom". The pre-2.2 three-way style (icons_colored /
+    # color a brand palette | "match_text" | "custom". The pre-2.2 three-way style (icons_colored /
     # icons_monochrome / text) is split in two by ConfigManager._migrate_config.
     HARDWARE_LABEL_STYLE_CHOICES: Final[List[str]] = ["icons", "text"]
     DEFAULT_HARDWARE_LABEL_STYLE: Final[str] = "icons"
-    HARDWARE_LABEL_COLOR_CHOICES: Final[List[str]] = ["brand", "match_text", "custom"]
-    # New installs get Brand (owner call, 2.2). Existing configs are migrated by their old style instead:
+    # The brand palettes (2.3) are four values, one per table in utils/hardware_vendors
+    # (LABEL_PALETTES): "brand_soft" (Soft), "brand" (Vivid - the 2.2 colors, keeping the 2.2 value so
+    # an existing "brand" config keeps its look with no migration), "brand_muted" and "brand_pastel".
+    HARDWARE_LABEL_COLOR_CHOICES: Final[List[str]] = [
+        "brand_soft", "brand", "brand_muted", "brand_pastel", "match_text", "custom"]
+    # New installs get Soft (owner call, 2.3; 2.2 gave them "brand", now Vivid). Nobody's widget changes
+    # without their choice: a config on file without the key is an existing user's and is given "brand"
+    # by ConfigManager._migrate_config. Pre-2.2 configs are migrated by their old style instead:
     # icons_monochrome users keep their look as match_text (which, unlike the old hard-coded white,
-    # stays visible on a LIGHT taskbar); the coloured styles become brand.
-    DEFAULT_HARDWARE_LABEL_COLOR: Final[str] = "brand"
+    # stays visible on a LIGHT taskbar); the colored styles become brand.
+    DEFAULT_HARDWARE_LABEL_COLOR: Final[str] = "brand_soft"
     # Custom picks start at the pre-2.2 neutral label colours (== constants.renderer.CPU/GPU_LINE_COLOR).
     DEFAULT_CPU_LABEL_COLOR: Final[str] = "#3498DB"
     DEFAULT_GPU_LABEL_COLOR: Final[str] = "#E74C3C"
