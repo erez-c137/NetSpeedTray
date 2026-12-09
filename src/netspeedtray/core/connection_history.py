@@ -18,7 +18,7 @@ Where each part comes from, and the rules that keep it honest:
 * **Adapter** - ``link_events`` of PHYSICAL adapters: the stretches when NO physical adapter had a link
   (the connection state's "Disconnected"; one adapter down while another carries the traffic is not a
   disconnect). A down that only spans a wake-up or an app start - the adapter re-associating, inside the
-  wake quiet window - is collapsed away. Labelled "Adapter disconnected", never an outage.
+  wake quiet window - is collapsed away. Labeled "Adapter disconnected", never an outage.
 * **App off / asleep** - ``coverage()`` (sessions) and ``measured_spans()`` (sessions minus sleep).
 * **Graph** - ``metric_bins``: the bin's AVERAGE ping (the rollups keep no median) and loss as the bin's
   PEAK, never its average (an average hides a drop).

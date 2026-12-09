@@ -69,13 +69,13 @@ class ConnectionHistoryChartConstants:
     SELECTED_OUTLINE_PX: Final[int] = 2
     # Fills on the sheet's dialog surface, (dark, light): the widget mark's calm palette
     # (renderer.CONN_MARK_COLORS) - rose for a measured drop, amber for Windows' verdict - and the two
-    # ping lines. High Contrast uses the system colours instead.
+    # ping lines. High Contrast uses the system colors instead.
     DROP_COLORS: Final[Tuple[str, str]] = ("#F2A0A6", "#B4262A")
     WINDOWS_COLORS: Final[Tuple[str, str]] = ("#E8C36A", "#8A5A00")
     ROUTER_LINE_COLORS: Final[Tuple[str, str]] = ("#9CC9F5", "#1F5F9E")
     INTERNET_LINE_COLORS: Final[Tuple[str, str]] = ("#B9A7F0", "#5B3FB0")
     DROP_BAND_ALPHA: Final[int] = 46       # a drop's shaded band across the graph (0-255)
-    HATCH_ALPHA: Final[int] = 110          # the neutral hatch over the secondary text colour
+    HATCH_ALPHA: Final[int] = 110          # the neutral hatch over the secondary text color
 
 
 class UIGroup:

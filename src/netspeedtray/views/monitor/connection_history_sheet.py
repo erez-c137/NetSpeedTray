@@ -17,7 +17,7 @@ Top to bottom:
    a hollow block ("about" - it lags); time nobody checked and time NetSpeedTray wasn't running two
    neutral hatches - never drawn as healthy. Below: the average ping per bin and packet loss as each
    bin's PEAK. Drawn by Qt, not matplotlib: no first-open import cost on the 1 s budget, the system
-   colours in High Contrast, and Bengali shaped like the rest of the sheet.
+   colors in High Contrast, and Bengali shaped like the rest of the sheet.
 3. **List** - the accessible form: one focusable row per entry, newest first; Copy puts a plain text on
    the clipboard that says what was measured and the time zone, and names no address but the internet
    test server the user chose.
@@ -272,10 +272,10 @@ def copy_text(h: CH.ConnectionHistory, range_key: str, i18n, now: datetime) -> s
     return "\n".join(lines)
 
 
-# ----------------------------------------------------------------------------------- colours
+# ------------------------------------------------------------------------------------ colors
 
 def chart_palette() -> Dict[str, QColor]:
-    """The chart's colours for the current theme - the system's own in High Contrast."""
+    """The chart's colors for the current theme - the system's own in High Contrast."""
     from netspeedtray.utils.taskbar_appearance import read_high_contrast_ui_colors
     k = constants.ui.conn_history
     hc = read_high_contrast_ui_colors()
@@ -612,7 +612,7 @@ class HistoryChart(QWidget):
             color = pal["router"] if s.hop == CH.LANE_ROUTER else pal["internet"]
             pen = QPen(color, 1.6)
             if pal["hc"] and s.hop == CH.LANE_INTERNET:
-                pen.setStyle(Qt.PenStyle.DashLine)   # shape, not only colour, in High Contrast
+                pen.setStyle(Qt.PenStyle.DashLine)   # shape, not only color, in High Contrast
             p.setPen(pen)
             p.setBrush(Qt.BrushStyle.NoBrush)
             path, prev = QPainterPath(), None
