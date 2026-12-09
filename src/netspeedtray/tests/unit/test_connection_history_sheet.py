@@ -174,6 +174,23 @@ def test_copy_text_says_what_was_measured_and_the_time_zone():
     assert len(lines) == 6
 
 
+def test_copy_text_across_a_daylight_saving_change_names_each_rows_offset(monkeypatch):
+    """A week that crosses a DST change: the header lists both offsets and every row its own - one
+    offset would misplace the rows on the other side by an hour."""
+    change = NOW - 2.5 * DAY
+    monkeypatch.setattr(S, "_tz_text", lambda d: "UTC+03:00" if d.timestamp() < change else "UTC+02:00")
+    text = S.copy_text(_hist(_entries()), "TIMELINE_WEEK", EN, datetime.fromtimestamp(NOW))
+    lines = text.split("\n")
+    assert lines[0].endswith("Times are local (UTC+03:00 / UTC+02:00).")
+    assert lines[3].endswith(" · 2m (UTC+02:00)")                    # 1 hour ago
+    assert lines[4].endswith("(UTC+02:00)")                          # 2 days ago
+    assert lines[5].endswith(" · 5m (UTC+03:00)")                    # 3 days ago
+    # No change in the range: one offset, rows as they are.
+    monkeypatch.setattr(S, "_tz_text", lambda d: "UTC+02:00")
+    one = S.copy_text(_hist(_entries()), "TIMELINE_WEEK", EN, datetime.fromtimestamp(NOW)).split("\n")
+    assert one[0].endswith("Times are local (UTC+02:00).") and one[5].endswith(" · 5m")
+
+
 def test_copy_text_names_no_address_but_the_chosen_server():
     import re
     text = S.copy_text(_hist(_entries(), host="9.9.9.9"), "TIMELINE_WEEK", EN, datetime.fromtimestamp(NOW))

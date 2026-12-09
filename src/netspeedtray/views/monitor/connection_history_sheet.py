@@ -246,6 +246,17 @@ def _tz_text(now: datetime) -> str:
     return f"UTC{sign}{abs(mins) // 60:02d}:{abs(mins) % 60:02d}"
 
 
+def range_offsets(h: CH.ConnectionHistory) -> List[str]:
+    """The UTC offsets the range's local times carry, in order (one, unless the range crosses a
+    daylight-saving change: then a row's offset is the one at its own start)."""
+    out: List[str] = []
+    for t in [h.start] + sorted(e.start for e in h.entries) + [h.end]:
+        tz = _tz_text(datetime.fromtimestamp(t))
+        if tz not in out:
+            out.append(tz)
+    return out
+
+
 def copy_text(h: CH.ConnectionHistory, range_key: str, i18n, now: datetime) -> str:
     """The Copy text: a header that says what was measured, the range and the local time zone, the
     summary, then every row. No address but the internet test server the user chose."""
@@ -253,7 +264,8 @@ def copy_text(h: CH.ConnectionHistory, range_key: str, i18n, now: datetime) -> s
     a, b = datetime.fromtimestamp(h.start), datetime.fromtimestamp(h.end)
     rng = _ltr(f"{_date_label(a, i18n)} {clock_label(a, lang)} – {_date_label(b, i18n)} {clock_label(b, lang)}",
                i18n)
-    tz = _ltr(_tz_text(now), i18n)
+    offsets = range_offsets(h)
+    tz = _ltr(" / ".join(offsets), i18n)
     if h.public_enabled or h.internet_checked:
         head = _tr(i18n, "CONN_HISTORY_COPY_HEADER",
                    "NetSpeedTray connection history, {range}. Router = pings to your router; Internet = pings "
@@ -268,7 +280,13 @@ def copy_text(h: CH.ConnectionHistory, range_key: str, i18n, now: datetime) -> s
                                "Windows = Windows' own internet check; its times are approximate."), i18n))
     lines.append(summary_text(h, range_key, i18n, now))
     lines.extend(notes_text(h, i18n))
-    lines.extend(row_text(e, i18n, now) for e in h.entries)
+    if len(offsets) > 1:
+        # Across a daylight-saving change one offset in the header cannot place every row: each row
+        # names its own (an hour repeats in the fall).
+        lines.extend(row_text(e, i18n, now) + " " + _ltr(f"({_tz_text(datetime.fromtimestamp(e.start))})", i18n)
+                     for e in h.entries)
+    else:
+        lines.extend(row_text(e, i18n, now) for e in h.entries)
     return "\n".join(lines)
 
 
@@ -1088,7 +1106,7 @@ class ConnectionHistorySheet(QDialog):
         self._checks_link.setVisible(not h.latency_enabled and self._mw is not None and not h.pending_upgrade)
         self._sync_offer()
         self._tz_lbl.setText(_line(self._tr("CONN_HISTORY_TIMES_LOCAL", "Times are local ({tz}).").format(
-            tz=_ltr(_tz_text(now), i18n)), i18n))
+            tz=_ltr(" / ".join(range_offsets(h)) if h.end > h.start else _tz_text(now), i18n)), i18n))
         self._list.blockSignals(True)
         self._list.clear()
         for e in h.entries:
