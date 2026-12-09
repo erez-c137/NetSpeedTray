@@ -581,8 +581,11 @@ class HistoryChart(QWidget):
         fm = QFontMetrics(self._font)
         for val, yy in ((ymax, top), (ymax / 2, top + gh / 2), (0.0, bottom)):
             label = f"{val:g}"
+            # AlignAbsolute: the chart paints in LTR coordinates; in an RTL widget a bare AlignRight is
+            # mirrored, and the numbers would hug the sheet's edge instead of the graph.
             p.drawText(QRectF(0, yy - fm.height() / 2, x0 - 6, fm.height()),
-                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, label)
+                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter,
+                       label)
         # Loss: each bin's PEAK, as bars in the bottom band.
         loss_h = gh * k.LOSS_BAND_RATIO
         peaks: Dict[int, float] = {}

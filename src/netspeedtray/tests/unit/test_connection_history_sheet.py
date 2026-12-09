@@ -294,6 +294,45 @@ def test_chart_hatches_unmeasured_time(qt_owned, qtbot, ws, week_db):
     assert on_line != bg
 
 
+def _graph_hist():
+    t0 = NOW - DAY
+    rtt = tuple((t0 + i * 600, 10.0 + (i % 7)) for i in range(144))
+    lane = CH.Lane(CH.LANE_ROUTER, (), ((t0, NOW),))
+    return _hist([], start=t0, lanes=(lane,), series=(CH.GraphSeries(CH.LANE_ROUTER, rtt, ()),))
+
+
+def test_rtl_y_axis_numbers_sit_beside_the_graph(qt_owned):
+    """The ping axis' numbers are right-aligned against the graph in every language: an RTL widget
+    mirrors a bare AlignRight, which pushed them to the sheet's edge."""
+    from PyQt6.QtGui import QFontMetrics
+    chart = qt_owned(S.HistoryChart(HE))
+    chart.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+    chart.resize(700, 400)
+    chart.set_history(_graph_hist())
+    # Painted as on screen in an RTL UI: a painter whose layout direction is right to left (grab()
+    # paints through a redirected painter that does not take the widget's direction).
+    from PyQt6.QtGui import QImage, QPainter
+    img = QImage(chart.width(), chart.height(), QImage.Format.Format_ARGB32)
+    img.fill(chart._pal["background"])
+    p = QPainter(img)
+    p.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+    p.setFont(chart._font)
+    chart._paint(p)
+    p.end()
+    dpr = 1.0
+    x0, _x1 = chart._x_bounds()
+    k = constants.ui.conn_history
+    top = chart._lane_rects[CH.LANE_ROUTER].bottom() + k.GRAPH_TOP_GAP
+    fm = QFontMetrics(chart._font)
+    bg = img.pixel(1, int((top + k.GRAPH_HEIGHT / 4) * dpr))
+    ink = [x for x in range(int((x0 - 6) * dpr))
+           for y in range(int((top - fm.height() / 2) * dpr), int((top + k.GRAPH_HEIGHT + fm.height() / 2) * dpr))
+           if img.pixel(x, y) != bg]
+    assert ink
+    widest = max(fm.horizontalAdvance(t) for t in ("0", "10", "20", "40"))
+    assert min(ink) / dpr >= x0 - 6 - widest - 2, (min(ink) / dpr, x0)
+
+
 # ------------------------------------------------------------------------------- entry points
 
 def test_main_widget_opens_the_monitor_then_the_sheet_on_the_next_turn(monkeypatch):
