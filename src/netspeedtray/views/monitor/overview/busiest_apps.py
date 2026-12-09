@@ -126,9 +126,10 @@ class BusiestAppsCard(QFrame):
                 w.setVisible(False)
             return
         self._status.setVisible(False)
+        colors = su.semantic_colors()
         for i, w in enumerate(self._rows):
             if i < len(ranked):
-                w.update_row(ranked[i], max_conn)
+                w.update_row(ranked[i], max_conn, colors=colors)
                 w.setVisible(True)
             else:
                 w.setVisible(False)
