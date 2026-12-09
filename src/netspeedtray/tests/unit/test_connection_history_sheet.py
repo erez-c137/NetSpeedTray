@@ -339,6 +339,23 @@ def test_block_rows_are_found_once_per_history_not_per_paint(qt_owned, qtbot, ws
     assert {i for _r, i in chart._hits} >= set(drops)
 
 
+def test_range_picker_uses_the_contrast_theme_colors(qt_owned, monkeypatch):
+    """High Contrast: the segmented range picker (the shared Win11Segmented) in the theme's own colors
+    - the chosen range in its highlight, never the accent blue."""
+    from netspeedtray.utils import taskbar_appearance as TA
+    from netspeedtray.utils.components import Win11Segmented
+    from netspeedtray.utils.styles import get_accent_color
+    hc = {"text": "#ffff00", "background": "#000000", "highlight": "#1aebff", "highlight_text": "#000001"}
+    monkeypatch.setattr(TA, "read_high_contrast_ui_colors", lambda: hc)
+    seg = qt_owned(Win11Segmented([("24 hours", "a"), ("7 days", "b")]))
+    css = seg.styleSheet().lower()
+    assert "QToolButton:checked { background-color: #1aebff; color: #000001; border-color: #1aebff; }".lower() in css
+    assert "color: #ffff00;" in css and get_accent_color().name().lower() not in css
+    monkeypatch.setattr(TA, "read_high_contrast_ui_colors", lambda: None)
+    plain = qt_owned(Win11Segmented([("24 hours", "a"), ("7 days", "b")])).styleSheet().lower()
+    assert f"background-color: {get_accent_color().name().lower()}; color: white;" in plain
+
+
 def test_rtl_y_axis_numbers_sit_beside_the_graph(qt_owned):
     """The ping axis' numbers are right-aligned against the graph in every language: an RTL widget
     mirrors a bare AlignRight, which pushed them to the sheet's edge."""
