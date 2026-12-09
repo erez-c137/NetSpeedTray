@@ -43,6 +43,30 @@ class AppConstants:
     # update check only ever offers stable releases (the `/releases/latest` path). Re-read on every
     # check and every Settings load. Documented in DEPLOYING.md - keep the two in sync.
     POLICY_DISABLE_BETA_UPDATES_VALUE: Final[str] = "DisableBetaUpdates"
+    # Same key (2.3 C1a): nonzero = no drop / restore notifications (Windows toasts or the in-app card),
+    # and the Settings switch is greyed "Managed by your organization" - for kiosks and shared PCs where
+    # a toast on the lock screen is unwanted. Re-read before every notification and every Settings
+    # load. Documented in DEPLOYING.md - keep the two in sync.
+    POLICY_DISABLE_CONNECTION_ALERTS_VALUE: Final[str] = "DisableConnectionAlerts"
+    # 2.3 C1a toast identity. Windows keys a toast's name, icon, notification settings and history on
+    # this string, and caches the name / icon on first sight - so it is FIXED FOREVER (never versioned,
+    # never reused for a test). The installer registers it under
+    # HKLM\Software\Classes\AppUserModelId\<id> (DisplayName + IconUri; setup.iss MyAppAUMID); the app
+    # never sets a process AUMID and never writes the key itself (research/spike-toasts.md). A test pins
+    # it to setup.iss.
+    APP_USER_MODEL_ID: Final[str] = "NetSpeedTray.NetSpeedTray"
+    # Where the installer registers the AUMID (HKLM, read-only from the app; no key = no toasts, the
+    # in-app card instead - a copied or unregistered exe would otherwise post toasts Windows drops).
+    AUMID_REGISTRY_KEY_TEMPLATE: Final[str] = r"Software\Classes\AppUserModelId\{aumid}"
+    # The URI scheme a toast click launches (``netspeedtray:history?outage=<id>``), registered by the
+    # installer (HKLM\Software\Classes\netspeedtray, setup.iss). A click runs the exe with the URI as
+    # its argument: a second launch forwards it to the running app (ACTIVATE_WPARAM_SHOW_HISTORY), a
+    # first launch opens the history once it is up. Any web page can link it (browsers ask first), so
+    # only the allow-listed verbs and an integer id are read (core/toast_notifier.parse_activation_uri).
+    URI_SCHEME: Final[str] = "netspeedtray"
+    # A first launch from a notification click opens the history this long after startup - after the
+    # widget's own first show (monitor.py shows it at 500 ms).
+    STARTUP_HISTORY_OPEN_DELAY_MS: Final[int] = 1_500
     # Graceful-shutdown channel (core/shutdown_channel.py). The running app registers this window
     # message and quits through the same clean path as tray Exit when it arrives; the installer and
     # uninstaller post it from setup.iss's own [Code] before any taskkill (and `--shutdown` can, by
@@ -73,6 +97,11 @@ class AppConstants:
     ACTIVATE_WPARAM_SIGN_IN_DUPLICATE: Final[int] = 1
     ACTIVATE_WPARAM_RELAUNCH: Final[int] = 2
     ACTIVATE_WPARAM_BACKGROUND: Final[int] = 3
+    # 2.3 C1a: the second process was started by a toast click (a ``netspeedtray:`` URI in its
+    # arguments): the widget comes back and the connection history opens; lParam = the outage id (the
+    # outage's start, epoch seconds; 0 = none). Receivers before 2.3 read it as a plain background
+    # activate (no window), so a toast click never misfires on an older running copy.
+    ACTIVATE_WPARAM_SHOW_HISTORY: Final[int] = 4
     # Sign-in startup items can run well after the desktop appears on a slow disk (Windows also delays
     # Run-key apps by ~10 s); 2 minutes covers that. Measured from WTSINFO.LogonTime to its CurrentTime
     # (one wall-clock reading pair from the same query - nothing in our process to drift across sleep).

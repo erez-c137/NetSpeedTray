@@ -437,6 +437,13 @@ class ConfigConstants:
         # The hover card's one-time "Double-click for your connection history" line has been shown
         # (constants.network.connection.TEACH_LINE_ENABLED gates it until the history exists).
         "conn_state_taught": False,
+        # 2.3 C1a: a notification when the connection has been down for a minute, and when it is back
+        # (a Windows toast on installed builds, the in-app card on portable ones). Needs latency_enabled.
+        # IT can force it off (POLICY_DISABLE_CONNECTION_ALERTS_VALUE).
+        "connection_alerts_enabled": True,
+        # Internal (C1a): the tag of a native "lost" notification still open when the app last ran, so
+        # the next run can clear it silently once the connection is confirmed back. "" = none.
+        "connection_alert_open": "",
         # Pro-stats thresholds (0 = unset, so the related context line stays hidden). The advertised-plan
         # speeds drive "% of time below plan" in the network Stats-detail sheet; the throttle temp drives
         # "above N°C for X" so a thermal-throttling case is provable.
@@ -642,6 +649,8 @@ class ConfigConstants:
         "latency_public_host": {"type": str, "default": "1.1.1.1"},
         "show_connection_state": {"type": bool, "default": True},
         "conn_state_taught": {"type": bool, "default": False},
+        "connection_alerts_enabled": {"type": bool, "default": True},
+        "connection_alert_open": {"type": str, "default": ""},
         "plan_down_mbps": {"type": (int, float), "default": 0, "min": 0, "max": 100000},
         "plan_up_mbps": {"type": (int, float), "default": 0, "min": 0, "max": 100000},
         "throttle_temp_c": {"type": (int, float), "default": 0, "min": 0, "max": 130},
