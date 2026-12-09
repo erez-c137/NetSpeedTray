@@ -156,6 +156,8 @@ class UsageFlyout(QWidget):
         # --- Connection (2.3 C10), at the top: conn_state_ui.HoverRow, or None ---
         self._on_internet_offer = on_internet_offer
         self._on_history = on_history
+        self._pinned = False                 # set_pinned; read by set_connection_row below
+        self._history_wanted = False
         self._conn_box: Optional[QWidget] = None
         self._conn_sep: Optional[QFrame] = None
         if connection is not None:
@@ -299,8 +301,9 @@ class UsageFlyout(QWidget):
                                       self._internet_offer_clicked, surface=self._c["card_bg"])
         self._conn_offer.setObjectName("hoverInternetOffer")
         lay.addWidget(self._conn_offer)
-        # 2.3 C5: while a problem shows, the door to the connection history (a pinned card only: an
-        # informational one is click-through).
+        # 2.3 C5: while a problem shows, the door to the connection history - on a PINNED card only:
+        # an informational one is click-through (a click lands in the app behind it), so a link there
+        # could never be clicked. set_pinned shows it.
         self._conn_history = NoticeLink("", self._tr("CONN_HISTORY_OPEN", "See connection history"),
                                         self._history_clicked, surface=self._c["card_bg"])
         self._conn_history.setObjectName("hoverConnectionHistory")
@@ -358,7 +361,8 @@ class UsageFlyout(QWidget):
             self._conn_detail.setText(row.detail or "")
             self._conn_detail.setVisible(bool(row.detail))
             self._conn_offer.setVisible(bool(row.offer))
-            self._conn_history.setVisible(bool(row.problem) and callable(self._on_history))
+            self._history_wanted = bool(row.problem) and callable(self._on_history)
+            self._conn_history.setVisible(self._history_wanted and self._pinned)
             self._conn_teach.setVisible(bool(row.teach))
         if self._conn_sep is not None:
             # The divider goes with the row: a hidden row must not leave a stray line at the top.
@@ -885,8 +889,15 @@ class UsageFlyout(QWidget):
             return
         self._pinned = pinned
         _set_click_through(self, not pinned)
+        history = getattr(self, "_conn_history", None)
+        relayout = False
+        if history is not None and history.isHidden() == (pinned and self._history_wanted):
+            history.setVisible(pinned and self._history_wanted)
+            relayout = True
         if self._pin_hint_lbl is not None and self._pin_hint_lbl.isHidden() != pinned:
             self._pin_hint_lbl.setVisible(not pinned)
+            relayout = True
+        if relayout:
             # The hide only POSTS a layout request; settle the nested layouts now so adjustSize()
             # measures the card without the line.
             for lay in (self._body_layout, self.layout()):

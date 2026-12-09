@@ -372,10 +372,17 @@ def test_hover_card_offers_the_history_on_a_problem(qt_owned):
     opened = []
     problem = HoverRow("Can't reach your router", True, "since 14:02", None, False, False)
     card = qt_owned(UsageFlyout(EN, connection=problem, on_history=lambda: opened.append(1)))
+    # An informational card is click-through: a link there could never be clicked. Pinned: shown.
+    assert card.connection_row()["history"] is False
+    card.set_pinned(True)
     assert card.connection_row()["history"] is True
     card._conn_history.button().click() if hasattr(card._conn_history, "button") else card._history_clicked()
     assert opened
     card.set_connection_row(HoverRow("Router: OK", False, None, None, False, False), relayout=False)
+    assert card.connection_row()["history"] is False
+    card.set_connection_row(problem, relayout=False)
+    assert card.connection_row()["history"] is True
+    card.set_pinned(False)
     assert card.connection_row()["history"] is False
 
 
