@@ -971,6 +971,14 @@ class ConnectionHistorySheet(QDialog):
         self._list.setUniformItemSizes(False)
         self._list.currentRowChanged.connect(self._on_row_changed)
         self._list.setStyleSheet(self._list_style(c))
+        # Lay one row out now (about 1 ms, while the read runs): without it, the first fill of the list
+        # in a session paid ~250 ms of one-time item-layout setup on the GUI thread after the read had
+        # returned (perf gate: the first open's set_history 250 ms -> 8 ms).
+        self._list.blockSignals(True)
+        self._list.addItem(QListWidgetItem(" "))
+        self._list.sizeHintForRow(0)
+        self._list.clear()
+        self._list.blockSignals(False)
         root.addWidget(self._list, 1)
         root.addStretch(0)   # with no rows the list hides: the space goes here, not between the lines
 
