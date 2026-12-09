@@ -143,28 +143,31 @@ def graph_line_style(role: str, override_color: Optional[str] = None,
 
 
 # --- The taskbar widget's CPU/GPU labels ("Brand" label colour) ---------------------------------
-# Small glyphs and 9 pt text on the taskbar, so every brand / sibling shade, and every light-taskbar
-# shade, clears WCAG's 4.5:1 TEXT contrast on the taskbar it is meant for (reference backgrounds
-# #202020 / #2B2B2B / #1C1C1C dark, #EEEEEE / #E8E8E8 / #F3F3F3 light; pinned by
-# test_hardware_label_colors.py). The ONE exception is the dark-taskbar neutral pair, kept as the exact
-# pre-2.2 colours so unknown-vendor dark-taskbar widgets do not change: CPU #3498DB is 4.5-5.4:1 but
-# GPU #E74C3C only 3.7-4.5:1 (4.26:1 on #202020). The pure brand hexes (#0071C5, #E2231A) are only
-# ~3:1 on a dark taskbar, hence the lifted dark-taskbar shades and the deepened light ones.
+# Small glyphs and 9 pt text on the taskbar, so every shade - brand, sibling, neutral and the purple
+# alternative - clears WCAG's 4.5:1 TEXT contrast on the taskbar it is meant for (reference
+# backgrounds #202020 / #2B2B2B / #1C1C1C dark, #EEEEEE / #E8E8E8 / #F3F3F3 light; pinned by
+# test_hardware_label_colors.py). No exceptions: the pre-2.2 neutral #E74C3C (3.7:1) is gone.
+# "Soft" palette (2.3): calm next to Windows 11's own taskbar and the widget's white/black text, not
+# neon. Built in OKLCH: every dark-taskbar shade at one lightness (L 0.76; AMD 0.75) and every
+# light-taskbar shade at another (L 0.50), so no label shouts louder than its neighbour; chroma held
+# to 0.09-0.15 (the raw brand hexes run 0.19-0.20). Lightness, not saturation, carries the contrast.
+# The pure brand hexes (#0071C5, #E2231A, #76B900) are ~3:1 or harsh on a dark taskbar, hence lifted
+# dark shades and deepened light ones that keep each brand's hue.
 # The GPU wears its OWN brand hue (NVIDIA green, AMD red, Intel blue); only when CPU and GPU share a
 # vendor does it switch to a sibling shade (AMD orange, Intel teal) so the two stay apart at a glance.
-# Unknown (incl. hybrid laptops, see gpu_vendor) keeps the pre-2.2 neutral blue/red, deepened on a
-# light taskbar where the originals measured 2.6-3.4:1. When a neutral would land on the other label's
-# hue (AMD CPU + hybrid GPU: red beside red; unknown CPU + Intel GPU: blue beside blue) the GPU takes
-# the Monitor's neutral purple instead (6.3 / 5.5-6.0:1).
+# Unknown (incl. hybrid laptops, see gpu_vendor) gets the neutral pair: a slate blue CPU and a dusty
+# rose GPU (chroma ~0.06, quieter than any brand so it never claims one). When a neutral would land on
+# the other label's hue (AMD CPU + hybrid GPU: red beside rose; unknown CPU + Intel GPU: blue beside
+# blue) the GPU takes the soft purple instead. Custom colours (cpu/gpu_label_color) are untouched.
 _LABEL_BRAND = {
     # vendor: (on a dark taskbar, on a light taskbar)
-    "intel": ("#4FA8F0", "#0062AD"),
-    "amd": ("#FF5A4F", "#C41E1E"),
-    "nvidia": ("#76B900", "#447300"),
+    "intel": ("#79B6F4", "#2266A4"),
+    "amd": ("#F88A7F", "#A83630"),
+    "nvidia": ("#93C170", "#477120"),
 }
-_LABEL_GPU_SIBLING = {"intel": ("#33C3D6", "#00727F"), "amd": ("#FF9A5C", "#A84300")}
-_LABEL_NEUTRAL = {"cpu": ("#3498DB", "#1F6AA5"), "gpu": ("#E74C3C", "#B83227")}
-_LABEL_NEUTRAL_GPU_ALT = ("#B58BFF", "#6A3FC6")
+_LABEL_GPU_SIBLING = {"intel": ("#59C2D6", "#007081"), "amd": ("#E69F68", "#944E00")}
+_LABEL_NEUTRAL = {"cpu": ("#96B4D7", "#4A6685"), "gpu": ("#D8A19D", "#875350")}
+_LABEL_NEUTRAL_GPU_ALT = ("#BEA0EB", "#724EA0")
 _MIN_LABEL_HUE_GAP = 25   # degrees; below this CPU and GPU read as the same colour at 9 pt
 
 

@@ -30,6 +30,10 @@ sbs_gpu_vram / cycle_cpu_ram, pixels only, same widths - and with the memory lab
 replaces the "RAM"/"VRAM" word in a narrower cell: sbs_all_temps_power_labels and cycle_all_labels
 got narrower. Text-style, labels-off-inline, side-bar and network entries are byte-identical;
 test_memory_icon.py covers the new widths.
+
+Regenerated for the calm Brand label palette (2.3), one reviewed colour change: the 54 entries that
+paint a CPU/GPU label in Brand colours (Intel + Intel pinned below) changed pixels only - every
+width and height is identical, and the network-only, graph and hover-card entries are byte-identical.
 """
 import hashlib
 import json

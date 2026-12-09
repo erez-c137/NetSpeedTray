@@ -82,13 +82,26 @@ def test_same_vendor_cpu_and_gpu_stay_apart(vendors, vendor, light):
 
 
 @pytest.mark.parametrize("light", [False, True])
-def test_unknown_vendors_keep_the_neutral_colours(vendors, light):
+def test_unknown_vendors_get_the_neutral_colours(vendors, light):
+    """Slate blue CPU, dusty rose GPU - quieter than any brand, so an unknown never claims one."""
     vendors("unknown", "unknown")
     cpu, gpu = hv.widget_label_color("cpu", light), hv.widget_label_color("gpu", light)
-    if not light:   # exactly the pre-2.2 colours on the dark taskbar - nothing changes there
-        assert cpu.upper() == constants.renderer.CPU_LINE_COLOR.upper()
-        assert gpu.upper() == constants.renderer.GPU_LINE_COLOR.upper()
+    i = 1 if light else 0
+    assert (cpu, gpu) == (hv._LABEL_NEUTRAL["cpu"][i], hv._LABEL_NEUTRAL["gpu"][i])
     assert 190 <= _hue(cpu) <= 215 and _hue(gpu) in range(0, 12)
+    brand_sat = min(QColor(v[i]).hsvSaturation() for v in hv._LABEL_BRAND.values())
+    assert max(QColor(cpu).hsvSaturation(), QColor(gpu).hsvSaturation()) < brand_sat, "neutral louder than a brand"
+
+
+def test_dark_taskbar_shades_are_calm_not_neon():
+    """The calm-premium palette (2.3): the old NVIDIA #76B900 / AMD #FF5A4F were fully saturated on a
+    dark taskbar. Every dark-taskbar default stays well below full saturation, at one even lightness so
+    no label shouts louder than its neighbour. (Light-taskbar shades are deep, so HSV saturation says
+    nothing about them; contrast and hue are pinned above and below.)"""
+    shades = _palette(False)
+    assert max(QColor(c).hsvSaturation() for c in shades) <= 160, shades   # of 255; old max was 255
+    lums = [_contrast(c, "#000000") for c in shades]
+    assert max(lums) / min(lums) < 1.25, lums
 
 
 def test_hybrid_laptop_gpu_falls_back_to_neutral(monkeypatch):
@@ -98,7 +111,7 @@ def test_hybrid_laptop_gpu_falls_back_to_neutral(monkeypatch):
     monkeypatch.setattr(hv, "cpu_vendor", lambda: "intel")
     try:
         assert hv.gpu_vendor() == "unknown"
-        assert hv.widget_label_color("gpu", False).upper() == constants.renderer.GPU_LINE_COLOR.upper()
+        assert hv.widget_label_color("gpu", False) == hv._LABEL_NEUTRAL["gpu"][0]
     finally:
         hv.gpu_vendor.cache_clear()
 
@@ -169,12 +182,9 @@ def _palette(light: bool):
 
 @pytest.mark.parametrize("light,backdrops", [(False, DARK_TASKBARS), (True, LIGHT_TASKBARS)])
 def test_brand_shades_are_legible_text_on_their_taskbar(light, backdrops):
-    """WCAG text contrast 4.5:1 on every reference backdrop. The pre-2.2 dark-taskbar neutrals are
-    exempt (unchanged on purpose); everything new must clear it."""
-    legacy = {constants.renderer.CPU_LINE_COLOR.upper(), constants.renderer.GPU_LINE_COLOR.upper()}
+    """WCAG text contrast 4.5:1 on every reference backdrop, for every shade - the neutrals included
+    (the pre-2.2 dark-taskbar neutral #E74C3C was exempt at 3.7:1 until the 2.3 calm palette)."""
     for fg in _palette(light):
-        if not light and fg.upper() in legacy:
-            continue
         for bg in backdrops:
             assert _contrast(fg, bg) >= 4.5, f"{fg} on {bg}: {_contrast(fg, bg):.2f}:1"
 
