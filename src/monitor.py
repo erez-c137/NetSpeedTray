@@ -13,6 +13,27 @@ import os as _os
 _os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 _os.environ.setdefault("OMP_NUM_THREADS", "1")
 
+# A `netspeedtray:` click (C1a toasts) starts us as `"NetSpeedTray.exe" "%1"`, and Windows does
+# NOT escape a `"` inside %1: `netspeedtray:open" --shutdown "` arrives as real, separate flags
+# (--shutdown, --export-csv --out <dir>, --apply-update ..., Qt's own -platform...). A protocol
+# launch carries exactly one argument, the URI, so everything after it is dropped HERE (right after
+# the BLAS env, which must lead), before the shutdown deadline, the headless flags, crash_log or Qt
+# read it. Every later reader (shutdown_channel, export_cli, update_applier, crash_log, Qt) goes via
+# sys.argv; nothing reads the raw command line (GetCommandLineW). A unit test pins both.
+import sys as _sys
+
+_URI_SCHEME_PREFIX = "netspeedtray:"   # constants.app.URI_SCHEME + ":" (a test pins it)
+
+
+def _strip_protocol_argv(argv: list) -> list:
+    """In place: when argv[1] is a `netspeedtray:` URI, drop every argument after it."""
+    if len(argv) > 1 and str(argv[1]).lower().startswith(_URI_SCHEME_PREFIX):
+        del argv[2:]
+    return argv
+
+
+_strip_protocol_argv(_sys.argv)
+
 # matplotlib's Qt backend setup lives at the top of `views/graph/window.py`
 # (the only module that imports matplotlib). Loading it here would cost
 # ~30-50 MB of RAM at startup even for users who never open the graph
