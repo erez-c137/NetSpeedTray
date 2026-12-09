@@ -30,6 +30,11 @@ sbs_gpu_vram / cycle_cpu_ram, pixels only, same widths - and with the memory lab
 replaces the "RAM"/"VRAM" word in a narrower cell: sbs_all_temps_power_labels and cycle_all_labels
 got narrower. Text-style, labels-off-inline, side-bar and network entries are byte-identical;
 test_memory_icon.py covers the new widths.
+
+The label palettes (2.3): the default label color became "brand_soft" (Soft) for new installs, and
+"brand" now names Vivid, the 2.2 colors. _config pins "brand", so this golden still proves the 2.2
+look byte for byte - it is the pre-2.3 file, unchanged. Soft and the other palettes are pinned by
+test_hardware_label_colors.py.
 """
 import hashlib
 import json
@@ -101,7 +106,7 @@ TASKBARS = [
 def _config(over):
     cfg = dict(constants.config.defaults.DEFAULT_CONFIG)
     cfg.update({"free_float": False, "background_opacity": 0, "graph_enabled": False,
-                "hardware_label_style": "icons"})
+                "hardware_label_style": "icons", "hardware_label_color": "brand"})   # Vivid, the 2.2 look
     cfg.update(over)
     return cfg
 

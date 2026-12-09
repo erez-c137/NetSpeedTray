@@ -1872,8 +1872,9 @@ class WidgetRenderer:
         - custom: the two picked colours (an unparsable one falls back to the text colour), painted as
           picked even on an accent taskbar (#556): the accent shade Windows reports can be wrong (taskbar
           mods such as Windhawk repaint the bar), and the user sees the result and can pick again.
-        - brand (default branch): the vendor palette in hardware_vendors. The taskbar is judged light
-          or dark from the text colour - the widget background is usually transparent, and the text
+        - a brand palette (default branch: "brand_soft", "brand" = Vivid, "brand_muted",
+          "brand_pastel"): that vendor palette in hardware_vendors.LABEL_PALETTES. The taskbar is
+          judged light or dark from the text color - the widget background is usually transparent, and the text
           colour is the current taskbar's half of the themed pair (the user's choice for that taskbar,
           or its default), so it is the honest proxy and costs no registry read per paint.
         """
@@ -1890,8 +1891,8 @@ class WidgetRenderer:
         else:
             text_qc = QColor(text)
             light_taskbar = text_qc.isValid() and text_qc.lightnessF() < 0.5
-            pair = [hardware_vendors.widget_label_color("cpu", light_taskbar),
-                    hardware_vendors.widget_label_color("gpu", light_taskbar)]
+            pair = [hardware_vendors.widget_label_color("cpu", light_taskbar, palette=str(mode)),
+                    hardware_vendors.widget_label_color("gpu", light_taskbar, palette=str(mode))]
         backdrop = getattr(config, 'pen_backdrop', None)
         if backdrop:   # an accent-coloured taskbar (5a): same floor as the themed pens
             pair = [color_scheme.legible_on(QColor(c).name().upper(), backdrop, text) for c in pair]

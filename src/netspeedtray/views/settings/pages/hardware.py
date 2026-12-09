@@ -285,7 +285,11 @@ class HardwarePage(QWidget):
         layout.addWidget(SettingCard(self.i18n.HARDWARE_INDICATOR_STYLE_LABEL, control=self.label_style))
 
         self.label_color = Win11ComboBox()
-        self.label_color.addItem(self.i18n.HARDWARE_LABEL_COLOR_BRAND, userData="brand")
+        # The four brand palettes (2.3); "brand" is Vivid, the 2.2 colors (see hardware_vendors).
+        self.label_color.addItem(self.i18n.HARDWARE_LABEL_COLOR_SOFT, userData="brand_soft")
+        self.label_color.addItem(self.i18n.HARDWARE_LABEL_COLOR_VIVID, userData="brand")
+        self.label_color.addItem(self.i18n.HARDWARE_LABEL_COLOR_MUTED, userData="brand_muted")
+        self.label_color.addItem(self.i18n.HARDWARE_LABEL_COLOR_PASTEL, userData="brand_pastel")
         self.label_color.addItem(self.i18n.HARDWARE_LABEL_COLOR_MATCH_TEXT, userData="match_text")
         self.label_color.addItem(self.i18n.HARDWARE_LABEL_COLOR_CUSTOM, userData="custom")
         self.label_color.setMinimumWidth(200)

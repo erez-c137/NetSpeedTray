@@ -341,7 +341,9 @@ def test_version_mismatch_creates_config_backup(tmp_path):
 def test_same_version_creates_no_backup(tmp_path):
     """No version change -> no backup churn on every launch."""
     current = constants.config.defaults.CONFIG_SCHEMA_VERSION
-    path = _write_config_file(tmp_path, {"config_version": current, "font_size": 10})
+    # hardware_label_color: every file this build writes has it; one without it is migrated (2.3).
+    path = _write_config_file(tmp_path, {"config_version": current, "font_size": 10,
+                                         "hardware_label_color": "brand"})
     ConfigManager(path).load()
     assert not list(tmp_path.glob("*.bak.v*"))
 
@@ -445,9 +447,27 @@ def test_second_load_after_migration_does_not_migrate_or_log(tmp_path, caplog):
     assert path.stat().st_mtime_ns == mtime, "an up-to-date config was rewritten on load"
 
 
+def test_a_config_without_the_label_color_is_rewritten_once_as_vivid(tmp_path):
+    """2.3: a same-version file with no hardware_label_color is an existing user's (every save writes
+    the key), so it is filled with "brand" (Vivid), not the new Soft default - a field migration:
+    written once with a `.fields` backup of the original, then left alone."""
+    current = constants.config.defaults.CONFIG_SCHEMA_VERSION
+    original = {"config_version": current, "font_size": 10}
+    path = _write_config_file(tmp_path, original)
+    assert ConfigManager(path).load()["hardware_label_color"] == "brand"
+    assert json.loads(path.read_text(encoding="utf-8"))["hardware_label_color"] == "brand"
+    backups = list(tmp_path.glob("*.bak.v*.fields*"))
+    assert len(backups) == 1 and json.loads(backups[0].read_text(encoding="utf-8")) == original
+    after = path.read_bytes()
+    ConfigManager(path).load()
+    assert path.read_bytes() == after, "rewritten again on the next launch"
+
+
 def test_up_to_date_config_is_not_rewritten_on_load(tmp_path):
+    # hardware_label_color: every file this build writes has it; one without it is migrated (2.3).
     path = _write_config_file(
-        tmp_path, {"config_version": constants.config.defaults.CONFIG_SCHEMA_VERSION, "font_size": 10})
+        tmp_path, {"config_version": constants.config.defaults.CONFIG_SCHEMA_VERSION, "font_size": 10,
+                   "hardware_label_color": "brand_soft"})
     before = path.read_bytes()
     ConfigManager(path).load()
     assert path.read_bytes() == before
@@ -682,7 +702,7 @@ def _write_bom_config(tmp_path, payload):
 def test_bom_prefixed_config_loads_and_is_saved_back_without_the_bom(tmp_path):
     current = constants.config.defaults.CONFIG_SCHEMA_VERSION
     path = _write_bom_config(tmp_path, {"config_version": current, "font_size": 8,
-                                        "update_rate": 2.0})
+                                        "update_rate": 2.0, "hardware_label_color": "brand"})
     manager = ConfigManager(path)
 
     cfg = manager.load()
