@@ -354,6 +354,13 @@ def test_subtract_spans():
     assert subtract_spans(((0, 100),), []) == ((0, 100),)
 
 
+def test_overlapping_holes_can_cover_more_than_one_session():
+    from netspeedtray.core.db.history_reader import subtract_spans
+    spans = ((0, 12), (20, 30), (40, 50), (60, 70))
+    holes = [(45, 65), (5, 40), (4, 8), (56, 62), (12, 20), (67, 69), (70, 72), (10, 10)]
+    assert subtract_spans(spans, holes) == ((0, 4), (40, 45), (65, 67), (69, 70))
+
+
 # --- reader (v8 file) -------------------------------------------------------------------------------
 
 NOW = F.fixed_now()
@@ -432,6 +439,25 @@ def test_measured_spans_cut_a_flagged_rollup_bucket_back_to_the_previous_one(tmp
     try:
         spans = r8.measured_spans(datetime.fromtimestamp(T - 3600), datetime.fromtimestamp(T + 30000))
         assert spans == ((T - 600, T + 60), (T + 9000, T + 20000))
+    finally:
+        _close(conns)
+
+
+def test_many_flagged_buckets_do_not_issue_a_query_for_each_gap(tmp_path):
+    start = (NOW_TS - 5 * 86400) // 60 * 60
+    count = 48
+    minutes = [start + i * 1200 for i in range(count)]
+    wakes = [t + 600 for t in minutes]
+    end = minutes[-1] + 1200
+    rows = [(t, 100, 100, 0) for t in minutes]
+    rows += [(t, 100, 100, S8.FLAG_GAP) for t in wakes]
+    reader, conns = _v8(tmp_path, sessions=[(start, end, end, 1)], minute=rows)
+    statements = []
+    conns[1].set_trace_callback(statements.append)
+    try:
+        spans = reader.measured_spans(datetime.fromtimestamp(start), datetime.fromtimestamp(end))
+        assert spans == tuple(zip([start, *wakes], [*(t + 60 for t in minutes), end]))
+        assert len(statements) < count
     finally:
         _close(conns)
 
