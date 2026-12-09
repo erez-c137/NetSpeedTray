@@ -359,6 +359,10 @@ def activation_kind(argv: Optional[Sequence[str]] = None) -> int:
     - the updater's relaunch (RELAUNCH_FLAG) -> RELAUNCH;
     - the Run key's start (AUTOSTART_FLAG) or a Startup-folder shortcut -> SIGN_IN_DUPLICATE, at any
       time after sign-in (an autostart on a slow disk can run minutes in);
+    - a toast click: a valid ``netspeedtray:`` URI in the arguments (2.3 C1a,
+      toast_notifier.parse_activation_uri - allow-listed verbs, an integer id) -> SHOW_HISTORY. Only
+      after the two flags above: a relaunch or an autostart never becomes a window because of an
+      argument, and nothing else about the start is trusted from the URI;
     - a shortcut to NetSpeedTray outside the Startup folders -> USER, even right after sign-in;
     - within SIGN_IN_DUPLICATE_WINDOW_S of sign-in -> SIGN_IN_DUPLICATE (#373);
     - started by Explorer (a double-clicked exe) -> USER;
@@ -369,6 +373,9 @@ def activation_kind(argv: Optional[Sequence[str]] = None) -> int:
         return constants.app.ACTIVATE_WPARAM_RELAUNCH
     if AUTOSTART_FLAG in args:
         return constants.app.ACTIVATE_WPARAM_SIGN_IN_DUPLICATE
+    from netspeedtray.core.toast_notifier import find_activation
+    if find_activation(args) is not None:
+        return constants.app.ACTIVATE_WPARAM_SHOW_HISTORY
     link = _shortcut_kind()
     if link == _LINK_USER:
         return constants.app.ACTIVATE_WPARAM_USER
@@ -613,10 +620,17 @@ def request_activate(argv: Optional[Sequence[str]] = None) -> bool:
     wparam = activation_kind(argv)
     why = {constants.app.ACTIVATE_WPARAM_SIGN_IN_DUPLICATE: " (an autostart)",
            constants.app.ACTIVATE_WPARAM_RELAUNCH: " (the updater's relaunch)",
-           constants.app.ACTIVATE_WPARAM_BACKGROUND: " (not the user: no window)"}.get(wparam, "")
+           constants.app.ACTIVATE_WPARAM_BACKGROUND: " (not the user: no window)",
+           constants.app.ACTIVATE_WPARAM_SHOW_HISTORY: " (a notification click: the history)"}.get(wparam, "")
     # lParam: the centre of the monitor the shell launched us on (a Start menu or a pin on a secondary
     # taskbar), so the panel opens there; 0 = no hint. Only a user request opens a window.
+    # SHOW_HISTORY (a toast click): the outage id instead (32-bit; 0 = none).
     lparam = 0
+    opens_window = wparam in (constants.app.ACTIVATE_WPARAM_USER, constants.app.ACTIVATE_WPARAM_SHOW_HISTORY)
+    if wparam == constants.app.ACTIVATE_WPARAM_SHOW_HISTORY:
+        from netspeedtray.core.toast_notifier import find_activation
+        found = find_activation(list(sys.argv[1:] if argv is None else argv))
+        lparam = (found[1] if found else 0) & 0xFFFFFFFF
     if wparam == constants.app.ACTIVATE_WPARAM_USER:
         try:
             centre = _startup_monitor_center()
@@ -626,7 +640,7 @@ def request_activate(argv: Optional[Sequence[str]] = None) -> bool:
             logger.debug("No launch monitor hint: %s", e)
     sent = False
     for hwnd, pid in targets:
-        if wparam == constants.app.ACTIVATE_WPARAM_USER:
+        if opens_window:
             try:
                 if not _allow_foreground(pid):
                     logger.debug("AllowSetForegroundWindow(%s) refused (err %s).", pid,

@@ -608,6 +608,20 @@ def main() -> int:
                     logger.debug("Post-update cleanup not started.", exc_info=True)
             QTimer.singleShot(constants.app.UPDATE_JANITOR_DELAY_MS, _start_update_janitor)
 
+            # 8c. A notification clicked after the app had exited (2.3 C1a): Windows started us with
+            # the netspeedtray: URI. Only the allow-listed verbs and an integer id are read
+            # (toast_notifier.parse_activation_uri); the history opens once the widget is up.
+            try:
+                from netspeedtray.core.toast_notifier import find_activation
+                activation = find_activation(sys.argv[1:])
+                if activation is not None:
+                    outage_id = activation[1]
+                    logger.info("Started by a notification click: opening the connection history.")
+                    QTimer.singleShot(constants.app.STARTUP_HISTORY_OPEN_DELAY_MS,
+                                      lambda: widget.open_connection_history(outage_id))
+            except Exception:
+                logger.debug("Notification activation not handled.", exc_info=True)
+
             # 9. Start the application event loop.
             return app.exec()
 
