@@ -715,5 +715,21 @@
     "CONN_STATE_WINDOWS_LIMITED_DETAIL": "To omrežje morda zahteva prijavo - Windows običajno odpre stran za prijavo. NetSpeedTray za to ne pošilja ničesar.",
     "CONN_STATE_SINCE": "od {time}",
     "CONN_STATE_TEACH": "Dvokliknite za zgodovino povezave",
-    "CONN_STATE_WIDGET_LABEL": "Prikaži težave s povezavo na pripomočku"
+    "CONN_STATE_WIDGET_LABEL": "Prikaži težave s povezavo na pripomočku",
+    "CONN_ALERTS_LABEL": "Obvesti me, ko povezava pade",
+    "CONN_ALERTS_DESC": "Obvestilo, ko je povezava prekinjena že minuto, in ko se vrne. Nič ne zapusti vašega računalnika.",
+    "ALERT_ROUTER_LOST_TITLE": "Stik z usmerjevalnikom je izgubljen",
+    "ALERT_ROUTER_LOST_BODY": "Že {duration} ni odgovora. Vaš Wi-Fi ali lokalno omrežje morda ne deluje.",
+    "ALERT_INTERNET_LOST_TITLE": "Interneta ni mogoče doseči",
+    "ALERT_INTERNET_LOST_BODY": "Usmerjevalnik se odziva, {host} pa se ne odziva že {duration}.",
+    "ALERT_INTERNET_LOST_BODY_NO_ROUTER": "{host} se ne odziva že {duration}.",
+    "ALERT_WINDOWS_TITLE": "Windows poroča, da ni interneta",
+    "ALERT_WINDOWS_BODY": "Usmerjevalnik se odziva, lastno preverjanje sistema Windows pa ne uspe že približno {duration}.",
+    "ALERT_WINDOWS_BODY_NO_ROUTER": "Lastno preverjanje sistema Windows ne uspe že približno {duration}.",
+    "ALERT_BACK_TITLE": "Spet povezano",
+    "ALERT_BACK_BODY": "Prekinitev je trajala približno {duration}.",
+    "ALERT_BACK_BODY_NO_DURATION": "Povezava je spet vzpostavljena.",
+    "ALERT_REPEATED_TITLE": "Povezava se kar naprej prekinja",
+    "ALERT_REPEATED_BODY": "Prekinitve v zadnji uri: {count}. Do {time} ne bo več opozoril - vse prekinitve so še vedno v zgodovini.",
+    "ALERT_ACTION_HISTORY": "Prikaži zgodovino"
 }

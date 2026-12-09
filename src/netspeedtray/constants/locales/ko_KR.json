@@ -715,5 +715,21 @@
     "CONN_STATE_WINDOWS_LIMITED_DETAIL": "이 네트워크에 로그인해야 할 수 있습니다. Windows가 보통 로그인 페이지를 엽니다. NetSpeedTray는 이를 위해 아무것도 보내지 않습니다.",
     "CONN_STATE_SINCE": "{time}부터",
     "CONN_STATE_TEACH": "두 번 클릭하여 연결 기록 보기",
-    "CONN_STATE_WIDGET_LABEL": "위젯에 연결 문제 표시"
+    "CONN_STATE_WIDGET_LABEL": "위젯에 연결 문제 표시",
+    "CONN_ALERTS_LABEL": "연결이 끊기면 알림",
+    "CONN_ALERTS_DESC": "연결이 1분 동안 끊겼을 때와 다시 연결되었을 때 알림을 표시합니다. PC 밖으로 아무것도 나가지 않습니다.",
+    "ALERT_ROUTER_LOST_TITLE": "라우터와 연결이 끊어짐",
+    "ALERT_ROUTER_LOST_BODY": "{duration} 동안 응답이 없습니다. Wi-Fi 또는 로컬 네트워크가 중단되었을 수 있습니다.",
+    "ALERT_INTERNET_LOST_TITLE": "인터넷에 연결할 수 없음",
+    "ALERT_INTERNET_LOST_BODY": "라우터는 응답하지만 {host}이(가) {duration} 동안 응답하지 않습니다.",
+    "ALERT_INTERNET_LOST_BODY_NO_ROUTER": "{host}이(가) {duration} 동안 응답하지 않습니다.",
+    "ALERT_WINDOWS_TITLE": "Windows에서 인터넷 없음으로 보고함",
+    "ALERT_WINDOWS_BODY": "라우터는 응답하지만 Windows 자체 확인이 약 {duration} 동안 실패했습니다.",
+    "ALERT_WINDOWS_BODY_NO_ROUTER": "Windows 자체 확인이 약 {duration} 동안 실패했습니다.",
+    "ALERT_BACK_TITLE": "다시 온라인 상태",
+    "ALERT_BACK_BODY": "약 {duration} 동안 끊겼습니다.",
+    "ALERT_BACK_BODY_NO_DURATION": "연결이 복구되었습니다.",
+    "ALERT_REPEATED_TITLE": "연결이 계속 끊깁니다",
+    "ALERT_REPEATED_BODY": "지난 1시간 동안 {count}번 끊겼습니다. {time}까지 더 이상 알리지 않습니다. 모든 끊김은 기록에 남아 있습니다.",
+    "ALERT_ACTION_HISTORY": "기록 보기"
 }

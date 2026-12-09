@@ -716,5 +716,21 @@
     "CONN_STATE_WINDOWS_LIMITED_DETAIL": "此网络可能需要你登录 - Windows 通常会打开登录页面。NetSpeedTray 不会为此发送任何内容。",
     "CONN_STATE_SINCE": "自 {time} 起",
     "CONN_STATE_TEACH": "双击查看连接历史记录",
-    "CONN_STATE_WIDGET_LABEL": "在小部件上显示连接问题"
+    "CONN_STATE_WIDGET_LABEL": "在小部件上显示连接问题",
+    "CONN_ALERTS_LABEL": "连接断开时通知我",
+    "CONN_ALERTS_DESC": "连接断开满一分钟时以及恢复时发出通知。不会有任何数据离开你的电脑。",
+    "ALERT_ROUTER_LOST_TITLE": "与路由器失去联系",
+    "ALERT_ROUTER_LOST_BODY": "已 {duration} 无响应。你的 Wi-Fi 或局域网可能已断开。",
+    "ALERT_INTERNET_LOST_TITLE": "无法访问互联网",
+    "ALERT_INTERNET_LOST_BODY": "你的路由器有响应，但 {host} 已 {duration} 无响应。",
+    "ALERT_INTERNET_LOST_BODY_NO_ROUTER": "{host} 已 {duration} 无响应。",
+    "ALERT_WINDOWS_TITLE": "Windows 报告无互联网",
+    "ALERT_WINDOWS_BODY": "你的路由器有响应，但 Windows 自己的检测已失败约 {duration}。",
+    "ALERT_WINDOWS_BODY_NO_ROUTER": "Windows 自己的检测已失败约 {duration}。",
+    "ALERT_BACK_TITLE": "已恢复在线",
+    "ALERT_BACK_BODY": "断开约 {duration}。",
+    "ALERT_BACK_BODY_NO_DURATION": "你的连接已恢复。",
+    "ALERT_REPEATED_TITLE": "你的连接频繁断开",
+    "ALERT_REPEATED_BODY": "过去一小时断开 {count} 次。{time} 前不再提醒 - 每次断开仍记录在历史中。",
+    "ALERT_ACTION_HISTORY": "显示历史记录"
 }

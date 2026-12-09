@@ -715,5 +715,21 @@
     "CONN_STATE_WINDOWS_LIMITED_DETAIL": "Questa rete potrebbe richiedere l'accesso: di solito Windows apre la pagina di accesso. NetSpeedTray non invia nulla per questo.",
     "CONN_STATE_SINCE": "dalle {time}",
     "CONN_STATE_TEACH": "Doppio clic per la cronologia della connessione",
-    "CONN_STATE_WIDGET_LABEL": "Mostra i problemi di connessione sul widget"
+    "CONN_STATE_WIDGET_LABEL": "Mostra i problemi di connessione sul widget",
+    "CONN_ALERTS_LABEL": "Avvisami quando la connessione cade",
+    "CONN_ALERTS_DESC": "Una notifica quando la connessione è assente da un minuto, e quando torna. Nulla lascia il tuo PC.",
+    "ALERT_ROUTER_LOST_TITLE": "Contatto perso con il router",
+    "ALERT_ROUTER_LOST_BODY": "Nessuna risposta da {duration}. Il Wi-Fi o la rete locale potrebbero non funzionare.",
+    "ALERT_INTERNET_LOST_TITLE": "Impossibile raggiungere Internet",
+    "ALERT_INTERNET_LOST_BODY": "Il router risponde, ma {host} non risponde da {duration}.",
+    "ALERT_INTERNET_LOST_BODY_NO_ROUTER": "{host} non risponde da {duration}.",
+    "ALERT_WINDOWS_TITLE": "Windows segnala nessuna connessione Internet",
+    "ALERT_WINDOWS_BODY": "Il router risponde, ma il controllo di Windows non riesce da circa {duration}.",
+    "ALERT_WINDOWS_BODY_NO_ROUTER": "Il controllo di Windows non riesce da circa {duration}.",
+    "ALERT_BACK_TITLE": "Di nuovo online",
+    "ALERT_BACK_BODY": "Interruzione di circa {duration}.",
+    "ALERT_BACK_BODY_NO_DURATION": "La connessione è tornata.",
+    "ALERT_REPEATED_TITLE": "La connessione continua a cadere",
+    "ALERT_REPEATED_BODY": "{count} interruzioni nell'ultima ora. Nessun altro avviso fino alle {time}: ogni interruzione resta nella cronologia.",
+    "ALERT_ACTION_HISTORY": "Mostra cronologia"
 }
