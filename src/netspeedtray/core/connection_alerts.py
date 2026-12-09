@@ -460,9 +460,10 @@ def lost_text(state: ConnState, down_sec: float, i18n: Any) -> tuple:
         title = _tr(i18n, "ALERT_INTERNET_LOST_TITLE", "Can't reach the internet")
         if router_ok:
             body = _tr(i18n, "ALERT_INTERNET_LOST_BODY",
-                       "Your router answers, but {host} hasn't for {duration}.")
+                       "Your router answers, but {host} hasn't answered for about {duration}.")
         else:
-            body = _tr(i18n, "ALERT_INTERNET_LOST_BODY_NO_ROUTER", "{host} hasn't answered for {duration}.")
+            body = _tr(i18n, "ALERT_INTERNET_LOST_BODY_NO_ROUTER",
+                       "{host} hasn't answered for about {duration}.")
         body = body.format(host=host, duration=duration)
     elif state.kind == ConnKind.WINDOWS_NO_INTERNET:
         title = _tr(i18n, "ALERT_WINDOWS_TITLE", "Windows reports no internet")
@@ -476,7 +477,7 @@ def lost_text(state: ConnState, down_sec: float, i18n: Any) -> tuple:
     else:
         title = _tr(i18n, "ALERT_ROUTER_LOST_TITLE", "Lost contact with your router")
         body = _tr(i18n, "ALERT_ROUTER_LOST_BODY",
-                   "No reply for {duration}. Your Wi-Fi or local network may be down.").format(
+                   "No reply for about {duration}. Your Wi-Fi or local network may be down.").format(
             duration=duration)
     return _para(title, i18n), _para(body, i18n)
 
@@ -486,16 +487,18 @@ def back_text(down_sec: Optional[float], i18n: Any) -> tuple:
     if down_sec is None:
         body = _tr(i18n, "ALERT_BACK_BODY_NO_DURATION", "Your connection is back.")
     else:
-        body = _tr(i18n, "ALERT_BACK_BODY", "Down about {duration}.").format(
+        body = _tr(i18n, "ALERT_BACK_BODY", "Your connection was down for about {duration}.").format(
             duration=duration_text(down_sec, i18n))
     return _para(title, i18n), _para(body, i18n)
 
 
 def repeated_text(count: int, until_ts: float, i18n: Any) -> tuple:
     title = _tr(i18n, "ALERT_REPEATED_TITLE", "Your connection keeps dropping")
+    from netspeedtray.utils.helpers import clock_label
     try:
-        until = datetime.fromtimestamp(float(until_ts)).strftime("%H:%M")
-    except (OverflowError, OSError, ValueError):
+        # The UI language's own clock (12 h / 24 h), Western digits - helpers.clock_label.
+        until = clock_label(datetime.fromtimestamp(float(until_ts)), getattr(i18n, "language", None))
+    except (OverflowError, OSError, ValueError, TypeError):
         until = ""
     body = _tr(i18n, "ALERT_REPEATED_BODY",
                "{count} drops in the last hour. No more alerts until {time} - every drop is still in "

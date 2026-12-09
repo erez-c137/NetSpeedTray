@@ -100,7 +100,7 @@ def test_a_real_router_drop_notifies_once_then_says_back(rig):
     assert len(rig.delivery.posts) == 1
     p = rig.delivery.posts[0]
     assert p["popup"] and p["title"] == "Lost contact with your router"
-    assert p["body"].startswith("No reply for 1m.") and p["action"] == "Show history"
+    assert p["body"].startswith("No reply for about 1m.") and p["action"] == "Show history"
     assert p["tag"] == f"drop-{p['id']}"
     # the outage id is the drop's first lost cycle - the start the history lists
     assert p["id"] == int(rig.cs.state.since_ts)
@@ -109,7 +109,7 @@ def test_a_real_router_drop_notifies_once_then_says_back(rig):
     rig.feed(good(), 20)
     back = rig.delivery.posts[-1]
     assert back["tag"] == p["tag"] and back["title"] == "Back online" and back["popup"]
-    assert re.fullmatch(r"Down about \dm\.", back["body"]), back["body"]
+    assert re.fullmatch(r"Your connection was down for about \dm\.", back["body"]), back["body"]
     rig.feed(good(), A.COALESCE_SEC + 10)
     assert not rig.alerts._timer.isActive()   # nothing runs while all is well
 
@@ -226,17 +226,17 @@ def _st(kind, *ev, host=None):
 
 def test_texts_say_the_router_answers_only_when_it_did():
     t, b = CA.lost_text(_st(K.INTERNET_LOST, EV_ROUTER_OK, host="1.1.1.1"), 61, EN)
-    assert (t, b) == ("Can't reach the internet", "Your router answers, but 1.1.1.1 hasn't for 1m.")
+    assert (t, b) == ("Can't reach the internet", "Your router answers, but 1.1.1.1 hasn't answered for about 1m.")
     _t, b = CA.lost_text(_st(K.INTERNET_LOST, host="1.1.1.1"), 61, EN)
-    assert b == "1.1.1.1 hasn't answered for 1m."
+    assert b == "1.1.1.1 hasn't answered for about 1m."
     t, b = CA.lost_text(_st(K.WINDOWS_NO_INTERNET, EV_ROUTER_OK), 125, EN)
     assert t == "Windows reports no internet" and b.endswith("failed for about 2m.") and "router" in b
     _t, b = CA.lost_text(_st(K.WINDOWS_NO_INTERNET), 125, EN)
     assert b == "Windows' own check has failed for about 2m."
     t, b = CA.lost_text(_st(K.ROUTER_LOST, EV_ROUTER_OK), 3700, EN)
-    assert t == "Lost contact with your router" and b.startswith("No reply for 1h 2m.")
+    assert t == "Lost contact with your router" and b.startswith("No reply for about 1h 2m.")
     assert CA.back_text(None, EN) == ("Back online", "Your connection is back.")
-    assert CA.back_text(301, EN) == ("Back online", "Down about 5m.")
+    assert CA.back_text(301, EN) == ("Back online", "Your connection was down for about 5m.")
     t, b = CA.repeated_text(4, T0, EN)
     assert t == "Your connection keeps dropping" and b.startswith("4 drops in the last hour.")
 
@@ -249,6 +249,36 @@ def test_hebrew_texts_are_rtl_paragraphs_with_ltr_runs():
     assert t.startswith("‏Windows")       # a Hebrew line that starts with a Latin word
     assert CA.action_text(HE).startswith("‏")
     assert not any(ch in CA.lost_text(_st(K.ROUTER_LOST), 61, EN)[1] for ch in "‏‪‬")
+
+
+def test_the_keeps_dropping_time_is_in_the_languages_own_clock():
+    """12 h where the language writes 12 h, 24 h where it writes 24 h; Western digits always."""
+    from datetime import datetime
+    ts = datetime(2026, 12, 9, 15, 5).timestamp()
+    assert "until 3:05 PM -" in CA.repeated_text(4, ts, EN)[1]
+    assert "15:05" in CA.repeated_text(4, ts, I18nStrings("de_DE"))[1]
+    assert "오후 3:05" in CA.repeated_text(4, ts, I18nStrings("ko_KR"))[1]
+    he = CA.repeated_text(4, ts, HE)[1]
+    assert "‪15:05‬" in he and he.startswith("‏")
+    assert "3:05 PM" in CA.repeated_text(4, ts, I18nStrings("bn_BD"))[1]   # Western digits
+
+
+def test_clock_label_falls_back_to_24_h():
+    from datetime import datetime
+    from netspeedtray.utils.helpers import clock_label
+    assert clock_label(datetime(2026, 1, 1, 9, 7), "xx_NOPE") in ("09:07", "9:07 AM")
+    assert clock_label(datetime(2026, 1, 1, 0, 30), "en_US") == "12:30 AM"
+    assert clock_label(datetime(2026, 1, 1, 23, 59), "fr_FR") == "23:59"
+
+
+def test_rounded_durations_say_about_in_english():
+    """Every duration shown is rounded to the minute, so every sentence with one says "about"."""
+    import json
+    en = json.loads((REPO / "src" / "netspeedtray" / "constants" / "locales" / "en_US.json")
+                    .read_text(encoding="utf-8"))
+    for k, v in en.items():
+        if k.startswith("ALERT_") and "{duration}" in v:
+            assert "about {duration}" in v, k
 
 
 def test_every_alert_key_has_its_placeholders_in_every_locale():
