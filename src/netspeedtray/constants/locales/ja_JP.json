@@ -715,5 +715,21 @@
     "CONN_STATE_WINDOWS_LIMITED_DETAIL": "このネットワークではサインインが必要な場合があります。通常は Windows がサインイン ページを開きます。NetSpeedTray はこのために何も送信しません。",
     "CONN_STATE_SINCE": "{time} から",
     "CONN_STATE_TEACH": "ダブルクリックで接続履歴を表示",
-    "CONN_STATE_WIDGET_LABEL": "ウィジェットに接続の問題を表示する"
+    "CONN_STATE_WIDGET_LABEL": "ウィジェットに接続の問題を表示する",
+    "CONN_ALERTS_LABEL": "接続が切れたら知らせる",
+    "CONN_ALERTS_DESC": "接続が 1 分間切れたとき、および復旧したときに通知します。PC の外には何も送信されません。",
+    "ALERT_ROUTER_LOST_TITLE": "ルーターとの接続が失われました",
+    "ALERT_ROUTER_LOST_BODY": "約 {duration} 応答がありません。Wi-Fi またはローカル ネットワークが停止している可能性があります。",
+    "ALERT_INTERNET_LOST_TITLE": "インターネットに接続できません",
+    "ALERT_INTERNET_LOST_BODY": "ルーターは応答していますが、{host} は約 {duration} 応答していません。",
+    "ALERT_INTERNET_LOST_BODY_NO_ROUTER": "{host} は約 {duration} 応答していません。",
+    "ALERT_WINDOWS_TITLE": "Windows はインターネットなしと報告しています",
+    "ALERT_WINDOWS_BODY": "ルーターは応答していますが、Windows 自身のチェックが約 {duration} 失敗しています。",
+    "ALERT_WINDOWS_BODY_NO_ROUTER": "Windows 自身のチェックが約 {duration} 失敗しています。",
+    "ALERT_BACK_TITLE": "オンラインに戻りました",
+    "ALERT_BACK_BODY": "接続は約 {duration} 切断されていました。",
+    "ALERT_BACK_BODY_NO_DURATION": "接続が回復しました。",
+    "ALERT_REPEATED_TITLE": "接続が何度も切れています",
+    "ALERT_REPEATED_BODY": "過去 1 時間に {count} 回切断されました。{time} まで通知しません。すべての切断は履歴に残っています。",
+    "ALERT_ACTION_HISTORY": "履歴を表示"
 }

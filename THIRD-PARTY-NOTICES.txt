@@ -13,7 +13,7 @@ them with your own build of a compatible Qt version. The LGPL-3.0 adds permissio
 GPL-3.0, whose full text is LICENSE.txt.
 
 Source code (GPLv3 section 6(d)) - the Corresponding Source of this build:
-* NetSpeedTray 2.2.2-beta.2: https://github.com/erez-c137/NetSpeedTray/tree/v2.2.2-beta.2 (the tagged release)
+* NetSpeedTray 2.2.3-alpha.2: https://github.com/erez-c137/NetSpeedTray/tree/v2.2.3-alpha.2 (the tagged release)
 * Qt 6.10.2: https://download.qt.io/archive/qt/6.10/6.10.2/single/ (per module: .../6.10.2/submodules/)
 * PyQt6 6.10.2: https://files.pythonhosted.org/packages/source/P/PyQt6/pyqt6-6.10.2.tar.gz
 * python-bidi 0.6.12: https://files.pythonhosted.org/packages/source/p/python-bidi/python_bidi-0.6.12.tar.gz
@@ -90,6 +90,9 @@ Summary
 * winrt-runtime 3.2.1
     Licence: MIT
     https://github.com/pywinrt/pywinrt
+* winrt-Windows.Data.Xml.Dom 3.2.1
+    Licence: MIT
+    https://github.com/pywinrt/pywinrt
 * winrt-Windows.Foundation 3.2.1
     Licence: MIT
     https://github.com/pywinrt/pywinrt
@@ -97,6 +100,9 @@ Summary
     Licence: MIT
     https://github.com/pywinrt/pywinrt
 * winrt-Windows.Networking.Connectivity 3.2.1
+    Licence: MIT
+    https://github.com/pywinrt/pywinrt
+* winrt-Windows.UI.Notifications 3.2.1
     Licence: MIT
     https://github.com/pywinrt/pywinrt
 * WMI 1.5.1
@@ -8254,6 +8260,18 @@ This package's wheel ships no licence file; the text below is kept in build/lice
 
 
 ====================================================================================================
+winrt-Windows.Data.Xml.Dom 3.2.1
+Licence: MIT
+Home: https://github.com/pywinrt/pywinrt
+====================================================================================================
+
+This package's wheel ships no licence file; the text below is kept in build/licences/.
+
+--- pywinrt-LICENSE.txt ---
+(Identical to 'pywinrt-LICENSE.txt' in the winrt-runtime section above.)
+
+
+====================================================================================================
 winrt-Windows.Foundation 3.2.1
 Licence: MIT
 Home: https://github.com/pywinrt/pywinrt
@@ -8279,6 +8297,18 @@ This package's wheel ships no licence file; the text below is kept in build/lice
 
 ====================================================================================================
 winrt-Windows.Networking.Connectivity 3.2.1
+Licence: MIT
+Home: https://github.com/pywinrt/pywinrt
+====================================================================================================
+
+This package's wheel ships no licence file; the text below is kept in build/licences/.
+
+--- pywinrt-LICENSE.txt ---
+(Identical to 'pywinrt-LICENSE.txt' in the winrt-runtime section above.)
+
+
+====================================================================================================
+winrt-Windows.UI.Notifications 3.2.1
 Licence: MIT
 Home: https://github.com/pywinrt/pywinrt
 ====================================================================================================

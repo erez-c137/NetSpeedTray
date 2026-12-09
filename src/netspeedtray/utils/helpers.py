@@ -951,13 +951,43 @@ def tr(i18n, key: str, default: str) -> str:
     return str(getattr(i18n, key, default))
 
 
-def drop_time_label(last: datetime, now: datetime, language: Optional[str]) -> str:
-    """The "last" drop's time: HH:MM today, else the locale's numeric short date without the year
-    plus HH:MM ("10/11 16:48", "11.10 16:48") - an old drop must not read as this morning's. The
-    locale gives the day/month ORDER only: digits stay Western in every language, as every clock
-    and value does (helpers.fixed_digits) - formatted under QLocale "C", never "১১/১০"."""
+def clock_label(when: datetime, language: Optional[str]) -> str:
+    """A clock time in the UI language's own short time format - 12 h ("3:05 PM", "오후 3:05") or 24 h
+    ("15:05", "15.05") as that language writes it (QLocale's short time format) - with Western digits,
+    as every clock in the app keeps (helpers.fixed_digits). The AM/PM marker is the language's own.
+    Falls back to "HH:MM" if Qt cannot say."""
     import re
-    hm = last.strftime("%H:%M")
+    try:
+        from PyQt6.QtCore import QLocale, QTime
+        loc = QLocale(str(language or "en_US"))
+        fmt = loc.timeFormat(QLocale.FormatType.ShortFormat)
+        fmt = re.sub(r"[^\S\n]*:?s+", "", fmt)   # never seconds
+        twelve = bool(re.search(r"a|A", fmt))
+        text = QLocale.c().toString(QTime(when.hour, when.minute), fmt)
+        if twelve:
+            c_am, c_pm = QLocale.c().amText(), QLocale.c().pmText()
+            marker = loc.pmText() if when.hour >= 12 else loc.amText()
+            for c_mark in (c_pm, c_am, c_pm.lower(), c_am.lower()):
+                if c_mark in text:
+                    text = text.replace(c_mark, marker, 1)
+                    break
+        text = text.replace("\u202f", " ").strip()
+        if text and any(ch.isdigit() for ch in text):
+            return text
+    except Exception:
+        pass
+    return when.strftime("%H:%M")
+
+
+def drop_time_label(last: datetime, now: datetime, language: Optional[str]) -> str:
+    """The "last" drop's time: the clock today, else the locale's numeric short date without the year
+    plus the clock ("10/11 4:48 PM", "11.10 16:48") - an old drop must not read as this morning's.
+    The clock is ``clock_label`` (the language's own 12 h / 24 h), the same as the drop
+    notifications', so the widget, the Monitor and a notification always agree. The locale gives the
+    day/month ORDER only: digits stay Western in every language, as every clock and value does
+    (helpers.fixed_digits) - formatted under QLocale "C", never "১১/১০"."""
+    import re
+    hm = clock_label(last, language)
     if last.date() == now.date():
         return hm
     fallback = constants.network.latency.OUTAGE_LAST_DATE_FALLBACK_FORMAT

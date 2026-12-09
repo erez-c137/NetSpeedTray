@@ -715,5 +715,21 @@
     "CONN_STATE_WINDOWS_LIMITED_DETAIL": "Ce réseau demande peut-être de vous connecter - Windows ouvre généralement la page de connexion. NetSpeedTray n'envoie rien pour cela.",
     "CONN_STATE_SINCE": "depuis {time}",
     "CONN_STATE_TEACH": "Double-cliquez pour l'historique de connexion",
-    "CONN_STATE_WIDGET_LABEL": "Afficher les problèmes de connexion sur le widget"
+    "CONN_STATE_WIDGET_LABEL": "Afficher les problèmes de connexion sur le widget",
+    "CONN_ALERTS_LABEL": "Me prévenir quand la connexion tombe",
+    "CONN_ALERTS_DESC": "Une notification quand votre connexion est coupée depuis une minute, et quand elle revient. Rien ne quitte votre PC.",
+    "ALERT_ROUTER_LOST_TITLE": "Contact perdu avec votre routeur",
+    "ALERT_ROUTER_LOST_BODY": "Aucune réponse depuis environ {duration}. Votre Wi-Fi ou votre réseau local est peut-être en panne.",
+    "ALERT_INTERNET_LOST_TITLE": "Internet injoignable",
+    "ALERT_INTERNET_LOST_BODY": "Votre routeur répond, mais {host} ne répond plus depuis environ {duration}.",
+    "ALERT_INTERNET_LOST_BODY_NO_ROUTER": "{host} ne répond plus depuis environ {duration}.",
+    "ALERT_WINDOWS_TITLE": "Windows signale aucun accès Internet",
+    "ALERT_WINDOWS_BODY": "Votre routeur répond, mais la vérification de Windows échoue depuis environ {duration}.",
+    "ALERT_WINDOWS_BODY_NO_ROUTER": "La vérification de Windows échoue depuis environ {duration}.",
+    "ALERT_BACK_TITLE": "De nouveau en ligne",
+    "ALERT_BACK_BODY": "Votre connexion a été coupée pendant environ {duration}.",
+    "ALERT_BACK_BODY_NO_DURATION": "Votre connexion est rétablie.",
+    "ALERT_REPEATED_TITLE": "Votre connexion ne cesse de tomber",
+    "ALERT_REPEATED_BODY": "{count} coupures au cours de la dernière heure. Plus d'alertes jusqu'à {time} - chaque coupure reste dans l'historique.",
+    "ALERT_ACTION_HISTORY": "Afficher l'historique"
 }

@@ -443,7 +443,7 @@ def test_context_right_connection_health_when_no_syspower(q_app):
     # Drops over the window surface the count + last drop time, so a missed-live blip is still visible.
     ov._latency_events = {"count": 2, "last_start": datetime(2026, 6, 28, 8, 40)}
     txt = ov._context_right_text(mw)
-    assert "2 drops" in txt and "08:40" in txt
+    assert "2 drops" in txt and "6/28 8:40 AM" in txt
     # Latency monitoring off -> the slot stays empty.
     ov_off = OverviewTab(_MW(), _cfg(latency_enabled=False), I18nStrings("en_US"))
     assert ov_off._context_right_text(mw) == ""

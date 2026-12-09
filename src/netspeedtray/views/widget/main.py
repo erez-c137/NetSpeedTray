@@ -88,6 +88,23 @@ def _feed_connection_state(widget: Any, sample: Any, now: float, runs: Any, ws: 
             pass
 
 
+def _connection_alert_delivery(widget: Any) -> Any:
+    """C1a: native Windows toasts when this installation's toast identity is registered (the
+    installer's HKLM AppUserModelId key) and this is not the portable build; else the in-app card. A
+    portable / unregistered copy must never call the toast API: Windows would drop the toast unseen."""
+    from netspeedtray.utils.helpers import is_portable_install
+    from netspeedtray.core.toast_notifier import ToastDelivery, identity_registered
+    if not is_portable_install() and identity_registered():
+        delivery = ToastDelivery()
+        app = QApplication.instance()
+        if app is not None:
+            delivery.connect_quit(app)   # every winrt object released before Qt goes (spike)
+        return delivery
+    from netspeedtray.views.widget.conn_alert_card import CardDelivery
+    return CardDelivery(widget, lambda oid: widget.open_connection_history(oid),
+                        blocked=widget._update_offer_blocked)
+
+
 def _remembered_source(config: Dict[str, Any], device: str) -> Optional[bool]:
     """The last session's "has a temperature / power source" verdict for ``device`` (#609), or None."""
     value = config.get(f"{device}_sensor_source_last") if isinstance(config, dict) else None
@@ -477,6 +494,18 @@ class NetworkSpeedWidget(QWidget):
         # C10: the widget's mark, hover row and accessible name follow the state (conn_state_ui).
         self._conn_a11y_key = None
         self.connection_state.changed.connect(self._on_connection_state_changed)
+        # C1a: drop / restore notifications - read the same state (core/connection_alerts.py).
+        self.connection_alerts = None
+        try:
+            from netspeedtray.core.connection_alerts import ConnectionAlerts
+            self.connection_alerts = ConnectionAlerts(
+                self.connection_state, lambda: self.config, self.i18n,
+                _connection_alert_delivery(self), save_open_tag=self._save_open_alert_tag,
+                parent=self)
+            self.logger.info("Connection notifications: %s.",
+                             "Windows toasts" if self.connection_alerts._delivery.native else "in-app card")
+        except Exception as e:
+            self.logger.error("Connection notifications not set up: %s", e, exc_info=True)
         # Local metrics endpoint (2.2 scope B) - created on first enable, None while never enabled.
         self.metrics_endpoint = None
         self.ram_used: Optional[float] = None
@@ -1030,6 +1059,32 @@ class NetworkSpeedWidget(QWidget):
         self.logger.info("Connection state: %s (Windows level %s; %s)", state.kind,
                          state.windows_level, ", ".join(state.evidence) or "-")
 
+    def _save_open_alert_tag(self, tag: Optional[str]) -> None:
+        """C1a: the native notification left open (its tag), so the next run can clear it if this one
+        ends first - "" once it is gone. Saved without a repaint; failures only cost the cleanup."""
+        try:
+            controller = getattr(self, "config_controller", None)
+            if controller is not None:
+                controller.update_config({"connection_alert_open": tag or ""}, apply_and_repaint=False)
+        except Exception as e:
+            self.logger.debug("Open notification not saved: %s", e)
+
+    def open_connection_history(self, outage_id: int = 0) -> None:
+        """A notification's "Show history" (toast click via the second-launch forward, or the in-app
+        card's button). The connection history sheet (C5) is not built yet: until it is, this opens the
+        Monitor on its Overview, whose connection line lists the drops (the interim target). ``outage_id``
+        (the outage's start, epoch seconds; 0 = none) is what C5 will open at."""
+        if self._app_is_quitting():
+            return
+        self.logger.info("Connection history requested (outage %s).", int(outage_id or 0))
+        self.open_monitor_window()
+        window = getattr(self, "monitor_window", None)
+        if window is not None:
+            try:
+                window.select_tab("overview")
+            except Exception as e:
+                self.logger.debug("Overview not selected: %s", e)
+
     def _on_conn_stats(self, stats: object) -> None:
         """Every stats tick: Windows' verdict (when the watcher sent one) and the state's clocks."""
         cs = getattr(self, "connection_state", None)
@@ -1061,6 +1116,9 @@ class NetworkSpeedWidget(QWidget):
             # show_connection_state may have changed with this apply (the state itself may not have).
             if hasattr(self, "_sync_conn_accessible_name"):
                 self._sync_conn_accessible_name()
+        alerts = getattr(self, "connection_alerts", None)
+        if alerts is not None:
+            alerts.reconsider()   # the notifications switch (or the checks) may have changed
         probe = getattr(self, "latency_probe", None)
         if probe is not None:
             probe.set_config(self.config)   # a settings rollback replaces the dict
@@ -3038,6 +3096,16 @@ class NetworkSpeedWidget(QWidget):
         explicit request for a window.
         """
         app = constants.app
+        if wparam == app.ACTIVATE_WPARAM_SHOW_HISTORY:
+            # 2.3 C1a: a toast click (a netspeedtray: URI, already allow-listed by the second process).
+            # The widget comes back and the connection history opens - nothing else.
+            try:
+                self.show_from_second_launch(sign_in_duplicate=False, explain_yield=False)
+            except Exception as e:
+                self.logger.error("Second launch: bringing the widget back failed: %s", e, exc_info=True)
+            if not self._app_is_quitting():
+                self.open_connection_history(int(lparam or 0) & 0xFFFFFFFF)
+            return
         # Combined review C4: a launch that opens the panel shows ONE surface - the yield's stand-down
         # flyout is skipped (and its once-ever notice stays owed); the panel is what the user asked for.
         opens_panel = wparam == app.ACTIVATE_WPARAM_USER and not self._app_is_quitting()
@@ -4500,6 +4568,13 @@ class NetworkSpeedWidget(QWidget):
             if watch is not None:
                 watch.stop()
 
+        def _connection_alerts() -> None:
+            # C1a: every winrt toast object released while Qt and COM are alive (a toast object
+            # outliving app.exec() crashed the frozen exe on exit - spike). Also on aboutToQuit.
+            alerts = getattr(self, "connection_alerts", None)
+            if alerts is not None:
+                alerts.shutdown()
+
         def _running_panel() -> None:
             # Integration (2.2.2): second - after the stall watch (#218 wants it disarmed first),
             # before the mirrors (D3: the panel is never left open past quit).
@@ -4614,6 +4689,7 @@ class NetworkSpeedWidget(QWidget):
         steps = (
             ("stall watch", _stall_watch),
             ("running panel", _running_panel),   # D3: never left open past quit
+            ("connection alerts", _connection_alerts),
             ("mirrors", _mirrors),
             ("hover card", _hover_card), ("event hooks", _event_hooks),
             ("position manager", _position_manager), ("state watcher", _state_watcher),

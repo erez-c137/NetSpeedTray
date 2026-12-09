@@ -715,5 +715,21 @@
     "CONN_STATE_WINDOWS_LIMITED_DETAIL": "Dieses Netzwerk verlangt evtl. eine Anmeldung - Windows öffnet die Anmeldeseite meist selbst. NetSpeedTray sendet dafür nichts.",
     "CONN_STATE_SINCE": "seit {time}",
     "CONN_STATE_TEACH": "Doppelklick für deinen Verbindungsverlauf",
-    "CONN_STATE_WIDGET_LABEL": "Verbindungsprobleme im Widget anzeigen"
+    "CONN_STATE_WIDGET_LABEL": "Verbindungsprobleme im Widget anzeigen",
+    "CONN_ALERTS_LABEL": "Benachrichtigen, wenn die Verbindung abbricht",
+    "CONN_ALERTS_DESC": "Eine Benachrichtigung, wenn deine Verbindung eine Minute lang weg ist, und wenn sie wieder da ist. Nichts verlässt deinen PC.",
+    "ALERT_ROUTER_LOST_TITLE": "Kein Kontakt zum Router",
+    "ALERT_ROUTER_LOST_BODY": "Seit etwa {duration} keine Antwort. Dein WLAN oder lokales Netzwerk ist vielleicht ausgefallen.",
+    "ALERT_INTERNET_LOST_TITLE": "Internet nicht erreichbar",
+    "ALERT_INTERNET_LOST_BODY": "Dein Router antwortet, aber {host} antwortet seit etwa {duration} nicht mehr.",
+    "ALERT_INTERNET_LOST_BODY_NO_ROUTER": "{host} antwortet seit etwa {duration} nicht mehr.",
+    "ALERT_WINDOWS_TITLE": "Windows meldet kein Internet",
+    "ALERT_WINDOWS_BODY": "Dein Router antwortet, aber die eigene Prüfung von Windows schlägt seit etwa {duration} fehl.",
+    "ALERT_WINDOWS_BODY_NO_ROUTER": "Die eigene Prüfung von Windows schlägt seit etwa {duration} fehl.",
+    "ALERT_BACK_TITLE": "Wieder online",
+    "ALERT_BACK_BODY": "Deine Verbindung war etwa {duration} unterbrochen.",
+    "ALERT_BACK_BODY_NO_DURATION": "Deine Verbindung ist wieder da.",
+    "ALERT_REPEATED_TITLE": "Deine Verbindung bricht immer wieder ab",
+    "ALERT_REPEATED_BODY": "{count} Abbrüche in der letzten Stunde. Keine weiteren Hinweise bis {time} - jeder Abbruch steht weiterhin im Verlauf.",
+    "ALERT_ACTION_HISTORY": "Verlauf anzeigen"
 }

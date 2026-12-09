@@ -358,6 +358,44 @@ class ConnectionStateConstants:
     TEACH_LINE_ENABLED: Final[bool] = False
 
 
+class ConnectionAlertConstants:
+    """Drop / restore notifications (2.3 C1a, core/connection_alerts.py; design-signature §3.1 and the
+    owner's answers of 2026-12-07). They read the ONE connection state - never a second drop rule."""
+    # A drop is notified only once its state has lasted this long (shorter ones are history only).
+    MIN_DOWN_SEC: Final[float] = 60.0
+    # A drop BEGINNING within this long after app start, a resume from sleep or a network switch is
+    # never notified (the 20-cycle sleep/resume gate: 0 toasts).
+    QUIET_AFTER_CHANGE_SEC: Final[float] = 90.0
+    # "Back" is said only once the connection has been back this long (flap debounce).
+    RESTORE_DEBOUNCE_SEC: Final[float] = 15.0
+    # A new drop within this long after a "back" continues the same outage: no new entry, the same
+    # notification is replaced.
+    COALESCE_SEC: Final[float] = 120.0
+    # At most this many "lost" banners per rolling RATE_WINDOW_SEC; the next drop becomes one "keeps
+    # dropping" notice, then silence until the window clears.
+    RATE_LIMIT: Final[int] = 3
+    RATE_WINDOW_SEC: Final[float] = 3600.0
+    # An open "lost" notification whose state is neither still down nor confirmed back for this long
+    # (the router stopped answering pings, another network, checks paused) is removed silently - it
+    # can no longer be confirmed either way, and must not sit in Action Center claiming a drop.
+    STALE_REMOVE_SEC: Final[float] = 600.0
+    # While an outage is open the notifier re-checks its clocks this often (its own timer; nothing
+    # runs while all is well). A gap longer than SLEEP_GAP_SEC between two checks is a sleep (or a
+    # hung GUI): treated like a resume - the outage restores with no duration, a pending one is dropped.
+    TICK_MS: Final[int] = 5_000
+    SLEEP_GAP_SEC: Final[float] = 30.0
+    # Windows' own toast expiry is 3 days; a connection notice is stale long before that.
+    TOAST_EXPIRY_SEC: Final[float] = 24 * 3600.0
+    # The toast group every connection notification shares (Tag = one outage, Group = this).
+    TOAST_GROUP: Final[str] = "connection"
+    # The in-app card (portable builds, or no toast identity) closes itself after this long; a card
+    # that could not be shown (nobody at the screen, a fullscreen app, Do not disturb) is dropped,
+    # never queued - the drop is still in the history.
+    CARD_DISMISS_MS: Final[int] = 15_000
+    # The card waits on the same "is anyone there" rule as the update offer (seconds of no input).
+    CARD_MAX_IDLE_S: Final[int] = 120
+
+
 class UsageOdometerConstants:
     """The data-usage odometer's launch reconciliation (counter snapshot persisted with the total)."""
     # metadata-table key holding the JSON counter snapshot written in the same transaction as the
@@ -434,6 +472,7 @@ class NetworkConstants:
         self.interface = InterfaceConstants()
         self.latency = LatencyConstants()
         self.connection = ConnectionStateConstants()
+        self.alerts = ConnectionAlertConstants()
         self.usage = UsageOdometerConstants()
         self.metrics = MetricsEndpointConstants()
 
