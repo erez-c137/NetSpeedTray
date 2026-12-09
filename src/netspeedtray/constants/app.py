@@ -39,12 +39,12 @@ class AppConstants:
     # switches unprompted notices and offers OFF; the features stay in Settings, nothing else changes.
     # Documented in DEPLOYING.md - keep the two in sync.
     POLICY_DISABLE_TIPS_VALUE: Final[str] = "DisableTips"
-    # Same key (2.3 C9): nonzero = the "Get beta versions" switch is forced off and greyed, so the
+    # Same key (2.3 C9): nonzero = the "Get beta versions" switch is forced off and grayed, so the
     # update check only ever offers stable releases (the `/releases/latest` path). Re-read on every
     # check and every Settings load. Documented in DEPLOYING.md - keep the two in sync.
     POLICY_DISABLE_BETA_UPDATES_VALUE: Final[str] = "DisableBetaUpdates"
     # Same key (2.3 C1a): nonzero = no drop / restore notifications (Windows toasts or the in-app card),
-    # and the Settings switch is greyed "Managed by your organization" - for kiosks and shared PCs where
+    # and the Settings switch is grayed "Managed by your organization" - for kiosks and shared PCs where
     # a toast on the lock screen is unwanted. Re-read before every notification and every Settings
     # load. Documented in DEPLOYING.md - keep the two in sync.
     POLICY_DISABLE_CONNECTION_ALERTS_VALUE: Final[str] = "DisableConnectionAlerts"
