@@ -301,6 +301,27 @@ def _graph_hist():
     return _hist([], start=t0, lanes=(lane,), series=(CH.GraphSeries(CH.LANE_ROUTER, rtt, ()),))
 
 
+def test_block_rows_are_found_once_per_history_not_per_paint(qt_owned, qtbot, ws, monkeypatch):
+    """Which list row a lane block belongs to is worked out in set_history; a repaint (hover, focus,
+    resize) only looks it up."""
+    s = _sheet(qt_owned, ws)
+    h = _loaded(qtbot, s)
+    chart = s.chart()
+    chart.resize(800, 600)
+    calls = []
+    real = S.HistoryChart._entry_index
+    monkeypatch.setattr(S.HistoryChart, "_entry_index", lambda self, *a: calls.append(a) or real(self, *a))
+    chart.set_history(h)
+    per_history = len(calls)
+    assert per_history == sum(len(ln.blocks) for ln in h.lanes) > 0
+    for _ in range(3):
+        chart.grab()
+    assert len(calls) == per_history
+    # Every drop block still finds its row.
+    drops = [i for i, e in enumerate(h.entries) if e.kind == CH.KIND_DROP]
+    assert {i for _r, i in chart._hits} >= set(drops)
+
+
 def test_rtl_y_axis_numbers_sit_beside_the_graph(qt_owned):
     """The ping axis' numbers are right-aligned against the graph in every language: an RTL widget
     mirrors a bare AlignRight, which pushed them to the sheet's edge."""

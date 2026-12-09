@@ -316,6 +316,7 @@ class HistoryChart(QWidget):
         self._pal = chart_palette()
         self._hits: List[Tuple[QRectF, int]] = []
         self._lane_rects: Dict[str, QRectF] = {}   # where each lane strip was last painted (tests)
+        self._block_rows: Dict[Tuple[str, float, str], Optional[int]] = {}   # per set_history
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setMouseTracking(True)
         self.setAccessibleName(_a11y(self._tr("CONN_HISTORY_TITLE", "Connection history")))
@@ -332,6 +333,9 @@ class HistoryChart(QWidget):
     def set_history(self, h: Optional[CH.ConnectionHistory], selected: Optional[int] = None) -> None:
         self._h = h
         self._selected = selected
+        # Each block's list row, once per history (not per paint: blocks x entries on every repaint).
+        self._block_rows = ({(ln.key, a, kind): self._entry_index(ln.key, a, kind)
+                             for ln in h.lanes for a, _b, kind in ln.blocks} if h is not None else {})
         self._pal = chart_palette()
         self.setMinimumHeight(self._layout_height(max(self.width(), 300)))
         self.update()
@@ -502,7 +506,7 @@ class HistoryChart(QWidget):
                     p.setPen(Qt.PenStyle.NoPen)
                     p.setBrush(pal["adapter"] if kind == CH.KIND_ADAPTER else pal["drop"])
                     p.drawRoundedRect(r, 2, 2)
-                idx = self._entry_index(lane.key, a, kind)
+                idx = self._block_rows.get((lane.key, a, kind))
                 if idx is not None:
                     self._hits.append((r.adjusted(-3, -3, 3, 3), idx))
                 if sel is not None and idx is not None and idx == self._selected:
