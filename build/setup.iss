@@ -20,6 +20,12 @@
 ; (1.5 s latency-probe join + the 15 s DB_SHUTDOWN_WAIT_MS bound when quit lands mid-migration, after
 ; which the app exits hard by itself). A normal quit returns in ~1 s; this is only the ceiling.
 #define ShutdownTimeoutSec "30"
+; 2.3 C1a toast identity - constants.app.APP_USER_MODEL_ID (a unit test pins it). Windows keys a
+; toast's name, icon, notification settings and history on it and caches the name/icon on first
+; sight: FIXED FOREVER, never versioned, never reused for a test.
+#define MyAppAUMID "NetSpeedTray.NetSpeedTray"
+; constants.app.URI_SCHEME: a toast click runs "{app}\NetSpeedTray.exe" "netspeedtray:history?outage=N".
+#define MyAppUriScheme "netspeedtray"
 
 ; --- DYNAMIC VERSIONING ---
 ; If AppVersion is NOT defined (e.g., manual compile without build.bat), use a default.
@@ -142,6 +148,23 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupA
 ; updater, winget): the user still owns it in the Store. Removed on uninstall. Must match
 ; constants.app.INSTALL_SOURCE_REGISTRY_KEY / INSTALL_SOURCE_VALUE / INSTALL_SOURCE_STORE.
 Root: HKLM; Subkey: "Software\{#MyAppName}"; ValueType: string; ValueName: "InstalledFrom"; ValueData: "Store"; Flags: uninsdeletevalue uninsdeletekeyifempty; Check: IsStoreInstall
+; 2.3 C1a: drop / restore notifications (research/spike-toasts.md, 2026-12-07).
+; (1) The toast identity: an AppUserModelId registration, NOT a shortcut AUMID - with a shortcut
+; identity Windows drops every toast silently once the shortcut is deleted, and nothing reports it.
+; DisplayName + IconUri (an image file: an .exe there shows no icon). The app reads this key and
+; shows toasts only when its IconUri lies inside its own folder (a portable or copied exe uses the
+; in-app card instead); it never writes it. No process AUMID and no [Icons] AppUserModelID: that
+; would regroup the taskbar button and split it from pins, for nothing toasts need.
+Root: HKLM; Subkey: "Software\Classes\AppUserModelId\{#MyAppAUMID}"; ValueType: string; ValueName: "DisplayName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Classes\AppUserModelId\{#MyAppAUMID}"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\_internal\assets\NetSpeedTray.ico"
+; (2) The click: a toast's "Show history" (and its body) is a netspeedtray: protocol activation. A
+; foreground activation launches nothing once the app has exited; the protocol starts the exe with
+; the URI, which forwards to a running copy (second launch) or opens the history itself. The app
+; reads only allow-listed verbs and an integer id from it (toast_notifier.parse_activation_uri).
+Root: HKLM; Subkey: "Software\Classes\{#MyAppUriScheme}"; ValueType: string; ValueName: ""; ValueData: "URL:{#MyAppName}"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Classes\{#MyAppUriScheme}"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKLM; Subkey: "Software\Classes\{#MyAppUriScheme}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"",0"
+Root: HKLM; Subkey: "Software\Classes\{#MyAppUriScheme}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
