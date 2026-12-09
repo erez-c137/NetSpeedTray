@@ -72,6 +72,18 @@ def test_each_day_equals_the_readers_volume_for_that_day(twin, scope):
         assert datetime.fromtimestamp(d.start_ts).date() == d.day
 
 
+@pytest.mark.parametrize("scope", [None, MeteredScope(physical_only=True), MeteredScope(names=("Wi-Fi 3",))])
+def test_hour_buckets_preserve_daily_totals_across_tiers_and_scopes(twin, scope):
+    _h, reader = twin
+    for day in reader.daily_volume(None, NOW, scope):
+        hours = reader.hourly_volume(day.day, scope)
+        assert hours
+        assert sum(hour.up_bytes for hour in hours) == pytest.approx(day.up_bytes)
+        assert sum(hour.down_bytes for hour in hours) == pytest.approx(day.down_bytes)
+        assert any(hour.reconstructed for hour in hours) == day.reconstructed
+        assert all(datetime.fromtimestamp(hour.start_ts).date() == day.day for hour in hours)
+
+
 def test_days_sum_to_the_window_and_strays_count_nowhere(twin):
     h, r8 = twin
     days = r8.daily_volume(None, NOW, None)
@@ -159,7 +171,9 @@ _DST_PROBE = textwrap.dedent(r"""
     r = V8HistoryReader(lambda: c, lambda: p, clock=lambda: now)
     days = r.daily_volume(None, datetime.fromtimestamp(now), None)
     print(json.dumps([[d.day.isoformat(), d.down_bytes, d.reconstructed,
-                       datetime.fromtimestamp(d.start_ts).isoformat()] for d in days]))
+                       datetime.fromtimestamp(d.start_ts).isoformat(),
+                       [datetime.fromtimestamp(h.start_ts).hour for h in r.hourly_volume(d.day, None)]]
+                      for d in days]))
 """)
 
 
@@ -171,13 +185,15 @@ def test_daily_volume_across_dst_days(tmp_path):
                          capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stderr[-2000:]
     import json
-    rows = {d: (b, rec, start) for d, b, rec, start in json.loads(out.stdout)}
+    rows = {d: (b, rec, start, hours) for d, b, rec, start, hours in json.loads(out.stdout)}
     assert rows["2026-03-08"][0] == 23 * 3600          # the 23 h day: 23 hour rows
     assert rows["2026-11-01"][0] == 25 * 3600          # the 25 h day: 25 hour rows (01:00 twice)
     for d in ("2026-03-07", "2026-03-09", "2026-10-31", "2026-11-02"):
         assert rows[d][0] == 24 * 3600, d
-    assert all(rec for _b, rec, _s in rows.values())   # hour rows with NULL bytes: estimated
-    assert all(s.endswith("T00:00:00") for _b, _r, s in rows.values())
+    assert rows["2026-03-08"][3] == [0, 1, *range(3, 24)]
+    assert rows["2026-11-01"][3] == [0, 1, 1, *range(2, 24)]
+    assert all(rec for _b, rec, _s, _h in rows.values())   # hour rows with NULL bytes: estimated
+    assert all(s.endswith("T00:00:00") for _b, _r, s, _h in rows.values())
 
 
 # ------------------------------------------------------------------ roll-ups, clamp, CSV

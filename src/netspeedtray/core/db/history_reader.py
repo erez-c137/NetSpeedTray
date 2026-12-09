@@ -96,6 +96,15 @@ class DayVolume:
 
 
 @dataclass(frozen=True)
+class HourVolume:
+    """Recorded bytes in one elapsed-hour bucket of a local day."""
+    start_ts: int
+    up_bytes: float
+    down_bytes: float
+    reconstructed: bool
+
+
+@dataclass(frozen=True)
 class Coverage:
     """Whether the app was running over [start_ts, end_ts], from ``app_sessions`` (v8) - a recorded
     fact, never inferred from traffic and never backfilled. The three parts sum to the window:
@@ -265,6 +274,10 @@ class HistoryReader(ABC):
         """``metered_volume`` split by LOCAL calendar day, oldest first (#334's usage table): one entry
         per day that holds history, each exactly what ``metered_volume`` returns for that day's own
         window. None when this backend cannot answer (v7: the table waits for the upgrade)."""
+        return None
+
+    def hourly_volume(self, day: date, scope: Optional["MeteredScope"]) -> Optional[List[HourVolume]]:
+        """Recorded usage for one local day. None when this backend cannot answer."""
         return None
 
     def interface_names(self) -> Optional[List[str]]:
@@ -470,6 +483,12 @@ def _first_instant_at_or_after(target: int) -> int:
         else:
             lo = mid + 1
     return lo
+
+
+def local_day_bounds(day: date) -> Tuple[int, int]:
+    """The local day's half-open epoch range, using the same midnight rule as daily usage."""
+    index = (day - date(1970, 1, 1)).days
+    return _local_day_start(index), _local_day_start(index + 1)
 
 
 def _bin_start(value, interval: int):
@@ -1808,44 +1827,61 @@ class V8HistoryReader(_ReaderBase):
 
     def daily_volume(self, start_time: Optional[datetime], end_time: datetime,
                      scope: Optional[MeteredScope]) -> Optional[List[DayVolume]]:
-        """``_volume_run``'s three per-tier queries - same watermark bounds, same ``_tier_bytes``, same
-        scope filter - grouped by LOCAL day number (``_local_bin_sql``: DST-correct, one 'localtime'
-        per row) and merged across tiers in Python. A row lands wholly in the day its own ``ts`` falls
-        in, exactly as ``metered_volume`` over that day's window counts it, so a day's figure here IS
-        that call's; an hour bucket straddling local midnight (a +5:30 zone) is never split or doubled.
-        One read transaction (``_snapshot_call``), so a roll-up committing mid-read cannot move a slice
-        between tiers under it. None on a failed read."""
+        """Group the same rows as metered_volume by local day, in a single snapshot."""
         if scope is not None and scope.names is not None and not scope.names:
-            return []                                    # nothing selected / no eligible adapter
-        scope_sql, scope_p = self._scope_filter(scope)
+            return []
         st = int(start_time.timestamp()) if start_time else 0
         et = int(end_time.timestamp())
-        day_sql = _local_bin_sql("n.ts", 86400)
 
         def run(cur):
-            bounds = self._tier_bounds(self._NET, "n")
             acc: Dict[int, List[float]] = {}
-            for k, table in enumerate(self._NET):
-                if k == 0:
-                    cols = "SUM(n.up_bytes), SUM(n.down_bytes), 0"
-                else:
-                    cols = (f"SUM({self._tier_bytes('up', k)}), SUM({self._tier_bytes('down', k)}), "
-                            "SUM(n.up_bytes IS NULL OR n.down_bytes IS NULL)")
-                cur.execute(f"SELECT {day_sql} AS d, {cols} FROM {table} n {self._IFACE_JOIN} "
-                            f"WHERE n.ts BETWEEN ? AND ?{bounds[k][0]}{scope_sql} GROUP BY d",
-                            (st, et) + bounds[k][1] + scope_p)
-                for d, up, down, recon in cur.fetchall():
-                    if d is None:
-                        continue
-                    a = acc.setdefault(int(d), [0.0, 0.0, 0])
-                    a[0] += float(up or 0.0)
-                    a[1] += float(down or 0.0)
-                    a[2] += int(recon or 0)
+            for sql, params in self._grouped_volume_queries(st, et, scope, _local_bin_sql("n.ts", 86400)):
+                for day, up, down, recon in cur.execute(sql, params):
+                    if day is not None:
+                        values = acc.setdefault(int(day), [0.0, 0.0, 0.0])
+                        values[0] += float(up or 0)
+                        values[1] += float(down or 0)
+                        values[2] += bool(recon)
             epoch = date(1970, 1, 1)
-            return [DayVolume(epoch + timedelta(days=d), int(_bin_start(d, 86400)), a[0], a[1], a[2] > 0)
-                    for d, a in sorted(acc.items())]
+            return [DayVolume(epoch + timedelta(days=day), _local_day_start(day), u, d, bool(recon))
+                    for day, (u, d, recon) in sorted(acc.items())]
 
         return self._snapshot_call(run, lambda: None)
+
+    def hourly_volume(self, day: date, scope: Optional[MeteredScope]) -> Optional[List[HourVolume]]:
+        """Group recorded bytes into elapsed hours from local midnight. On DST days this preserves
+        both occurrences of a repeated time and skips nonexistent times. Assign each stored row
+        by its timestamp (like daily_volume), even for hour rollups that straddle a boundary.
+        """
+        start_ts, end_ts = local_day_bounds(day)
+        end_ts = min(end_ts - 1, self._now_ts())
+        if end_ts < start_ts or (scope is not None and scope.names is not None and not scope.names):
+            return []
+
+        def run(cur):
+            selects, params = zip(*self._grouped_volume_queries(
+                start_ts, end_ts, scope, "(n.ts - ?) / 3600", (start_ts,)))
+            union = " UNION ALL ".join(selects)
+            grouped = cur.execute(f"SELECT bucket, SUM(up), SUM(down), MAX(estimated) FROM ({union}) "
+                                  "GROUP BY bucket ORDER BY bucket", sum(params, ()))
+            return [HourVolume(start_ts + int(bucket) * 3600, float(up or 0), float(down or 0), bool(recon))
+                    for bucket, up, down, recon in grouped]
+
+        return self._snapshot_call(run, lambda: None)
+
+    def _grouped_volume_queries(self, st: int, et: int, scope: Optional[MeteredScope],
+                                bucket_sql: str, bucket_params: tuple = ()):
+        """Group each tier using the same watermark bounds, byte expressions and scope."""
+        scope_sql, scope_params = self._scope_filter(scope)
+        bounds = self._tier_bounds(self._NET, "n")
+        for k, table in enumerate(self._NET):
+            up = self._tier_bytes("up", k) if k else "n.up_bytes"
+            down = self._tier_bytes("down", k) if k else "n.down_bytes"
+            recon = "MAX(n.up_bytes IS NULL OR n.down_bytes IS NULL)" if k else "0"
+            sql = (f"SELECT {bucket_sql} AS bucket, SUM({up}) AS up, SUM({down}) AS down, {recon} AS estimated "
+                   f"FROM {table} n {self._IFACE_JOIN} WHERE n.ts BETWEEN ? AND ?{bounds[k][0]}{scope_sql} "
+                   "GROUP BY bucket")
+            yield sql, bucket_params + (st, et) + bounds[k][1] + scope_params
 
     def interface_names(self) -> Optional[List[str]]:
         try:

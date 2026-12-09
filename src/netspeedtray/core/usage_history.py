@@ -18,10 +18,10 @@ D5); the UI marks those rows and the CSV says so per row.
 """
 import csv
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Iterable, List, Optional, Sequence, Tuple
 
-KIND_DAY, KIND_MONTH, KIND_PERIOD, KIND_YEAR = "day", "month", "period", "year"
+KIND_HOUR, KIND_DAY, KIND_MONTH, KIND_PERIOD, KIND_YEAR = "hour", "day", "month", "period", "year"
 
 #: Fixed English machine headers (as utils/stats_exporter.py): a spreadsheet formula or a script keeps
 #: working whatever the UI language. Bytes, so the rows sum exactly - never Mbps or GB.
@@ -31,8 +31,8 @@ CSV_FIELDS = ("date", "download_bytes", "upload_bytes", "total_bytes", "estimate
 @dataclass(frozen=True)
 class UsageRow:
     kind: str           # KIND_*
-    start: date         # first local day the row covers
-    end: date           # last local day it covers (inclusive)
+    start: date | datetime  # first local day, or the hour's start
+    end: date | datetime    # last local day (inclusive), or the hour's start
     up_bytes: float
     down_bytes: float
     estimated: bool
@@ -45,6 +45,9 @@ class UsageRow:
     def key(self) -> str:
         """The CSV ``date`` column: ``YYYY-MM-DD`` (day), ``YYYY-MM`` (month), ``YYYY`` (year), and
         an ISO 8601 interval ``YYYY-MM-DD/YYYY-MM-DD`` for a billing period."""
+        if self.kind == KIND_HOUR:
+            # The offset distinguishes the two occurrences of a repeated local hour.
+            return self.start.isoformat()
         if self.kind == KIND_DAY:
             return self.start.isoformat()
         if self.kind == KIND_MONTH:
@@ -85,6 +88,15 @@ def day_rows(days: Iterable) -> List[UsageRow]:
     """``DayVolume`` entries -> day rows, oldest first."""
     return [UsageRow(KIND_DAY, d.day, d.day, float(d.up_bytes), float(d.down_bytes), bool(d.reconstructed))
             for d in sorted(days, key=lambda v: v.day)]
+
+
+def hour_rows(hours: Iterable) -> List[UsageRow]:
+    """Recorded hour entries in chronological order, with their local offset."""
+    rows = []
+    for hour in sorted(hours, key=lambda row: row.start_ts):
+        start = datetime.fromtimestamp(hour.start_ts, timezone.utc).astimezone()
+        rows.append(UsageRow(KIND_HOUR, start, start, hour.up_bytes, hour.down_bytes, hour.reconstructed))
+    return rows
 
 
 def _group(rows: Sequence[UsageRow], kind: str, bounds) -> List[UsageRow]:
