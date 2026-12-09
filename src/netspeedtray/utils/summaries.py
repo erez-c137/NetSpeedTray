@@ -287,7 +287,8 @@ def outage_summary(timeout_rows: Sequence, *more_series: Sequence, max_gap: Opti
     """Connection-drop events from the hop-timeout series. A row >= 0.5 is a drop: half or more of
     that cycle's burst lost (2.2+ rows are the lost fraction, 0-1 in quarter steps), or the single lost
     ping of an older 0/1 row - so one unlucky packet in a burst (0.25) is not an outage. Returns
-    {count, last_start, total_down_seconds, runs} - an honest outage log, not a fabricated SLA.
+    {count, last_start, total_down_seconds, runs, outages} - an honest outage log, not a fabricated
+    SLA. ``outages``: per outage {start, end, until, down_seconds, hops} (the connection history).
 
     Rows are (ts, value) pairs or loss rows (ts, peak, down, span) from ``loss_history`` - raw cycles
     unbinned, rollup rows at their native span as their PEAK with an estimated lost time.
@@ -334,20 +335,31 @@ def outage_summary(timeout_rows: Sequence, *more_series: Sequence, max_gap: Opti
         c = clusters[-1] if clusters else None
         joins = c is not None and any(h != hop and s <= reach for h, reach in c["reach"].items())
         if not joins:
-            c = {"start": run["start"], "end": run["end"], "reach": {}, "down": []}
+            c = {"start": run["start"], "end": run["end"], "reach": {}, "down": [], "hops": set(),
+                 "last": _epoch(run["end"]) + run["end_span"]}
             clusters.append(c)
         elif _seconds_between(c["end"], run["end"]) > 0:
             c["end"] = run["end"]
         reach = _epoch(run["end"]) + run["end_span"] + hop_join
         c["reach"][hop] = max(reach, c["reach"].get(hop, reach))
         c["down"].extend(run["down"])
+        c["hops"].add(hop)
+        c["last"] = max(c["last"], _epoch(run["end"]) + run["end_span"])
 
-    runs, total = [], 0.0
+    runs, total, outages = [], 0.0, []
     for c in clusters:
         runs.append((c["start"], c["end"]))
-        total += _union_seconds(c["down"])
+        down = _union_seconds(c["down"])
+        total += down
+        # Per outage (the connection history's list and lanes): where it ends - its last bad row's
+        # own span, and at least one cycle, as its downtime counts it - its downtime, and the hops
+        # (indexes into the series given) that saw it.
+        outages.append({"start": c["start"], "end": c["end"],
+                        "until": max(c["last"], _epoch(c["end"]) + raw_cycle,
+                                     max((x[1] for x in c["down"]), default=0.0)),
+                        "down_seconds": down, "hops": tuple(sorted(c["hops"]))})
     return {"count": len(runs), "last_start": runs[-1][0] if runs else None,
-            "total_down_seconds": total, "runs": runs}
+            "total_down_seconds": total, "runs": runs, "outages": outages}
 
 
 def monitor_outages(*series: Sequence) -> Dict[str, object]:
