@@ -76,6 +76,9 @@ class StatsController(QObject):
     """
     # Signal for network speeds (aggregated upload/download in Mbps)
     display_speed_updated = pyqtSignal(float, float)
+    # For the transfer stopwatch: monotonic sample time, valid rate span (0 across gaps),
+    # per-interface byte deltas, and the interfaces currently selected for monitoring.
+    transfer_sampled = pyqtSignal(float, float, object, object)
     
     # New signals for hardware utilization (%)
     cpu_usage_updated = pyqtSignal(float)
@@ -453,6 +456,12 @@ class StatsController(QObject):
         # step and the next poll double-counted and showed a 2x rate (PR #276 re-review).
         try:
             byte_deltas = self._odometer_byte_deltas(current_counters, sample_elapsed)
+            if self.receivers(self.transfer_sampled):
+                speed = constants.network.speed
+                limit = max(speed.RATE_VALIDITY_MIN_SECONDS, update_interval * speed.RATE_VALIDITY_POLL_MULTIPLE)
+                span = rate_span if 0 < rate_span and sample_elapsed <= limit else 0.0
+                self.transfer_sampled.emit(sample_mono, span, byte_deltas,
+                                           self.monitored_interface_names(current_counters))
             if self.widget_state:
                 # Same interface selection as the display, but raw deltas, not rates. Gated on
                 # byte_deltas, NOT on the display data: a rate over the ceiling is display-dropped,
