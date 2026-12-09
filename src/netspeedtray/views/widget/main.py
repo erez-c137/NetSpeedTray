@@ -65,6 +65,9 @@ def _feed_connection_state(widget: Any, sample: Any, now: float, runs: Any, ws: 
     """_on_latency, after the sample is persisted: the connection state reads it (with the lost-run
     counter just stepped), and while the state is Windows' "no internet" / "limited" one row of that
     lane is written per probe cycle (design §1.3) - its own metric, never a loss series or a drop.
+    Not for WINDOWS_NO_INTERNET_JOIN: Windows has said "no internet" since this network was joined
+    (Pi-hole / blocked-probe networks always do), so it says nothing about a drop - recording it would
+    put a "Windows reported no internet" row in the connection history for every such session.
     A module function: test stand-ins for the widget call _on_latency unbound."""
     cs = getattr(widget, "connection_state", None)
     if cs is None:
@@ -79,7 +82,6 @@ def _feed_connection_state(widget: Any, sample: Any, now: float, runs: Any, ws: 
     from netspeedtray.core.connection_state import ConnKind
     conn = constants.network.connection
     stat = {ConnKind.WINDOWS_NO_INTERNET: conn.STAT_WINDOWS_NO_INTERNET,
-            ConnKind.WINDOWS_NO_INTERNET_JOIN: conn.STAT_WINDOWS_NO_INTERNET,
             ConnKind.WINDOWS_LIMITED: conn.STAT_WINDOWS_LIMITED}.get(cs.state.kind)
     if stat is not None:
         try:

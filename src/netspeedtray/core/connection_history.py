@@ -373,8 +373,8 @@ def read_connection_history(ws, start: datetime, end: datetime, config: Mapping[
     if state is not None:
         if state.kind in OUTAGE_KINDS and state.kind != ConnKind.DISCONNECTED and state.drop:
             live_drop = (float(state.drop[0]), state.hop)
-        if state.kind in (ConnKind.WINDOWS_NO_INTERNET, ConnKind.WINDOWS_NO_INTERNET_JOIN,
-                          ConnKind.WINDOWS_LIMITED) and state.since_ts:
+        # Never the "join" verdict (no internet since the network was joined): not recorded, not listed.
+        if state.kind in (ConnKind.WINDOWS_NO_INTERNET, ConnKind.WINDOWS_LIMITED) and state.since_ts:
             live_windows = (float(state.since_ts),
                             KIND_WINDOWS_LIMITED if state.kind == ConnKind.WINDOWS_LIMITED else KIND_WINDOWS)
     lag = float(hcon.ONGOING_LAG_SEC)

@@ -284,6 +284,23 @@ def test_live_windows_verdict_is_listed_not_counted(tmp_path):
     assert len(h.entries) == 1 and h.entries[0].kind == CH.KIND_WINDOWS and h.entries[0].ongoing
 
 
+def test_windows_no_internet_since_the_join_is_never_listed(tmp_path):
+    """Windows said "no internet" from the moment this network was joined (Pi-hole / blocked-probe
+    networks): quiet in the widget (C10), so no row and no lane here either."""
+    path = tmp_path / "join.db"
+    db = F.ConnHistoryDB(path, NOW)
+    db.sessions([(NOW - DAY, None)])
+    db.probe(NOW - DAY, NOW, anchor_from=NOW - DAY)
+    db.close()
+    reader, conn = F.reader_for(path, NOW)
+    try:
+        state = ConnState(ConnKind.WINDOWS_NO_INTERNET_JOIN, since_ts=NOW - 3600)
+        h = CH.read_connection_history(F.FakeWS(reader), *_window(1), CFG, state=state, now=NOW)
+    finally:
+        conn.close()
+    assert not h.entries and h.lane(CH.LANE_WINDOWS) is None
+
+
 # ---------------------------------------------------------------------------- adapter collapse
 
 def _ev(ts, up, iface=1, name="Wi-Fi"):
