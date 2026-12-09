@@ -300,7 +300,9 @@ class HistoryReader(ABC):
     def link_events(self, start_time: datetime, end_time: datetime,
                     physical_only: bool = True) -> Optional[List["LinkEvent"]]:
         """Adapter link changes (``link_events``) in [start, end], oldest first, PLUS each adapter's
-        last event before ``start`` (its state when the window opens; ``ts`` < start). With
+        last event before ``start`` (its state when the window opens; ``ts`` < start) and, when that
+        one is "down", its last "up" before it (so a link that went down before the window is known
+        to have been a real link - the first observation of an unused port is a "down" too). With
         ``physical_only`` only adapters flagged ``interfaces.is_physical`` (an adapter whose
         dimension row is gone is left out: whether it was physical is unknown). None when this
         backend records no link events (v7) or the read fails."""
@@ -2143,12 +2145,16 @@ class V8HistoryReader(_ReaderBase):
         join = f"FROM {S8.LINK_EVENTS} l LEFT JOIN {S8.INTERFACES} i ON i.iface_id = l.iface_id"
 
         def run(cur):
+            # UNION (not ALL): the last event before the window may also be its last "up".
             rows = cur.execute(
                 f"SELECT {cols} {join} WHERE l.ts BETWEEN ? AND ?{phys} "
-                f"UNION ALL "
+                f"UNION "
                 f"SELECT {cols} {join} WHERE l.ts = (SELECT MAX(x.ts) FROM {S8.LINK_EVENTS} x "
                 f"WHERE x.iface_id = l.iface_id AND x.ts < ?){phys} "
-                f"ORDER BY 1, 3", (st, et, st)).fetchall()
+                f"UNION "
+                f"SELECT {cols} {join} WHERE l.event = 1 AND l.ts = (SELECT MAX(x.ts) FROM {S8.LINK_EVENTS} x "
+                f"WHERE x.iface_id = l.iface_id AND x.ts < ? AND x.event = 1){phys} "
+                f"ORDER BY 1, 3", (st, et, st, st)).fetchall()
             return [LinkEvent(int(t), bool(ev), int(iid), str(name)) for t, ev, iid, name in rows]
 
         return self._snapshot_call(run, lambda: None)

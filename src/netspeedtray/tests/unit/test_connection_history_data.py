@@ -379,6 +379,68 @@ def test_nothing_is_known_before_the_first_link_event():
     assert [(e.start, e.until) for e in out] == [(first + 600, first + 900)]
 
 
+def test_a_link_down_since_before_the_range_is_a_disconnect_from_its_start():
+    """The cable came out 2 days before the window and nothing happened since: disconnected for the
+    whole window - never "Connected"."""
+    measured = [(ST, ET)]
+    events = [_ev(ST - 3 * DAY, True), _ev(ST - 2 * DAY, False)]
+    out = CH.adapter_disconnects(events, ST, ET, measured, NOW)
+    assert [(e.start, e.until, e.ongoing) for e in out] == [(ST, NOW, True)]
+    assert CH.adapter_known_from(events, ST, ET) == ST
+
+
+def test_an_unused_ports_lone_down_says_nothing():
+    """A lone "down" (an unused port's first observation, or a link whose "up" aged out) is no
+    disconnect - and nothing is known, so the lane may not say "Connected" either."""
+    events = [_ev(ST - 2 * DAY, False)]
+    assert CH.adapter_disconnects(events, ST, ET, [(ST, ET)], NOW) == []
+    assert CH.adapter_known_from(events, ST, ET) == ET
+
+
+def test_the_adapter_lane_reads_a_cable_unplugged_days_ago(tmp_path):
+    path = tmp_path / "unplugged.db"
+    db = F.ConnHistoryDB(path, NOW)
+    st = NOW - 2 * DAY
+    db.sessions([(st, None)])
+    db.probe(st, NOW, anchor_from=st)
+    db.traffic(st, NOW)
+    db.links([(NOW - 10 * DAY, "Ethernet", True), (NOW - 9 * DAY, "Ethernet", False),
+              (NOW - 20 * DAY, "Ethernet 2", False)])           # an unused port
+    db.close()
+    reader, conn = F.reader_for(path, NOW)
+    try:
+        start, end = _window(1)
+        rows = reader.link_events(start, end)
+        h = CH.read_connection_history(F.FakeWS(reader), start, end, CFG, now=NOW)
+    finally:
+        conn.close()
+    assert [(r.ts, r.up, r.name) for r in rows] == [(NOW - 20 * DAY, False, "Ethernet 2"),
+                                                    (NOW - 10 * DAY, True, "Ethernet"),
+                                                    (NOW - 9 * DAY, False, "Ethernet")]
+    lane = h.lane(CH.LANE_ADAPTER)
+    assert [(a, b) for a, b, _k in lane.blocks] == [(start.timestamp(), NOW)]
+    adapter = [e for e in h.entries if e.kind == CH.KIND_ADAPTER]
+    assert len(adapter) == 1 and adapter[0].ongoing and adapter[0].name == "Ethernet"
+
+
+def test_the_adapter_lane_never_says_connected_when_nothing_is_known(tmp_path):
+    path = tmp_path / "unknown.db"
+    db = F.ConnHistoryDB(path, NOW)
+    st = NOW - 2 * DAY
+    db.sessions([(st, None)])
+    db.probe(st, NOW, anchor_from=st)
+    db.traffic(st, NOW)
+    db.links([(NOW - 9 * DAY, "Ethernet", False)])
+    db.close()
+    reader, conn = F.reader_for(path, NOW)
+    try:
+        h = CH.read_connection_history(F.FakeWS(reader), *_window(1), CFG, now=NOW)
+    finally:
+        conn.close()
+    lane = h.lane(CH.LANE_ADAPTER)
+    assert lane is not None and not lane.blocks and lane.measured == ()
+
+
 def test_week_collapses_every_wake_flap_and_keeps_the_real_one(week):
     _ws, h, info, _w = week
     adapter = [e for e in h.entries if e.kind == CH.KIND_ADAPTER]

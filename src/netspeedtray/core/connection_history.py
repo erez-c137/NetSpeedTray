@@ -244,32 +244,12 @@ def adapter_disconnects(events, st: float, et: float, measured: Optional[Sequenc
       the link is back within that window after the wake - is the adapter re-associating: collapsed.
     * Only the time the app was awake and running counts (``measured``: measured_spans); a stretch
       crossing a sleep is split there.
+    * A link that went down BEFORE the window (its "up" before that is in ``events`` - the reader
+      adds it) and stayed down is a disconnect from the window's start.
     ``measured`` None (unknown): only the window clip applies, and nothing is collapsed."""
     if not events:
         return []
-    per: Dict[int, List[Any]] = {}
-    for ev in sorted(events, key=lambda e: (e.ts, e.iface_id)):
-        per.setdefault(ev.iface_id, []).append(ev)
-    ups: List[Span] = []
-    names: Dict[float, str] = {}
-    known_from = et
-    for evs in per.values():
-        if not any(e.up for e in evs):
-            continue   # never had a link in the record: not part of the connection
-        first = evs[0]
-        known_from = min(known_from, max(st, float(first.ts)))
-        up_since: Optional[float] = None
-        for e in evs:
-            t = max(st, float(e.ts))
-            if e.up and up_since is None:
-                up_since = t
-            elif not e.up:
-                if up_since is not None:
-                    ups.append((up_since, t))
-                    up_since = None
-                names.setdefault(t, e.name)
-        if up_since is not None:
-            ups.append((up_since, et))
+    ups, names, known_from = _adapter_ups(events, st, et)
     if known_from >= et:
         return []
     down = _complement(_union(_clip(ups, st, et)), known_from, et)
@@ -300,6 +280,40 @@ def adapter_disconnects(events, st: float, et: float, measured: Optional[Sequenc
         out.append(Entry(KIND_ADAPTER, a, (now if ongoing else b), b - a, ongoing=ongoing,
                          name=names.get(a, "")))
     return out
+
+
+def adapter_known_from(events, st: float, et: float) -> float:
+    """From when the adapter record says anything in [st, et] (``et``: nothing known) - the Adapter
+    lane draws "Connected" only from there, never over time no adapter's state is known."""
+    return _adapter_ups(events, st, et)[2] if events else et
+
+
+def _adapter_ups(events, st: float, et: float) -> Tuple[List[Span], Dict[float, str], float]:
+    """(spans some physical adapter had a link, adapter name per down time, known from)."""
+    per: Dict[int, List[Any]] = {}
+    for ev in sorted(events, key=lambda e: (e.ts, e.iface_id)):
+        per.setdefault(ev.iface_id, []).append(ev)
+    ups: List[Span] = []
+    names: Dict[float, str] = {}
+    known_from = et
+    for evs in per.values():
+        if not any(e.up for e in evs):
+            continue   # never had a link in the record: not part of the connection
+        first = evs[0]
+        known_from = min(known_from, max(st, float(first.ts)))
+        up_since: Optional[float] = None
+        for e in evs:
+            t = max(st, float(e.ts))
+            if e.up and up_since is None:
+                up_since = t
+            elif not e.up:
+                if up_since is not None:
+                    ups.append((up_since, t))
+                    up_since = None
+                names.setdefault(t, e.name)
+        if up_since is not None:
+            ups.append((up_since, et))
+    return ups, names, known_from
 
 
 # ----------------------------------------------------------------------------------------------- read
@@ -439,8 +453,11 @@ def read_connection_history(ws, start: datetime, end: datetime, config: Mapping[
         # that hop was checked is the time this lane could have shown something.
         lanes.append(Lane(LANE_WINDOWS, tuple(sorted(win_blocks)), measured_for(gw)))
     if links:
+        # "Connected" only from when some adapter's state is known (an unused port's lone "down", or a
+        # link whose earlier "up" has aged out, says nothing): before that, not checked.
+        known = adapter_known_from(links, st, et)
         lanes.append(Lane(LANE_ADAPTER, tuple((e.start, e.until, KIND_ADAPTER) for e in adapter),
-                          tuple(measured) if measured is not None else None))
+                          tuple(_clip(list(measured), known, et)) if measured is not None else None))
 
     # 5. App off / asleep / unknown.
     app_off: List[Span] = []
