@@ -82,6 +82,7 @@ class Entry:
     hops: Tuple[str, ...] = ()
     ongoing: bool = False
     name: str = ""
+    drops: int = 1   # the summary's drops it holds (two runs of the counted hop inside one outage: 2)
 
     @property
     def key(self) -> int:
@@ -387,7 +388,8 @@ def read_connection_history(ws, start: datetime, end: datetime, config: Mapping[
         s0, until = _epoch(o["start"]), float(o["until"])
         ongoing = (live_drop is not None and abs(s0 - live_drop[0]) <= match and until >= now - lag)
         entries.append(Entry(KIND_DROP, s0, now if ongoing else until, float(o["down_seconds"]),
-                             tuple(hop_name[h] for h in o["hops"]), ongoing))
+                             tuple(hop_name[h] for h in o["hops"]), ongoing,
+                             drops=int(o.get("hop_runs", {}).get(counted, 1))))
     if live_drop is not None and not any(e.ongoing for e in entries) \
             and live_drop[0] >= st and not any(e.start <= live_drop[0] <= e.until + lag for e in entries):
         hop = LANE_INTERNET if live_drop[1] == HOP_ANCHOR else LANE_ROUTER

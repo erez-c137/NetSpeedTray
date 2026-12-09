@@ -102,7 +102,8 @@ def test_every_counted_drop_is_a_row(week):
     ev = CH.window_outages(ws, start, end, True, True)
     drops = [e for e in h.entries if e.kind == CH.KIND_DROP]
     internet = [e for e in drops if CH.LANE_INTERNET in e.hops]
-    assert len(internet) == len(drops) == ev["count"]
+    assert len(internet) == len(drops)
+    assert sum(e.drops for e in drops) == ev["count"]
     assert sum(e.down_seconds for e in internet) == pytest.approx(ev["total_down_seconds"], rel=0.01)
 
 
@@ -128,20 +129,31 @@ def _pairs(start, end, lost):
             for t in range(start, end, 3)]
 
 
-def test_one_router_run_never_chains_two_internet_drops():
+def test_one_router_run_holding_two_internet_drops_says_both():
     """The router lost 10:00-10:10; the internet lost 10:01:30-10:03:30 and 10:06:30-10:08:30. The
-    internet's own count is 2, so the merged list must hold 2 rows - the router run may join the first
-    internet run, never absorb the second (one run per hop per outage)."""
+    live connection state reports ONE outage (test_connection_state_agreement), so the list holds one
+    row - and it carries the internet's two drops, so the rows add up to the summary's count."""
     from netspeedtray.utils import summaries as S
     t0 = NOW - 3600
     gw = _pairs(t0 - 600, t0 + 1200, [(t0, t0 + 600)])
     an = _pairs(t0 - 600, t0 + 1200, [(t0 + 90, t0 + 210), (t0 + 390, t0 + 510)])
     assert S.monitor_outages(an)["count"] == 2
     merged = S.monitor_outages(gw, an)["outages"]
-    assert sum(1 for o in merged if 1 in o["hops"]) == 2
-    assert sum(1 for o in merged if 0 in o["hops"]) == 1
-    # The Overview reads one hop at a time: its counts are untouched by the merge.
-    assert S.monitor_outages(gw)["count"] == 1
+    assert len(merged) == 1 and merged[0]["hop_runs"] == {0: 1, 1: 2}
+
+
+def test_the_rows_add_up_to_the_summary_when_one_outage_holds_two_drops(tmp_path):
+    """The same case read from a file: one row, "Router and internet", worth 2 of the summary's 2."""
+    from netspeedtray.constants.i18n import I18nStrings
+    from netspeedtray.views.monitor import connection_history_sheet as SH
+    t0 = NOW - 3 * 3600
+    h = _read(tmp_path, "two.db", CFG, lambda db, st: db.probe(
+        st, NOW, anchor_from=st, gw_only=[(t0, t0 + 600)], an_lost=[(t0 + 90, t0 + 210), (t0 + 390, t0 + 510)]))
+    drops = [e for e in h.entries if e.kind == CH.KIND_DROP]
+    assert h.summary.count == 2
+    assert len(drops) == 1 and drops[0].drops == 2
+    row = SH.row_text(drops[0], I18nStrings("en_US"), datetime.fromtimestamp(NOW))
+    assert row.endswith(" · Router and internet · 10m · 2 drops")
 
 
 def test_internet_drop_without_the_router_is_one_internet_row(tmp_path):

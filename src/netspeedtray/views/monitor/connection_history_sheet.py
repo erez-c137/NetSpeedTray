@@ -144,6 +144,10 @@ def row_text(e: CH.Entry, i18n, now: datetime) -> str:
     else:
         parts.append(hops_text(e.hops, i18n))
     parts.append(ongoing if e.ongoing else _duration(e.down_seconds, i18n))
+    if e.kind == CH.KIND_DROP and e.drops > 1:
+        # One outage (as the notification reported it) that the summary's hop counts as several
+        # drops: "· 2 drops", the Overview's own words, so the rows add up to the summary's count.
+        parts.append(f"{e.drops} {_tr(i18n, 'CONN_HEALTH_DROPS', 'drops')}")
     return _line(_sep(i18n).join(parts), i18n)
 
 

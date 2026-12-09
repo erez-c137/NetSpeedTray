@@ -99,11 +99,12 @@ class ConnHistoryDB:
 
     def probe(self, start: int, end: int, *, gw_lost=(), an_lost=(), anchor_from: Optional[int] = None,
               not_measured=(), windows=(), limited=(), gw_ms: float = 3.0, an_ms: float = 14.0,
-              partial=(), anchor_until: Optional[int] = None) -> None:
+              partial=(), anchor_until: Optional[int] = None, gw_only=()) -> None:
         """Probe cycles every 3 s in [start, end). ``gw_lost`` / ``an_lost``: spans where that hop lost
         every echo (a router drop loses the anchor too, as the probe records it). ``anchor_from``: the
         internet check runs from then (None = off) until ``anchor_until`` (None = to the end).
-        ``not_measured``: spans with NO rows (no route,
+        ``gw_only``: spans where the router loses every echo while the internet still answers (a router
+        that drops ping under load). ``not_measured``: spans with NO rows (no route,
         quiet window, asleep, app off). ``windows`` / ``limited``: spans the Windows lane holds.
         ``partial``: spans where one echo in four is lost (0.25 - never a drop)."""
         runs = {GW: 0, AN: 0}
@@ -111,7 +112,7 @@ class ConnHistoryDB:
             if _in(t, not_measured):
                 runs = {GW: 0, AN: 0}
                 continue
-            g_lost = _in(t, gw_lost)
+            g_lost = _in(t, gw_lost) or _in(t, gw_only)
             g = 1.0 if g_lost else (0.25 if _in(t, partial) else 0.0)
             self._hw.append((t, GW, g))
             if g < 1.0:
@@ -120,7 +121,7 @@ class ConnHistoryDB:
             if runs[GW]:
                 self._hw.append((t, GW_RUN, float(runs[GW])))
             if anchor_from is not None and t >= anchor_from and (anchor_until is None or t < anchor_until):
-                a_lost = g_lost or _in(t, an_lost)
+                a_lost = _in(t, gw_lost) or _in(t, an_lost)
                 a = 1.0 if a_lost else 0.0
                 self._hw.append((t, AN, a))
                 if not a_lost:

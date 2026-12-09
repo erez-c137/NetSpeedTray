@@ -449,7 +449,7 @@ def test_sheet_counts_what_the_overview_line_counted(qt_owned, qtbot, ws, monkey
     h = _loaded(qtbot, s)
     assert s.range_key() == key
     assert h.summary.count == count
-    assert sum(1 for e in h.entries if e.kind == CH.KIND_DROP) == count
+    assert sum(e.drops for e in h.entries if e.kind == CH.KIND_DROP) == count
     if count:
         assert (f"{count} drops" if count > 1 else "1 drop") in s.summary_label()
     if key not in constants.network.history.RANGES:
