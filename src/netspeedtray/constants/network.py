@@ -353,9 +353,9 @@ class ConnectionStateConstants:
     STAT_WINDOWS_NO_INTERNET: Final[str] = "conn_windows_no_internet"
     STAT_WINDOWS_LIMITED: Final[str] = "conn_windows_limited"
     # The hover card's one-time "Double-click for your connection history" line (2.3 C10 teach-in-place)
-    # points at the connection history (C5). It stays OFF until C5 lands: the line would otherwise send
-    # the user to a sheet that does not exist yet. The config flag (conn_state_taught) is already kept.
-    TEACH_LINE_ENABLED: Final[bool] = False
+    # points at the connection history (C5): while the widget shows a connection mark, a double-click
+    # with the default action (open the Monitor) opens the history instead (input_handler).
+    TEACH_LINE_ENABLED: Final[bool] = True
 
 
 class ConnectionAlertConstants:

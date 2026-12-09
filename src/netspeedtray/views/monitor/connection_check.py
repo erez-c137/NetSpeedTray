@@ -821,6 +821,29 @@ def make_check_button(i18n) -> QToolButton:
     return btn
 
 
+def make_history_button(i18n) -> QToolButton:
+    """The Network tab's "Connection history" button (2.3 C5): the Check connection button's look,
+    icon only (Fluent "History"), named in its tooltip and accessible name."""
+    c = su.semantic_colors()
+    btn = QToolButton()
+    btn.setObjectName("connectionHistoryButton")
+    btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+    btn.setIcon(su.fluent_icon(tokens.GLYPH_HISTORY, 16, c['text_secondary']))
+    name = _tr(i18n, "CONN_HISTORY_TITLE", "Connection history")
+    btn.setText(name)
+    btn.setToolTip(name)
+    btn.setAccessibleName(name)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    r = tokens.RADIUS_CONTROL
+    btn.setStyleSheet(
+        f"QToolButton {{ background: transparent; color: {c['text_secondary']};"
+        f" border: 1px solid {c['card_stroke']}; border-radius: {r}px; padding: 4px 8px; }}"
+        f" QToolButton:hover {{ color: {c['text_primary']}; border-color: {c['accent']}; }}"
+        f" QToolButton:focus {{ border-color: {c['accent']}; }}")
+    return btn
+
+
 def _sheet_surface() -> str:
     """The Check connection sheet's background (dialog_style's QDialog colour) - NoticeLink measures its
     link contrast against it."""

@@ -1069,21 +1069,75 @@ class NetworkSpeedWidget(QWidget):
         except Exception as e:
             self.logger.debug("Open notification not saved: %s", e)
 
-    def open_connection_history(self, outage_id: int = 0) -> None:
-        """A notification's "Show history" (toast click via the second-launch forward, or the in-app
-        card's button). The connection history sheet (C5) is not built yet: until it is, this opens the
-        Monitor on its Overview, whose connection line lists the drops (the interim target). ``outage_id``
-        (the outage's start, epoch seconds; 0 = none) is what C5 will open at."""
+    def open_connection_history(self, outage_id: int = 0, range_key: Optional[str] = None) -> None:
+        """The one door to the connection history sheet (2.3 C5) for the widget's own entry points: a
+        notification's "Show history" (toast click via the second-launch forward, or the in-app card's
+        button), the hover card's link and the widget's double-click while it shows a problem. The
+        Monitor opens first (the sheet is its modal child), then the sheet - on the NEXT event-loop
+        turn: the toast forward arrives inside nativeEvent, where a nested modal loop must not start.
+        ``outage_id`` (the outage's start, epoch seconds; 0 = none) is the row the sheet selects. An
+        open sheet is reused: it selects that row instead."""
         if self._app_is_quitting():
             return
         self.logger.info("Connection history requested (outage %s).", int(outage_id or 0))
         self.open_monitor_window()
-        window = getattr(self, "monitor_window", None)
-        if window is not None:
-            try:
-                window.select_tab("overview")
-            except Exception as e:
-                self.logger.debug("Overview not selected: %s", e)
+        QTimer.singleShot(0, lambda: self._show_connection_history(int(outage_id or 0), range_key))
+
+    def _problem_outage_id(self) -> int:
+        """The outage a showing problem belongs to (its first lost cycle - the id C1a's notifications
+        carry), so the history opens on it; 0 for none."""
+        state = self._conn_state()
+        try:
+            from netspeedtray.views.widget.conn_state_ui import PROBLEM_KINDS
+            if state is not None and state.kind in PROBLEM_KINDS and state.since_ts:
+                return int(state.since_ts)
+        except Exception:
+            pass
+        return 0
+
+    def _open_history_from_card(self) -> None:
+        """The hover card's "See connection history" (2.3 C5): the card goes, the history opens on the
+        problem it showed."""
+        outage = self._problem_outage_id()
+        try:
+            self.dismiss_hover_card()
+        except Exception as e:
+            self.logger.debug("Hover card not dismissed: %s", e)
+        self.open_connection_history(outage)
+
+    def _show_connection_history(self, outage_id: int, range_key: Optional[str]) -> None:
+        if self._app_is_quitting():
+            return
+        try:
+            from netspeedtray.views.monitor.connection_history_sheet import open_connection_history
+            window = getattr(self, "monitor_window", None)
+            open_connection_history(self, self.config, self.i18n, parent=window, outage_id=outage_id,
+                                    range_key=range_key)
+        except Exception as e:
+            self.logger.error("Connection history not opened: %s", e, exc_info=True)
+
+    def turn_on_connection_checks(self) -> None:
+        """The connection history's "Turn on connection checks" (2.3 C5) - only ever called from that
+        click. Saves ``latency_enabled`` (save_config_keys: never Settings' unsaved edits) and starts
+        the probe. Reversible in Settings > Network."""
+        self.save_config_keys({"latency_enabled": True})
+        self.apply_latency_probe()
+        self._sync_settings_connection("set_latency_enabled", True)
+
+    def _sync_settings_connection(self, method: str, value: bool) -> None:
+        """Show a connection switch changed outside Settings in an open Settings dialog - only if its
+        Network page was built (the page is lazy; a built-later page loads the updated snapshot)."""
+        dialog = getattr(self, "settings_dialog", None)
+        if dialog is None:
+            return
+        try:
+            built = getattr(dialog, "_built_pages", None)
+            page = built.get("interfaces") if isinstance(built, dict) else None
+            section = getattr(page, "connection", None) if page is not None else None
+            if section is not None and hasattr(section, method):
+                getattr(section, method)(value)
+        except Exception as e:
+            self.logger.debug("Open Settings not synced (%s): %s", method, e)
 
     def _on_conn_stats(self, stats: object) -> None:
         """Every stats tick: Windows' verdict (when the watcher sent one) and the state's clocks."""
@@ -2223,7 +2277,8 @@ class NetworkSpeedWidget(QWidget):
             card = UsageFlyout(self.i18n, today, month, hint=hint, cap=cap, power=power,
                                history_note=note, hardware=hardware, month_label=month_label,
                                pin_hint=pin_hint, connection=conn_row,
-                               on_internet_offer=getattr(self, "_open_hover_internet_tip", None))
+                               on_internet_offer=getattr(self, "_open_hover_internet_tip", None),
+                               on_history=getattr(self, "_open_history_from_card", None))
             self._hover_card_pinned = bool(pinned)
             self._hover_hw_refreshed = time.monotonic()
             self._hover_usage_refreshed = time.monotonic()

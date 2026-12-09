@@ -82,6 +82,9 @@ HOP_OFF = "off"
 _VERDICT_KEYS = {"good": ("LATENCY_GOOD", "Good"), "ok": ("LATENCY_OK", "OK"), "slow": ("LATENCY_SLOW", "Slow")}
 
 
+_HISTORY_HREF = "connection-history"
+
+
 def _resolve_window(ws, key: str, now: datetime, session_start: Optional[datetime], earliest_fn=None):
     """(start, end, is_session) for period ``key`` at ``now``. All / System uptime need the earliest
     stored sample - a DB read (plus a batch flush), so the Overview's reloads resolve it on the
@@ -547,6 +550,11 @@ class OverviewTab(QWidget):
         # Only while it says something (_render_health_strip): an empty line is no Tab stop - Narrator
         # would read an unnamed "group"/"text" (VM round 2).
         self._context_r_lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # 2.3 C5: the health line is the door to the connection history (a link: click, or Tab + Enter).
+        self._context_r_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse
+                                                    | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        self._context_r_lbl.setOpenExternalLinks(False)
+        self._context_r_lbl.linkActivated.connect(lambda _href: self._open_connection_history())
         strip.addWidget(self._session_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
         strip.addStretch(1)
         strip.addWidget(self._context_r_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -1125,7 +1133,13 @@ class OverviewTab(QWidget):
         """The strip's right slot (health line, its tooltip / accessible description) and the internet
         offer beside it."""
         right, hop = self._context_right(mw)
-        self._context_r_lbl.setText(right)
+        # The health line (a hop's, not System power) is a link to the connection history. Its spans
+        # keep their own colors; the link adds no color or underline of its own.
+        shown = f"<a href='{_HISTORY_HREF}' style='text-decoration:none; color:inherit;'>{right}</a>" \
+            if right and hop is not None else right
+        self._context_r_lbl.setText(shown)
+        self._context_r_lbl.setCursor(Qt.CursorShape.PointingHandCursor if shown != right
+                                      else Qt.CursorShape.ArrowCursor)
         tip = self._health_tooltip(hop) if right else ""
         self._context_r_lbl.setToolTip(tip)
         self._context_r_lbl.setAccessibleName(_plain_text(right))
@@ -1527,6 +1541,14 @@ class OverviewTab(QWidget):
         from netspeedtray.views.monitor.usage_history_sheet import open_usage_history
         mw = self._main_widget
         open_usage_history(mw, getattr(mw, "config", None) or self._config, self._i18n, parent=self.window())
+
+    def _open_connection_history(self) -> None:
+        """The health line's link (2.3 C5): the connection history sheet, at the Overview's period (the
+        nearest of the sheet's ranges - the same drops the line counted when the period is one of them)."""
+        from netspeedtray.views.monitor.connection_history_sheet import open_connection_history
+        mw = self._main_widget
+        open_connection_history(mw, getattr(mw, "config", None) or self._config, self._i18n,
+                                parent=self.window(), range_key=self._period_key())
 
     def _open_connection_check(self) -> None:
         """The hero's "Check connection" action - the one-shot report sheet (2.2 D3)."""

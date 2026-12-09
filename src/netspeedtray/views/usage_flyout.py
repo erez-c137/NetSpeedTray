@@ -111,7 +111,8 @@ class UsageFlyout(QWidget):
                  parent: Optional[QWidget] = None, history_note: Optional[str] = None,
                  hardware: Optional[dict] = None, month_label: Optional[str] = None,
                  pin_hint: Optional[str] = None, connection: Optional[object] = None,
-                 on_internet_offer: Optional[object] = None) -> None:
+                 on_internet_offer: Optional[object] = None,
+                 on_history: Optional[object] = None) -> None:
         super().__init__(
             parent,
             Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
@@ -154,6 +155,7 @@ class UsageFlyout(QWidget):
 
         # --- Connection (2.3 C10), at the top: conn_state_ui.HoverRow, or None ---
         self._on_internet_offer = on_internet_offer
+        self._on_history = on_history
         self._conn_box: Optional[QWidget] = None
         self._conn_sep: Optional[QFrame] = None
         if connection is not None:
@@ -297,6 +299,13 @@ class UsageFlyout(QWidget):
                                       self._internet_offer_clicked, surface=self._c["card_bg"])
         self._conn_offer.setObjectName("hoverInternetOffer")
         lay.addWidget(self._conn_offer)
+        # 2.3 C5: while a problem shows, the door to the connection history (a pinned card only: an
+        # informational one is click-through).
+        self._conn_history = NoticeLink("", self._tr("CONN_HISTORY_OPEN", "See connection history"),
+                                        self._history_clicked, surface=self._c["card_bg"])
+        self._conn_history.setObjectName("hoverConnectionHistory")
+        self._conn_history.setVisible(False)
+        lay.addWidget(self._conn_history)
         self._conn_teach = self._label(
             self._tr("CONN_STATE_TEACH", "Double-click for your connection history"),
             tokens.TYPE_CAPTION, self._c["text_secondary"])
@@ -311,6 +320,11 @@ class UsageFlyout(QWidget):
         if callable(cb):
             cb(self._conn_offer.button() if hasattr(self._conn_offer, "button") else self._conn_offer)
 
+    def _history_clicked(self) -> None:
+        cb = self._on_history
+        if callable(cb):
+            cb()
+
     def connection_row(self) -> Optional[dict]:
         """What the connection row shows now (tests): None without one."""
         if self._conn_box is None or not self._conn_box.isVisibleTo(self):
@@ -318,6 +332,7 @@ class UsageFlyout(QWidget):
         return {"text": self._conn_label.text(), "since": self._conn_since.text() or None,
                 "detail": self._conn_detail.text() if self._conn_detail.isVisibleTo(self) else None,
                 "offer": self._conn_offer.isVisibleTo(self), "teach": self._conn_teach.isVisibleTo(self),
+                "history": self._conn_history.isVisibleTo(self),
                 "problem": self._conn_label.property("problem") is True}
 
     def connection_only(self) -> bool:
@@ -343,6 +358,7 @@ class UsageFlyout(QWidget):
             self._conn_detail.setText(row.detail or "")
             self._conn_detail.setVisible(bool(row.detail))
             self._conn_offer.setVisible(bool(row.offer))
+            self._conn_history.setVisible(bool(row.problem) and callable(self._on_history))
             self._conn_teach.setVisible(bool(row.teach))
         if self._conn_sep is not None:
             # The divider goes with the row: a hidden row must not leave a stray line at the top.

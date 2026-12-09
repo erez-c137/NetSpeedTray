@@ -160,6 +160,15 @@ class ConnectionSettings(QWidget):
             self._public.blockSignals(False)
         self._sync_description()
 
+    def set_latency_enabled(self, on: bool) -> None:
+        """Show the connection checks' state when it changed outside this dialog (the connection
+        history's "Turn on connection checks", 2.3 C5) - silently, as set_public_enabled."""
+        self._lat.blockSignals(True)
+        try:
+            self._lat.setChecked(bool(on))
+        finally:
+            self._lat.blockSignals(False)
+
     def anchor_widgets(self, key: str) -> list:
         """Deep-link targets (D4). The internet check sits in the latency section's body: with latency
         off that body is hidden, and the dialog lands on the section's header switch instead."""
