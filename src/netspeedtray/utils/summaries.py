@@ -301,7 +301,8 @@ def outage_summary(timeout_rows: Sequence, *more_series: Sequence, max_gap: Opti
     ``more_series``: other hops' loss series (the internet anchor beside the router). Each hop's runs
     are built on its own; a run is merged only with a DIFFERENT hop's run it overlaps or starts within
     ``hop_join`` seconds of that run's end (+ its last row's span) - the same outage seen on both
-    hops. Runs of one hop are never merged, so adding an empty or clean hop never changes the count.
+    hops. Runs of one hop are never merged, and an outage holds at most one run per hop, so adding an
+    empty or clean hop never changes the count, and each hop's runs map one-to-one onto outages.
     An outage's downtime is the UNION of its runs' down intervals across hops (see ``_loss_runs``;
     ``raw_cycle`` = the probe's cadence, 0 keeps the old first-to-last measure of pairs).
 
@@ -333,7 +334,10 @@ def outage_summary(timeout_rows: Sequence, *more_series: Sequence, max_gap: Opti
     for hop, run in tagged:
         s = _epoch(run["start"])
         c = clusters[-1] if clusters else None
-        joins = c is not None and any(h != hop and s <= reach for h, reach in c["reach"].items())
+        # One run per hop per outage: a hop's second run is a second outage, even inside another hop's
+        # longer run (else two internet drops under one router run would list as one row, while the
+        # internet's own count says two).
+        joins = c is not None and hop not in c["hops"] and any(s <= reach for reach in c["reach"].values())
         if not joins:
             c = {"start": run["start"], "end": run["end"], "reach": {}, "down": [], "hops": set(),
                  "last": _epoch(run["end"]) + run["end_span"]}

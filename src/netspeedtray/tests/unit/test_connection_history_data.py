@@ -143,6 +143,48 @@ def test_router_only_summary_counts_the_router(tmp_path):
     assert h.lane(CH.LANE_INTERNET) is None          # never a lane it did not check
 
 
+def _pairs(start, end, lost):
+    return [(datetime.fromtimestamp(t), 1.0 if any(a <= t < b for a, b in lost) else 0.0)
+            for t in range(start, end, 3)]
+
+
+def test_one_router_run_never_chains_two_internet_drops():
+    """The router lost 10:00-10:10; the internet lost 10:01:30-10:03:30 and 10:06:30-10:08:30. The
+    internet's own count is 2, so the merged list must hold 2 rows - the router run may join the first
+    internet run, never absorb the second (one run per hop per outage)."""
+    from netspeedtray.utils import summaries as S
+    t0 = NOW - 3600
+    gw = _pairs(t0 - 600, t0 + 1200, [(t0, t0 + 600)])
+    an = _pairs(t0 - 600, t0 + 1200, [(t0 + 90, t0 + 210), (t0 + 390, t0 + 510)])
+    assert S.monitor_outages(an)["count"] == 2
+    merged = S.monitor_outages(gw, an)["outages"]
+    assert sum(1 for o in merged if 1 in o["hops"]) == 2
+    assert sum(1 for o in merged if 0 in o["hops"]) == 1
+    # The Overview reads one hop at a time: its counts are untouched by the merge.
+    assert S.monitor_outages(gw)["count"] == 1
+
+
+def test_internet_drop_without_the_router_is_one_internet_row(tmp_path):
+    """The internet lost, the router answered: one "Internet" row, counted by the summary."""
+    db = F.ConnHistoryDB(tmp_path / "an.db", NOW)
+    st = NOW - 2 * DAY
+    db.sessions([(st, None)])
+    drop = (NOW - 5 * 3600, NOW - 5 * 3600 + 300)
+    db.probe(st, NOW, anchor_from=st, an_lost=[drop])
+    db.traffic(st, NOW)
+    db.close()
+    reader, conn = F.reader_for(tmp_path / "an.db", NOW)
+    try:
+        h = CH.read_connection_history(F.FakeWS(reader), *_window(2), CFG, now=NOW)
+    finally:
+        conn.close()
+    drops = [e for e in h.entries if e.kind == CH.KIND_DROP]
+    assert h.summary.count == len(drops) == 1
+    assert drops[0].hops == (CH.LANE_INTERNET,)
+    assert abs(drops[0].start - drop[0]) <= 3
+    assert not h.lane(CH.LANE_ROUTER).blocks
+
+
 # ------------------------------------------------------------------- Windows is never a drop
 
 def _windows_only(tmp_path, *, limited=False):
