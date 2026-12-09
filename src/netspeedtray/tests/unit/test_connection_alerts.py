@@ -446,3 +446,104 @@ def test_timer_is_needed_only_while_an_outage_is_open(rig):
     rig.run(20)
     rig.state(ok())
     assert not rig.p.needs_ticks()
+
+
+# --- review fixes (C1a review 2026-12-09) -----------------------------------------------------------
+
+def test_an_escalation_after_sleep_counts_from_the_resume_not_across_it(rig):
+    """A shown outage that spans an 8 h sleep, then escalates: the silent rewrite says how long since
+    the wake, never "8h" (durations exclude sleep - design §3.1 / §6)."""
+    since = _shown(rig)
+    rig.clock.t += 8 * 3600                       # asleep
+    rig.p.on_disrupted(DISRUPT_RESUME)
+    rig.run(30)
+    rig.state(st(K.INTERNET_LOST, since, EV_ROUTER_OK, host="1.1.1.1"))
+    last = rig.calls[-1]
+    assert last[:3] == ("lost", outage_tag(int(since)), K.INTERNET_LOST) and last[4] is False
+    assert last[3] == 30
+
+
+class SplitRig(Rig):
+    """Separate wall and monotonic clocks, so the PC's clock can be changed under the policy."""
+
+    def __init__(self):
+        self.clock = Clock()                      # wall
+        self.mono = Clock()
+        self.mono.t = 5000.0
+        self.sink = Sink()
+        self.on = True
+        self.tags = []
+        self.p = AlertPolicy(self.sink, lambda: self.on, clock=self.clock, mono=self.mono,
+                             on_open_tag=self.tags.append)
+
+    def run(self, secs, step=5.0):
+        end = self.mono.t + secs
+        while self.mono.t + step <= end + 1e-9:
+            self.mono.t += step
+            self.clock.t += step
+            self.p.tick()
+        self.clock.t += end - self.mono.t
+        self.mono.t = end
+        self.p.tick()
+
+
+def test_a_clock_set_back_an_hour_mid_drop_does_not_delay_the_alert():
+    rig = SplitRig()
+    rig.settle()
+    rig.drop()
+    rig.run(30)
+    rig.clock.t -= 3600                           # the user (or a time sync) sets the clock back
+    rig.run(30)
+    assert len(lost_calls(rig.calls)) == 1
+
+
+def test_a_clock_set_forward_is_not_a_sleep_and_not_a_longer_outage():
+    rig = SplitRig()
+    rig.settle()
+    since = rig.drop()
+    rig.run(60)
+    assert len(lost_calls(rig.calls)) == 1
+    rig.clock.t += 2 * 3600                       # forward 2 h: no gap on the monotonic clock
+    rig.run(5)
+    rig.state(ok())
+    rig.run(15)
+    back = rig.calls[-1]
+    assert back[:2] == ("back", outage_tag(int(since)))
+    assert back[2] is not None and back[2] < 120  # a real duration (not "slept"), not 2 h
+
+
+def test_a_clock_set_forward_mid_drop_does_not_fire_the_alert_early():
+    rig = SplitRig()
+    rig.settle()
+    rig.drop()
+    rig.run(10)
+    rig.clock.t += 3600
+    rig.run(10)
+    assert lost_calls(rig.calls) == []
+
+
+def test_the_keeps_dropping_notice_shows_a_wall_time():
+    rig = SplitRig()
+    rig.settle()
+    first_wall = rig.clock.t
+    for _ in range(4):
+        _outage(rig)
+    rep = [c for c in rig.calls if c[0] == "repeated"]
+    assert len(rep) == 1 and rep[0][2] == first_wall + 55 + A.RATE_WINDOW_SEC
+
+
+def test_switching_on_mid_outage_never_announces_it(rig):
+    """Turned on during a 10-minute outage: no banner "down for 10m" at the click."""
+    rig.on = False
+    rig.settle()
+    rig.drop()
+    rig.run(600)
+    rig.on = True
+    rig.p.reconsider()
+    rig.run(600)
+    rig.state(ok())
+    rig.run(60)
+    assert rig.calls == []
+    rig.drop()                                    # the next outage is watched from its start
+    rig.run(60)
+    assert len(lost_calls(rig.calls)) == 1

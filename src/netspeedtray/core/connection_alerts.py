@@ -68,20 +68,22 @@ def outage_tag(outage_id: int) -> str:
 class _Episode:
     outage_id: int
     tag: str
-    start: float                       # the outage's start (state.since_ts), wall seconds
+    start: float                       # the outage's start, MONOTONIC seconds (since_ts converted once)
     suppressed: bool                   # began inside a quiet window: never a banner
     phase: str = _PENDING
-    alert_since: Optional[float] = None    # this stretch of a notifiable kind began (wall)
+    alert_since: Optional[float] = None    # this stretch of a notifiable kind began (monotonic)
     seg_start: float = 0.0             # this down segment's start (a coalesced outage has several)
     down_total: float = 0.0            # completed segments' down time
     popped: bool = False               # this segment's "lost" was a banner (so its "back" is one too)
     claim: Optional[tuple] = None      # (kind, router answered, host) the shown text describes
     claim_windows: bool = False        # the shown text is Windows' verdict
     claim_internet: bool = False       # the shown text is the internet check's
-    out_since: Optional[float] = None  # the state left the outage (wall)
-    back_since: Optional[float] = None  # back evidence began (wall)
+    out_since: Optional[float] = None  # the state left the outage (monotonic)
+    back_since: Optional[float] = None  # back evidence began (monotonic)
     back_shown_at: Optional[float] = None
     slept: bool = False                # a sleep (or a hung GUI) happened inside: no duration
+    resumed_at: Optional[float] = None  # the last resume inside it (monotonic): a rewrite's "for X"
+                                        # counts from here, never across the sleep
 
 
 class AlertSink:
@@ -103,15 +105,23 @@ class AlertSink:
 
 class AlertPolicy:
     """The rules of the module docstring. Feed it ``on_state``, ``on_disrupted`` and ``tick``; it calls
-    the sink. Wall-clock seconds throughout (the state's ``since_ts`` is wall time)."""
+    the sink.
+
+    Every interval (the minute, the debounce, coalescing, the hourly limit, the sleep-gap detector, the
+    quiet windows) runs on the MONOTONIC clock ``mono``, so changing the PC's clock neither delays,
+    drops nor fakes an alert. The wall clock ``clock`` is read only to convert the state's wall
+    ``since_ts`` once, when an episode opens (``start = mono - max(0, wall - since_ts)``), and for the
+    time shown in the "keeps dropping" notice. A test that injects only ``clock`` drives both."""
 
     def __init__(self, sink: AlertSink, enabled: Callable[[], bool],
                  clock: Optional[Callable[[], float]] = None,
                  on_open_tag: Optional[Callable[[Optional[str]], None]] = None,
-                 orphans: Optional[Set[str]] = None) -> None:
+                 orphans: Optional[Set[str]] = None,
+                 mono: Optional[Callable[[], float]] = None) -> None:
         self._sink = sink
         self._enabled = enabled
-        self._clock = clock or time.time
+        self._wall = clock or time.time
+        self._clock = mono or (clock if clock is not None else time.monotonic)
         self._on_open_tag = on_open_tag
         self._c = constants.network.alerts
         now = self._clock()
@@ -125,6 +135,7 @@ class AlertPolicy:
         # Outages already dealt with while notifications were switched off: switching them back on
         # mid-outage must not announce the same outage again.
         self._handled: Deque[int] = deque(maxlen=8)
+        self._was_enabled: Optional[bool] = None             # None until the first step
         self._started = now
         self._last_seen = now
 
@@ -178,6 +189,7 @@ class AlertPolicy:
                 ep.phase = _SKIPPED   # a drop from before the sleep is not news after it
             else:
                 ep.slept = True
+                ep.resumed_at = now
 
     def _began_in_quiet(self, start: float) -> bool:
         q = self._c.QUIET_AFTER_CHANGE_SEC
@@ -209,9 +221,28 @@ class AlertPolicy:
     def _claim(state: ConnState) -> tuple:
         return (state.kind, EV_ROUTER_OK in state.evidence, state.host)
 
+    def _to_mono(self, since_ts: Optional[float], now: float) -> float:
+        """The state's wall ``since_ts`` on the monotonic clock - read once, when it is first seen."""
+        if since_ts is None:
+            return now
+        try:
+            return now - max(0.0, float(self._wall()) - float(since_ts))
+        except (TypeError, ValueError):
+            return now
+
+    def _note_enabled(self, enabled: bool, s: Optional[ConnState]) -> None:
+        """Switched on (Settings, the checks, the policy) during an outage: that outage was not
+        watched from its start, so it is never announced - no banner "down for 40m" at the click."""
+        was, self._was_enabled = self._was_enabled, enabled
+        if (enabled and was is False and s is not None and s.since_ts is not None
+                and (s.kind in ALERT_KINDS or s.kind in _HOLD_KINDS)):
+            self._handled.append(int(s.since_ts))
+
     def _step(self, now: float) -> None:
         s = self._state
-        if not self._safe_enabled() or s is None or s.kind == ConnKind.NOT_CHECKED:
+        enabled = self._safe_enabled()
+        self._note_enabled(enabled, s)
+        if not enabled or s is None or s.kind == ConnKind.NOT_CHECKED:
             if self._ep is not None:
                 self._handled.append(self._ep.outage_id)
             self._close(remove=True)
@@ -233,8 +264,9 @@ class AlertPolicy:
         if ep is None:
             if not in_outage:
                 return
-            start = float(s.since_ts if s.since_ts is not None else now)
-            ep = self._ep = _Episode(outage_id=int(start), tag=outage_tag(int(start)), start=start,
+            outage_id = int(s.since_ts if s.since_ts is not None else self._wall())
+            start = self._to_mono(s.since_ts, now)
+            ep = self._ep = _Episode(outage_id=outage_id, tag=outage_tag(outage_id), start=start,
                                      suppressed=self._began_in_quiet(start), seg_start=start)
             if ep.outage_id in self._handled:
                 ep.phase = _SKIPPED
@@ -312,7 +344,7 @@ class AlertPolicy:
             return True
         until = self._banners[0] + window
         self._silenced_until = until
-        self._sink.repeated(len(self._banners) + 1, until)
+        self._sink.repeated(len(self._banners) + 1, float(self._wall()) + (until - now))  # shown: wall
         return False
 
     def _take_claim(self, ep: _Episode, s: ConnState) -> None:
@@ -332,7 +364,8 @@ class AlertPolicy:
             if self._claim(s) != ep.claim:
                 # An escalation (router lost -> internet lost, Windows -> router...): the same entry,
                 # rewritten without a new banner.
-                self._sink.lost(ep.tag, ep.outage_id, s, now - ep.start, False)
+                since = ep.resumed_at if ep.slept and ep.resumed_at is not None else ep.start
+                self._sink.lost(ep.tag, ep.outage_id, s, now - since, False)
                 self._take_claim(ep, s)
             if (not ep.popped and not ep.suppressed and now - ep.alert_since >= self._c.MIN_DOWN_SEC
                     and self._rate_allows(now)):
@@ -371,7 +404,7 @@ class AlertPolicy:
     def _continue(self, ep: _Episode, s: ConnState, now: float) -> None:
         """A drop within COALESCE_SEC of "back": the same outage and entry - rewritten silently now,
         a banner only if it lasts the minute on its own."""
-        start = float(s.since_ts if s.since_ts is not None else now)
+        start = self._to_mono(s.since_ts, now)
         ep.phase = _SHOWN
         ep.seg_start = start
         ep.alert_since = start
@@ -499,6 +532,7 @@ class ConnectionAlerts(QObject, AlertSink):
 
     def __init__(self, connection_state: Any, config_getter: Callable[[], Any], i18n: Any,
                  delivery: Any, *, clock: Optional[Callable[[], float]] = None,
+                 mono: Optional[Callable[[], float]] = None,
                  policy: Callable[[], bool] = alerts_disabled_by_policy,
                  save_open_tag: Optional[Callable[[Optional[str]], None]] = None,
                  parent: Optional[QObject] = None) -> None:
@@ -514,7 +548,8 @@ class ConnectionAlerts(QObject, AlertSink):
         prev = cfg.get("connection_alert_open", "") if hasattr(cfg, "get") else ""
         if isinstance(prev, str) and prev and getattr(delivery, "native", False):
             orphans.add(prev)   # an earlier run's notification, still in Notification Center maybe
-        self.policy = AlertPolicy(self, self._enabled, clock=clock, on_open_tag=self._record_open_tag,
+        self.policy = AlertPolicy(self, self._enabled, clock=clock, mono=mono,
+                                  on_open_tag=self._record_open_tag,
                                   orphans=orphans)
         self._timer = QTimer(self)
         self._timer.setInterval(constants.network.alerts.TICK_MS)
