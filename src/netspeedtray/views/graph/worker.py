@@ -290,14 +290,10 @@ class GraphDataWorker(QObject):
                     coverage = {"resolution": None, "measured": None}
                 self.graph_coverage.emit(request.sequence_id, coverage)
 
-            # Smart Downsampling: Cap at MAX_DATA_POINTS for rendering performance
-            if len(history_data) > self.MAX_DATA_POINTS:
-                stride = len(history_data) // self.MAX_DATA_POINTS
-                downsampled = history_data[::stride]
-                if request.stat_type == "network":
-                    history_data = self._thin_keep_peaks(history_data, self.MAX_DATA_POINTS)
-                else:
-                    history_data = downsampled
+            # Hardware applies a gap-aware display budget in the renderer, including
+            # the CPU/GPU toggle. Striding here discarded its real extrema and gap boundaries.
+            if request.stat_type == "network" and len(history_data) > self.MAX_DATA_POINTS:
+                history_data = self._thin_keep_peaks(history_data, self.MAX_DATA_POINTS)
 
             # The history is never padded (S4), so a ranged network window can hold ONE stored row:
             # drawn as a point, not dropped as "no traffic".

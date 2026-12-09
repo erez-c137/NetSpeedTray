@@ -89,6 +89,7 @@ class GraphRenderer(QObject):
         
         self._last_render_mode = None  # 'high_res' or aggregate modes
         self._last_period_key = None
+        self._last_empty_hardware = None
         
         self._init_matplotlib()
 
@@ -194,6 +195,7 @@ class GraphRenderer(QObject):
 
     def apply_theme(self, is_dark_mode: bool):
         """Applies colors based on theme."""
+        self._last_empty_hardware = None
         self._is_dark_mode = is_dark_mode # Save state
         graph_bg = style_constants.GRAPH_BG_DARK if is_dark_mode else style_constants.GRAPH_BG_LIGHT
         
@@ -281,9 +283,6 @@ class GraphRenderer(QObject):
         if len(x_data) == 0 or len(y_data) == 0:
             return
         
-        # Get cached gradient array (never regenerated after first call)
-        gradient_array = self._get_cached_gradient(color_hex)
-        
         # Calculate extent for the gradient image
         x_min = mdates.date2num(x_data[0]) if isinstance(x_data[0], datetime) else x_data.min()
         x_max = mdates.date2num(x_data[-1]) if isinstance(x_data[-1], datetime) else x_data.max()
@@ -302,12 +301,15 @@ class GraphRenderer(QObject):
         
         # Create polygon path for clipping
         x_numeric = mdates.date2num(x_data) if isinstance(x_data[0], datetime) else x_data
-        verts = list(zip(x_numeric, y_data))
-        verts.append((x_numeric[-1], 0))  # Close to baseline (right)
-        verts.append((x_numeric[0], 0))   # Close to baseline (left)
-        codes = [Path.MOVETO] + [Path.LINETO] * (len(verts) - 1)
-        path = Path(verts, codes)
-        
+        self._draw_gradient_image(ax, self._fill_path(x_numeric, y_data), extent, color_hex, artist_prefix, reuse)
+
+    @staticmethod
+    def _fill_path(xs, ys) -> Path:
+        verts = [*zip(xs, ys), (xs[-1], 0), (xs[0], 0), (xs[0], ys[0])]
+        codes = [Path.MOVETO] + [Path.LINETO] * (len(verts) - 2) + [Path.CLOSEPOLY]
+        return Path(verts, codes)
+
+    def _draw_gradient_image(self, ax, path, extent, color_hex, artist_prefix, reuse: bool) -> None:
         # Get existing artists or create new ones
         im_attr = f'_gradient_im_{artist_prefix}'
         patch_attr = f'_gradient_patch_{artist_prefix}'
@@ -340,7 +342,7 @@ class GraphRenderer(QObject):
         ax.add_patch(patch)
         
         im = ax.imshow(
-            gradient_array, 
+            self._get_cached_gradient(color_hex),
             aspect='auto', 
             extent=extent, 
             origin='lower', 
@@ -423,6 +425,21 @@ class GraphRenderer(QObject):
         ``hw_styles`` (Monitor only): {"cpu": (color, linestyle), "gpu": (color, linestyle)} for the
         combined ``hwcombined`` mode; None falls back to the vendor-aware defaults.
         """
+        hardware_chart = stat_type in ("hwcombined", "hwseparate") or (
+            stat_type in ("cpu", "gpu") and hw_styles is not None
+        )
+        empty_hardware = None
+        if hardware_chart and (
+            not history_data or (isinstance(history_data, dict) and not any(history_data.values()))
+        ):
+            # The empty chart shows a notice, with no time axis following the live clock.
+            styles = hw_styles or {}
+            reasons = tuple(sorted((styles.get("history_off") or {}).items()))
+            empty_hardware = (stat_type, period_key, styles.get("fixed_axis", True), reasons)
+            if not force_rebuild and empty_hardware == self._last_empty_hardware:
+                return None
+        self._last_empty_hardware = None
+
         # Initialize for return statement
         plotted_ts, plotted_up, plotted_down, plotted_vals = None, None, None, None
         # Set again by _draw_hw_empty_message when this render says hardware history is off.
@@ -433,7 +450,8 @@ class GraphRenderer(QObject):
             force_rebuild or 
             period_key != self._last_period_key or
             stat_type != getattr(self, '_last_stat_type', 'network') or
-            (stat_type != "overview" and self.line_download is None) # Overview handles its own lines
+            # Only the network and legacy single-stat paths keep a line_download handle.
+            (not hardware_chart and stat_type != "overview" and self.line_download is None)
             # the last render blanked the axes for the history-off notice: rebuild their grid and ticks
             or getattr(self, "_axes_blanked", False)
         )
@@ -497,6 +515,7 @@ class GraphRenderer(QObject):
                                      np.empty(0), plotted_ts=None)
                 self._draw_net_empty_message(period_key, start_time, end_time, hw_styles)
             self.canvas.draw_idle()
+            self._last_empty_hardware = empty_hardware
             return None
 
         if stat_type == "overview":
@@ -552,7 +571,10 @@ class GraphRenderer(QObject):
             plotted_ts, _, plotted_vals = self._plot_high_res(plot_datetimes_array, np.zeros_like(values), values, target_end_time=end_time, color=color)
             self._configure_hardware_axes(start_time, end_time, period_key, timestamps, plotted_vals)
 
-        self.canvas.draw()
+        # A rebuild may already have queued a draw for its theme or a resize. Let Qt paint
+        # the completed frame once, after the data callback returns to the event loop.
+        self.canvas.draw_idle()
+        self._last_empty_hardware = empty_hardware
 
         # Return data for tooltip/interaction cache
         from matplotlib.dates import date2num
@@ -638,23 +660,75 @@ class GraphRenderer(QObject):
 
     def _plot_hw_series(self, ax, ts, values, color, linestyle, label, smooth: bool = False,
                         smooth_window: int = 5):
-        """One hardware series as one line PER GAP-FREE SEGMENT (the network graph's gap rule), so a
-        month without data is a break, not a straight line drawn across it. Segments share ``label``
-        (the hover tooltip collapses them to one row); smoothing runs per segment, never across a gap.
-        Returns the first segment's Line2D (the legend handle), or None for an empty series."""
-        first = None
-        for seg in self._gap_segments(ts):
-            ys = np.asarray(values[seg], dtype=float)
-            if smooth:
-                ys = self._smooth_series(ys, smooth_window)
-            dts = [datetime.fromtimestamp(t) for t in ts[seg]]
+        """One line per hardware metric, with NaN breaks wherever there is a gap.
+
+        Smooth and reduce each segment independently. One artist avoids rebuilding thousands
+        of tiny lines when the selected history spans years of separate sessions.
+        """
+        if len(ts) == 0:
+            return None
+        dates = np.asarray([datetime.fromtimestamp(t) for t in ts], dtype="datetime64[us]")
+        measured_x = date2num(dates)
+        measured_y = np.asarray(values, dtype=float)
+        segments = self._gap_segments(ts)
+        shown_y = measured_y
+        if smooth:
+            shown_y = measured_y.copy()
+            for segment in segments:
+                shown_y[segment] = self._smooth_series(measured_y[segment], smooth_window)
+        if len(ts) > constants.graph.MAX_DATA_POINTS and np.isfinite(shown_y).all():
+            kept = self._hardware_plot_indices(ts, shown_y, segments)
+            starts = np.searchsorted(kept, [s.start for s in segments])
+            ends = np.searchsorted(kept, [s.stop for s in segments])
+            plots = ((measured_x[kept[a:b]], shown_y[kept[a:b]]) for a, b in zip(starts, ends) if a < b)
+        else:
+            plots = ((measured_x[s], shown_y[s]) for s in segments)
+        line = self._plot_segmented_line(ax, plots, color, label, linestyle)
+        # The hover reads the full measured series, independent of smoothing or display sampling.
+        self._set_measured(line, measured_x, measured_y)
+        return line
+
+    @staticmethod
+    def _hardware_plot_indices(ts, values, segments) -> np.ndarray:
+        """Keep extrema across the whole window and the endpoints of runs wider than a bucket.
+
+        The budget applies across gaps. Short runs in the same time bucket share its two
+        extrema, while separate runs still have a break in the plotted line.
+        """
+        buckets = constants.graph.MAX_DATA_POINTS // 2
+        edges = np.linspace(ts[0], ts[-1], buckets + 1)
+        starts = np.searchsorted(ts, edges)
+        starts[-1] = len(ts)
+        kept = {0, len(ts) - 1}
+        for a, b in zip(starts, starts[1:]):
+            if a < b:
+                part = values[a:b]
+                lo, hi = int(part.argmin()), int(part.argmax())
+                kept.update((a + lo, b - 1 if lo == hi else a + hi))
+        width = (edges[-1] - edges[0]) / buckets
+        for segment in segments:
+            a, b = segment.start, segment.stop - 1
+            if ts[b] - ts[a] >= width:
+                kept.update((a, b))
+        return np.asarray(sorted(kept))
+
+    @staticmethod
+    def _plot_segmented_line(ax, segments, color, label, linestyle="-"):
+        """Draw disconnected pieces with one Line2D, including markers on lone samples."""
+        plot_x, plot_y, singletons = [], [], []
+        for xs, ys in segments:
+            if plot_x:
+                plot_x.append(np.nan)
+                plot_y.append(np.nan)
             # A lone sample is a point, not a zero-length (invisible) line.
-            marker = "o" if len(dts) == 1 else None
-            line, = ax.plot(dts, ys, color=color, linestyle=linestyle, linewidth=1.5, zorder=10,
-                            label=label, marker=marker, markersize=2)
-            self._set_measured(line, dts, values[seg])   # the hover reads samples, not the smoothing
-            first = first or line
-        return first
+            if len(xs) == 1:
+                singletons.append(len(plot_x))
+            plot_x.extend(xs)
+            plot_y.extend(ys)
+        line, = ax.plot(plot_x, plot_y, color=color, linestyle=linestyle, linewidth=1.5, zorder=10,
+                        label=label, marker="o" if singletons else None,
+                        markevery=singletons or None, markersize=2)
+        return line
 
     @staticmethod
     def _rows_as_floats(series) -> np.ndarray:
@@ -1140,7 +1214,8 @@ class GraphRenderer(QObject):
         def silence(a: float, b: float, left_point: bool, right_point: bool) -> None:
             tail = a if left_point else None          # time of the last sample drawn in `cur`
             first = max(0, bisect.bisect_right(starts, a) - 1)
-            for s, e in spans[first:]:
+            for i in range(first, len(spans)):
+                s, e = spans[i]
                 if s >= b:
                     break
                 lo, hi = max(s, a), min(e, b)
@@ -1180,8 +1255,8 @@ class GraphRenderer(QObject):
 
         ``_net_segments`` decides where the line breaks (unmeasured time) and where a silence is drawn
         as zero (measured idle); nothing is bridged any more. One segment keeps the live fast path
-        (artists reused between refreshes); several are drawn fresh, each with its own fill. Every
-        line carries the samples it was drawn from (``_set_measured``) for the hover. Returns the
+        (artists reused between refreshes). Long histories with many separate runs share a line
+        and a clipped fill per direction. Each line carries its samples for the hover. Returns the
         plotted (interpolated) arrays, which scale the axis."""
         if len(plot_datetimes) == 0:
             return plot_datetimes, upload_mbps, download_mbps
@@ -1219,6 +1294,10 @@ class GraphRenderer(QObject):
                 self._format_axes()
 
             self.line_download = None # Sentinel
+
+            if len(segments) > RendererConstants.MAX_INDIVIDUAL_GRADIENT_SEGMENTS:
+                plots = [dense(*segment) for segment in segments]
+                return self._plot_many_network_segments(segments, plots, color_up, color_down)
 
             for seg_ts, seg_up, seg_down in segments:
                 dts, d_ts, d_up, d_down = dense(seg_ts, seg_up, seg_down)
@@ -1285,6 +1364,28 @@ class GraphRenderer(QObject):
 
         # Return the INTERPOLATED data: it is what the axis must fit (the hover reads the samples).
         return np.array(final_ts), np.array(final_up), np.array(final_down)
+
+    def _plot_many_network_segments(self, measured, plotted, color_up, color_down):
+        dates, dense_dates, up, down = zip(*plotted)
+        _, raw_up, raw_down = zip(*measured)
+        xs = [date2num(np.asarray(d, dtype="datetime64[us]")) for d in dense_dates]
+        measured_x = date2num(np.concatenate(dates).astype("datetime64[us]"))
+        for ax, ys, samples, color, label, prefix in (
+            (self.ax_download, down, raw_down, color_down, self.i18n.DOWNLOAD_LABEL, "download"),
+            (self.ax_upload, up, raw_up, color_up, self.i18n.UPLOAD_LABEL, "upload"),
+        ):
+            pairs = list(zip(xs, ys))
+            line = self._plot_segmented_line(ax, pairs, color, label)
+            self._set_measured(line, measured_x, np.concatenate(samples))
+            paths = [self._fill_path(x, y) for x, y in pairs if len(x) > 1 and np.any(y > 0)]
+            if paths:
+                # A single gradient with one closed clip polygon per run leaves the gaps clear.
+                path = Path.make_compound_path(*paths)
+                xmin, xmax = path.vertices[:, 0].min(), path.vertices[:, 0].max()
+                xmax = max(xmax, xmin + RendererConstants.EXTENT_EPSILON)
+                ymax = path.vertices[:, 1].max() * RendererConstants.Y_AXIS_PADDING_FACTOR
+                self._draw_gradient_image(ax, path, [xmin, xmax, 0, ymax], color, prefix, reuse=False)
+        return np.concatenate(dense_dates), np.concatenate(up), np.concatenate(down)
 
     def _process_plot_segment(self, ts_dates, upload_data, download_data, enable_spline: bool = True):
         """
