@@ -1,7 +1,7 @@
 """
 Constants related to network speeds, units, and interfaces.
 """
-from typing import Dict, Final, Set, List
+from typing import Dict, Final, Set, List, Tuple
 
 class UnitConstants:
     """Constants for unit conversions and i18n keys for labels."""
@@ -396,6 +396,32 @@ class ConnectionAlertConstants:
     CARD_MAX_IDLE_S: Final[int] = 120
 
 
+class ConnectionHistoryConstants:
+    """The connection history sheet (2.3 C5, core/connection_history.py, views/monitor/
+    connection_history_sheet.py). The drop rule is NOT here: every drop comes from
+    summaries.monitor_outages over the persisted loss series - the Overview's own call."""
+    # The sheet's ranges (constants.data.history_period keys - the same windows the Overview's
+    # timeline uses, so a range both show reads the same drops) and the one it opens on.
+    RANGES: Final[Tuple[str, ...]] = ("TIMELINE_24_HOURS", "TIMELINE_WEEK", "TIMELINE_MONTH", "TIMELINE_ALL")
+    DEFAULT_RANGE: Final[str] = "TIMELINE_WEEK"
+    # The latency / loss graph is read in about this many bins across the range (never finer than one
+    # probe cycle): enough for a sheet-wide chart, few enough to read a month in well under a second.
+    GRAPH_BINS: Final[int] = 360
+    # A notification's outage id (its start, epoch s) selects the list row it falls in, or the nearest
+    # one starting within this many seconds of it (the persisted run can start a cycle or two apart).
+    ENTRY_MATCH_SEC: Final[float] = 60.0
+    # An outage the live state still holds is "ongoing" when its last stored row is at most this old:
+    # rows reach the database on the 10 s persist tick, plus the gap rule's slack.
+    ONGOING_LAG_SEC: Final[float] = 45.0
+    # An adapter down/up pair this close to a wake-up or an app start (or to the sleep / exit before
+    # it) is the adapter re-associating, not a disconnect: within RESUME_QUIET_SEC of the wake plus one
+    # link poll (NetworkSpeedConstants.LINK_STATS_POLL_INTERVAL_SEC) it is collapsed away.
+    ADAPTER_WAKE_POLL_SLACK_SEC: Final[float] = 5.0
+    # "Before {date}, only drops recorded by version 2.2.3 or later are shown" - only when the range
+    # reaches more than this far into the hour tier (a month's range ends a few minutes into it).
+    REACH_NOTE_MIN_SEC: Final[int] = 6 * 3600
+
+
 class UsageOdometerConstants:
     """The data-usage odometer's launch reconciliation (counter snapshot persisted with the total)."""
     # metadata-table key holding the JSON counter snapshot written in the same transaction as the
@@ -473,6 +499,7 @@ class NetworkConstants:
         self.latency = LatencyConstants()
         self.connection = ConnectionStateConstants()
         self.alerts = ConnectionAlertConstants()
+        self.history = ConnectionHistoryConstants()
         self.usage = UsageOdometerConstants()
         self.metrics = MetricsEndpointConstants()
 
