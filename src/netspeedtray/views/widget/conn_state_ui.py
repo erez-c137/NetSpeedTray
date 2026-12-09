@@ -4,9 +4,10 @@ accessible name - all read from the ONE ConnectionState (core/connection_state.p
 widgets, no painting, no I/O, so every kind's wording and gating is testable on its own.
 
 Rules (design-signature §2):
-  * The mark is a SHAPE (renderer constants CONN_MARK_*): a slashed ring for what we measured
-    (disconnected, router lost, internet lost), a warning triangle for Windows' own verdict (no / limited
-    internet). Nothing at all while all is well, while starting, while the router can't be checked, for
+  * The mark is a FORM (renderer constants CONN_MARK_*): SOLID for what we measured (disconnected,
+    router lost, internet lost), HOLLOW for Windows' own verdict (no / limited internet) - a disc / a
+    ring in the upload arrow's cell, or, with no arrow cell ("Hide arrows", a narrow side bar), a rail in
+    the free left margin: a solid bar / a tall "!" (no room there: the dimmed values alone). Nothing at all while all is well, while starting, while the router can't be checked, for
     Windows' join-time "no internet" (Pi-hole / blocked-probe networks read that from the moment they
     join) and while connection checks are off.
   * "Show connection problems on the widget" (show_connection_state) off, or the checks off

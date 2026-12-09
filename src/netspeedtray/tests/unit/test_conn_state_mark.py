@@ -1,18 +1,21 @@
 """
 2.3 C10 - the widget's connection mark, on real pixels through the shared paint path (render_widget).
 
-While the connection is down (or Windows reports no internet) a small vector mark takes the upload
-arrow's cell - a slashed ring for what we measured, a warning triangle for Windows' verdict - and the
-values are drawn in the secondary text colour. The promises checked here:
+While the connection is down (or Windows reports no internet) the widget says so in one grammar, SOLID
+vs HOLLOW: a pip in the upload arrow's cell - a disc for what we measured, a ring for Windows' verdict -
+or, with no arrow cell ("Hide arrows", a side bar too narrow for arrows), a rail in the free left
+margin - a solid bar / a tall "!" (no room: dimming alone). The values are drawn in the secondary text
+colour. The promises checked here:
 
   * it is drawn in every layout that has a speed row (two-row, small taskbar, side by side, split graphs,
     an Auto-Cycle phase, the side taskbar's compact readout) x dark / light / High Contrast x LTR / RTL
     x 100 / 150 %, inside the widget, and never over a text pixel;
   * it costs ZERO width: the content bounds are identical with and without it, in all 17 locales, and
     nothing is painted outside the widget's rect;
-  * the paused cue wins the arrow cell; with "Hide arrows" there is no mark, at any value, and the values
-    are dimmed; High Contrast paints it in WindowText and the values in GrayText;
-  * the slash is the same in RTL (a symbol, not text); the side bar's unit row dims with the values;
+  * the paused cue wins the arrow cell (and the rail); with "Hide arrows" the rail, never a pip, at the
+    same place at any value, and the values are dimmed; High Contrast paints both cues in WindowText and
+    the values in GrayText; one palette (>= 3:1 on every taskbar) for the pip and the rail;
+  * the pip is the same in RTL and round; the side bar's unit row dims with the values;
     the mark's colours follow the taskbar's theme, not the text colour.
 """
 import numpy as np
@@ -78,6 +81,7 @@ def _paint(cfg, layout, small, phase, mark, *, lang="en_US", dpr=1.0, paused=Fal
     r = WidgetRenderer(cfg, I18nStrings(lang))
     if not draw_mark:
         monkeypatch.setattr(WidgetRenderer, "_draw_conn_mark", lambda self, p, box: None)
+        monkeypatch.setattr(WidgetRenderer, "_draw_conn_rail", lambda self, p, box: None)
     img = QImage(round(2 * w * dpr), round(2 * h * dpr), QImage.Format.Format_ARGB32)
     img.setDevicePixelRatio(dpr)
     img.fill(QColor(0, 0, 0, 0))
@@ -223,19 +227,19 @@ def test_high_contrast_mark_in_window_text_values_in_gray_text(q_app, theme):
     assert len(solid) and (solid == [0xA6, 0xA6, 0xA6]).all(), "values not in GrayText (or with opacity)"
 
 
-def test_rtl_slash_is_not_mirrored(q_app, theme):
-    """The ring's slash is a symbol, like the arrows: the same pixels in a right-to-left UI."""
+def test_rtl_pip_is_the_same(q_app, theme):
+    """The pip is a symbol, like the arrows: the same pixels in a right-to-left UI."""
     theme("dark")
     cfg = g._config({})
-    en, r_en, _ = _paint(cfg, "h48", False, "network_only", LOST, lang="en_US")
-    he, r_he, _ = _paint(cfg, "h48", False, "network_only", LOST, lang="he_IL")
-    a, b = _box(r_en.conn_mark_rects[0]), _box(r_he.conn_mark_rects[0])
-    assert a == b
-    x0, y0, x1, y1 = a
-    ink_en = en[y0:y1, x0:x1, 3] > 2      # (the widget's background is alpha 1, for hit-testing)
-    ink_he = he[y0:y1, x0:x1, 3] > 2
-    assert ink_en.any() and np.array_equal(ink_en, ink_he)
-    assert not np.array_equal(ink_en[:, :-1], ink_en[:, :-1][:, ::-1])   # (a slash: not symmetric)
+    for mark in (LOST, WIN):
+        en, r_en, _ = _paint(cfg, "h48", False, "network_only", mark, lang="en_US")
+        he, r_he, _ = _paint(cfg, "h48", False, "network_only", mark, lang="he_IL")
+        a, b = _box(r_en.conn_mark_rects[0]), _box(r_he.conn_mark_rects[0])
+        assert a == b
+        x0, y0, x1, y1 = a
+        ink_en = en[y0:y1, x0:x1, 3] > 2      # (the widget's background is alpha 1, for hit-testing)
+        ink_he = he[y0:y1, x0:x1, 3] > 2
+        assert ink_en.any() and np.array_equal(ink_en, ink_he)
 
 
 def test_the_two_shapes_differ(q_app, theme):
@@ -256,15 +260,143 @@ def test_mark_takes_the_upload_row_and_the_download_arrow_stays(q_app, theme, sw
     assert (rect.center().y() > h / 2) is swap      # the upload row: on top unless swapped
 
 
+NO_ARROW_LAYOUTS = {
+    "two_row": ({}, "h48", False, "network_only"),
+    "small_taskbar": ({}, "h32", True, "network_only"),
+    "side_by_side": (SBS, "h48", False, "network_only"),
+    "split_graphs": (SPLIT, "h48", False, "network_only"),
+    "cycle_download_phase": (dict(SPLIT, widget_display_mode="cycle", monitor_cpu_enabled=True),
+                             "h48", False, "network_download"),
+    "side_bar_compact": ({}, "v48", False, "network_only"),
+}
+# Layouts whose left margin always has room for the rail (the rest may fall back to dimming alone).
+RAIL_ALWAYS = ("two_row", "small_taskbar", "side_by_side", "split_graphs")
+
+
+@pytest.mark.parametrize("dpr", [1.0, 1.5])
+@pytest.mark.parametrize("theme_name", list(THEMES))
+@pytest.mark.parametrize("layout", list(NO_ARROW_LAYOUTS))
+@pytest.mark.parametrize("mark", [LOST, WIN])
+def test_hide_arrows_draws_the_rail_inside_the_widget_off_the_text(q_app, theme, monkeypatch, mark, layout,
+                                                                  theme_name, dpr):
+    """With no arrow cell the pip's stand-in is ONE rail in the free left margin (or, without room,
+    nothing): inside the widget, never over a text pixel, nothing painted outside, the content bounds
+    unchanged."""
+    theme(theme_name)
+    over, kind, small, phase = NO_ARROW_LAYOUTS[layout]
+    cfg = g._config(dict(over, hide_arrows=True))
+    full, r, (w, h) = _paint(cfg, kind, small, phase, mark, dpr=dpr)
+    rects = list(r.conn_mark_rects)
+    assert len(rects) <= 1
+    if layout in RAIL_ALWAYS:
+        assert len(rects) == 1, f"{layout}: no rail"
+    W, H = round(w * dpr), round(h * dpr)
+    if rects:
+        rect = rects[0]
+        x0, y0, x1, y1 = _box(rect, dpr)
+        assert 0 <= x0 and 0 <= y0 and x1 <= W and y1 <= H, f"{layout}: rail outside the widget"
+        assert rect.height() >= 3 * rect.width(), f"{layout}: not a rail"
+        assert (full[y0:y1, x0:x1, 3] > 2).any(), f"{layout}: rail recorded but nothing painted"
+        text, _r, _ = _paint(cfg, kind, small, phase, mark, dpr=dpr, draw_mark=False, monkeypatch=monkeypatch)
+        if not cfg.get("graph_enabled"):
+            assert not (text[y0:y1, x0:x1, 3] > 2).any(), f"{layout}: the rail overlaps text"
+    plain, r0, _ = _paint(cfg, kind, small, phase, None, dpr=dpr)
+    assert r0.conn_mark_rects == []
+    assert r0.get_content_bounds() == r.get_content_bounds()
+    beyond = np.ones(full.shape[:2], dtype=bool)
+    beyond[:H, :W] = False
+    added = (full[..., 3] > 0) & ~(plain[..., 3] > 0)
+    assert not added[beyond].any(), f"{layout}: the rail painted outside the widget"
+
+
+@pytest.mark.parametrize("small", [False, True])
+@pytest.mark.parametrize("mark", [LOST, WIN])
 @pytest.mark.parametrize("up", [0.0, 9.9, 12.3, 888.8])
-def test_hide_arrows_never_draws_a_mark_and_dims_the_values(q_app, theme, up):
-    """With no arrow cell there is no stable place for a mark (in the number area's slack it came and
-    went as the value's digit count changed): never a mark, at any value - the values dim."""
+def test_hide_arrows_rail_holds_still_and_the_values_dim(q_app, theme, up, mark, small):
+    """The rail sits left of the number area - the SAME place at any value (it never moves with the
+    digit count); every other pixel is in the dimmed pen."""
     theme("dark")
     cfg = g._config(dict(hide_arrows=True))
-    arr, r, _ = _paint(cfg, "h48", False, "network_only", LOST, metrics=replace(METRICS, upload_mbps=up))
+    kind = "h32" if small else "h48"
+    arr, r, (w, h) = _paint(cfg, kind, small, "network_only", mark, metrics=replace(METRICS, upload_mbps=up))
+    _a, r0, _ = _paint(cfg, kind, small, "network_only", mark, metrics=replace(METRICS, upload_mbps=0.0))
+    assert len(r.conn_mark_rects) == 1
+    assert r0.conn_mark_rects[0] == r.conn_mark_rects[0], "the rail moved with the value"
+    x0, y0, x1, y1 = _box(r.conn_mark_rects[0])
+    rest = arr.copy()
+    rest[y0:y1, x0:x1] = 0
+    assert rest[..., 3].max() <= round(255 * R.CONN_DIM_ALPHA[0]) + 1
+
+
+@pytest.mark.parametrize("theme_name", list(THEMES))
+def test_the_two_rails_differ_solid_vs_bang(q_app, theme, theme_name):
+    """A solid bar vs a tall "!" - a gap near the bottom tells them apart without colour, in High
+    Contrast too."""
+    theme(theme_name)
+    cfg = g._config(dict(hide_arrows=True))
+    lost, r1, _ = _paint(cfg, "h48", False, "network_only", LOST)
+    win, r2, _ = _paint(cfg, "h48", False, "network_only", WIN)
+    assert r1.conn_mark_rects[0] == r2.conn_mark_rects[0]
+    x0, y0, x1, y1 = _box(r1.conn_mark_rects[0])
+    cx = int(r1.conn_mark_rects[0].center().x())
+    col_lost = lost[y0:y1, cx, 3] > 128
+    col_win = win[y0:y1, cx, 3] > 128
+    assert col_lost[1:-1].all(), "the lost rail is one solid bar"
+    assert not col_win[1:-1].all() and col_win[-2], "the Windows rail is a bar, a gap and a dot"
+
+
+@pytest.mark.parametrize("theme_name", ["dark", "light"])
+@pytest.mark.parametrize("mark", [LOST, WIN])
+def test_rail_is_drawn_in_the_pip_palette(q_app, theme, theme_name, mark):
+    """One palette for both cues: the rail's body is the pip's colour for the taskbar's theme."""
+    theme(theme_name)
+    cfg = g._config(dict(hide_arrows=True))
+    arr, r, _ = _paint(cfg, "h48", False, "network_only", mark)
+    rect = r.conn_mark_rects[0]
+    cx, cy = int(rect.center().x()), int(rect.top() + rect.height() / 3)
+    want = QColor(R.CONN_MARK_COLORS[mark][0 if theme_name == "dark" else 1])
+    assert tuple(arr[cy, cx]) == (want.red(), want.green(), want.blue(), 255)
+
+
+def test_high_contrast_rail_in_window_text(q_app, theme):
+    theme("hc")
+    cfg = g._config(dict(hide_arrows=True))
+    for mark in (LOST, WIN):
+        arr, r, _ = _paint(cfg, "h48", False, "network_only", mark)
+        x0, y0, x1, y1 = _box(r.conn_mark_rects[0])
+        rail = arr[y0:y1, x0:x1]
+        solid = rail[rail[..., 3] == 255][:, :3]
+        assert len(solid) and (solid == [255, 255, 255]).all(), f"{mark}: rail not in WindowText"
+
+
+def test_palette_clears_3_to_1_on_every_taskbar():
+    """The soft rose / warm amber clear 3:1 (non-text graphics) against every dark and light taskbar
+    background - the pip and the rail share them."""
+    dark = ("#000000", "#1C1C1C", "#202020", "#2B2B2B")
+    light = ("#E8E8E8", "#EEEEEE", "#F3F3F3", "#FFFFFF")
+    for mark, (on_dark, on_light) in R.CONN_MARK_COLORS.items():
+        assert min(color_scheme.contrast_ratio(on_dark, b) for b in dark) >= 3.0, mark
+        assert min(color_scheme.contrast_ratio(on_light, b) for b in light) >= 3.0, mark
+
+
+def test_paused_wins_over_the_rail(q_app, theme):
+    theme("dark")
+    cfg = g._config(dict(hide_arrows=True))
+    _arr, r, _ = _paint(cfg, "h48", False, "network_only", LOST, paused=True)
     assert r.conn_mark_rects == []
-    assert arr[..., 3].max() <= round(255 * R.CONN_DIM_ALPHA[0]) + 1
+    _arr, r, _ = _paint(cfg, "h32", True, "network_only", WIN, paused=True)
+    assert r.conn_mark_rects == []
+
+
+def test_no_rail_while_arrows_are_shown(q_app, theme, monkeypatch):
+    """With arrows the pip carries it: the rail is never drawn too."""
+    theme("dark")
+    calls = []
+    monkeypatch.setattr(WidgetRenderer, "_draw_conn_rail", lambda self, p, box: calls.append(box))
+    for layout in ("two_row", "small_taskbar", "side_by_side", "split_graphs"):
+        over, kind, small, phase = LAYOUTS[layout]
+        _paint(g._config(dict(over)), kind, small, phase, LOST)
+    assert calls == []
 
 
 def test_side_bar_unit_row_dims_with_the_values(q_app, theme):
@@ -312,34 +444,30 @@ def test_mark_colours_follow_the_taskbar_theme_not_the_text(q_app, theme, theme_
     assert len(solid) and (solid == [want.red(), want.green(), want.blue()]).all()
 
 
-@pytest.mark.parametrize("s", [9, 11, 13, 15, 19, 29])
-def test_triangle_bar_and_dot_never_fuse(q_app, theme, s):
-    """From 9 px there is a clear pixel between the "!" bar and its dot."""
+@pytest.mark.parametrize("s", [7, 9, 11, 13, 15, 19, 29])
+def test_disc_is_solid_and_ring_is_hollow(q_app, theme, s):
+    """At every pip size: the disc's centre is full ink, the ring's is clear while its edge is inked -
+    so the two read apart by form alone. Both are round: the ink is symmetric about the centre."""
     from PyQt6.QtGui import QImage as _QImage
     theme("dark")
     r = WidgetRenderer(g._config({}), I18nStrings("en_US"))
-    r.conn_mark = WIN
-    img = _QImage(s + 2, s + 2, _QImage.Format.Format_ARGB32)
-    img.fill(QColor(0, 0, 0, 0))
-    p = QPainter(img)
-    try:
-        r._draw_conn_mark(p, QRect(0, 0, s, s))
-    finally:
-        p.end()
-    mid = (s - 1) // 2
-    col = [QColor.fromRgba(img.pixel(mid, y)).alpha() > 0 for y in range(s + 2)]
-    runs = []                                   # (ink?, length), from the bottom row up
-    for on in reversed(col):
-        if runs and runs[-1][0] == on:
-            runs[-1][1] += 1
-        else:
-            runs.append([on, 1])
-    if not runs[0][0]:
-        runs.pop(0)                             # the canvas's spare rows under the box
-    # bottom edge, clear, dot, CLEAR, bar
-    assert [on for on, _n in runs[:5]] == [True, False, True, False, True], runs
-    stroke = 1 + s // R.CONN_MARK_STROKE_STEP_PX
-    assert runs[2][1] <= stroke, f"the dot is fused with the bar: {runs}"
+    out = {}
+    for mark in (LOST, WIN):
+        r.conn_mark = mark
+        img = _QImage(s, s, _QImage.Format.Format_ARGB32)
+        img.fill(QColor(0, 0, 0, 0))
+        p = QPainter(img)
+        try:
+            r._draw_conn_mark(p, QRect(0, 0, s, s))
+        finally:
+            p.end()
+        a = np.array([[QColor.fromRgba(img.pixel(x, y)).alpha() for x in range(s)] for y in range(s)])
+        assert np.abs(a - a[::-1, :]).max() <= 2 and np.abs(a - a[:, ::-1]).max() <= 2, f"{mark} not round"
+        out[mark] = a
+    mid = s // 2
+    assert out[LOST][mid, mid] == 255
+    assert out[WIN][mid, mid] <= 2
+    assert out[WIN][mid].max() >= 200, "the ring has no edge"
 
 
 def test_speed_line_allocates_no_closure_per_paint():
@@ -356,12 +484,19 @@ def test_hardware_only_modes_have_no_row_for_a_mark(q_app, theme):
     assert r.conn_mark_rects == []
 
 
-def test_the_mark_is_drawn_aliased_like_the_hardware_icons(q_app, theme):
-    """Crisp 1 px strokes (the #668 rule): at 100 % every mark pixel is fully on or fully off."""
+def test_pip_is_centred_in_the_arrow_cell(q_app, theme):
+    """The pip's ink is centred in its box (the arrow glyph's ink centre), so it sits where the arrow
+    was, at 100 % and 150 %."""
     theme("dark")
     cfg = g._config({})
-    for mark in (LOST, WIN):
-        arr, r, _ = _paint(cfg, "h48", False, "network_only", mark)
-        x0, y0, x1, y1 = _box(r.conn_mark_rects[0])
-        alpha = arr[y0:y1, x0:x1, 3]
-        assert set(np.unique(alpha)) <= {0, 1, 255}        # 1: the hit-test background
+    for dpr in (1.0, 1.5):
+        for mark in (LOST, WIN):
+            arr, r, _ = _paint(cfg, "h48", False, "network_only", mark, dpr=dpr)
+            rect = r.conn_mark_rects[0]
+            x0, y0, x1, y1 = _box(rect, dpr)
+            a = arr[y0:y1, x0:x1, 3].astype(float)
+            a[a <= 2] = 0
+            ys, xs = np.nonzero(a)
+            cx = x0 + (a.sum(0) * np.arange(a.shape[1])).sum() / a.sum() + 0.5
+            cy = y0 + (a.sum(1) * np.arange(a.shape[0])).sum() / a.sum() + 0.5
+            assert abs(cx - rect.center().x() * dpr) <= 0.75 and abs(cy - rect.center().y() * dpr) <= 0.75

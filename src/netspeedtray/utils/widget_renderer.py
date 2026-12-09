@@ -18,7 +18,7 @@ from netspeedtray.core.widget_state import SpeedDataSnapshot, AggregatedSpeedDat
 from netspeedtray.utils.helpers import (has_dedicated_vram, format_speed, calculate_monotone_cubic_interpolation,
                                         memory_label_width, memory_below_label_width, effective_display_mode,
                                         format_temperature, hw_suffix_reference, temperature_unit, line_spacing_px)
-from PyQt6.QtGui import QPainter, QColor, QFont, QFontMetrics, QPen, QPainterPath, QFontDatabase, QPolygon
+from PyQt6.QtGui import QPainter, QColor, QFont, QFontMetrics, QPen, QPainterPath, QFontDatabase
 from PyQt6.QtCore import Qt, QPoint, QPointF, QRect, QRectF
 from netspeedtray import constants
 from netspeedtray.utils.timer_utils import graph_sample_seconds
@@ -823,11 +823,15 @@ class WidgetRenderer:
                 self._pause_slots: List[QRectF] = []
                 # The connection-state mark of this frame (2.3 C10; renderer CONN_MARK_* or None), set
                 # by widget_paint.render_widget for one frame like held_unit_tiers. While set, the upload
-                # row's arrow cell holds the mark and every value is drawn dimmed. _mark_lone_row: the
-                # readout being drawn has ONE row (an Auto-Cycle phase), which then carries the mark
-                # whichever direction it is. conn_mark_rects: the marks drawn (device coords; tests).
+                # row's arrow cell holds the pip and every value is drawn dimmed. _mark_lone_row: the
+                # readout being drawn has ONE row (an Auto-Cycle phase), which then carries the pip
+                # whichever direction it is. _conn_rows: the union of the number areas of the rows drawn
+                # WITHOUT an arrow cell ("Hide arrows", a side bar too narrow for arrows; device coords) -
+                # where widget_paint puts the margin rail. conn_mark_rects: the pips and rails drawn
+                # (device coords; tests).
                 self.conn_mark: Optional[str] = None
                 self._mark_lone_row = False
+                self._conn_rows = QRectF()
                 self.conn_mark_rects: List[QRectF] = []
                 
                 # Bounding rect for coordinates. _last_text_rect is the LAST segment drawn (the
@@ -1473,15 +1477,19 @@ class WidgetRenderer:
         """Unified helper to draw a single speed line (Arrow + Value + Unit) with stable alignment.
 
         While a connection mark is up (``self.conn_mark``, 2.3 C10) the row's text is drawn in the
-        dimmed pen, and the mark row (the upload row, or the only row) gets the mark in its arrow cell.
-        With "Hide arrows" there is no cell: the values are only dimmed. (A mark in the number area's
-        slack came and went as the value's digit count changed - against the stable reference value
-        there is never room.) Nothing here moves: the cell, the number area and the unit column are the
-        same with or without it."""
+        dimmed pen, and the mark row (the upload row, or the only row) gets the pip in its arrow cell.
+        With "Hide arrows" there is no cell: the row's number area is recorded in ``_conn_rows`` and
+        widget_paint draws the margin rail left of it after the content (a pip in the number area's
+        slack came and went as the value's digit count changed). Nothing here moves: the cell, the
+        number area and the unit column are the same with or without it."""
         dim = bool(self.conn_mark)
         mark_row = dim and (is_upload or self._mark_lone_row)
         if dim:
             text_pen = self._cached_pens['conn_dim']
+            if config.hide_arrows:
+                row = painter.transform().mapRect(
+                    QRectF(number_x, y - self.metrics.ascent(), max(1, number_area_width), self.metrics.height()))
+                self._conn_rows = row if self._conn_rows.isNull() else self._conn_rows.united(row)
         elif config.color_coding:
             # Color coding - band by the canonical speed (see _speed_band), never the
             # on-screen number, so banding is correct in every display unit.
@@ -1528,9 +1536,9 @@ class WidgetRenderer:
     # --- Connection-state mark (2.3 C10) ------------------------------------------------------------
 
     def _conn_mark_size(self) -> int:
-        """The mark's side in logical px: about the arrow glyph's height (the arrow font's ascent x
-        CONN_MARK_HEIGHT_RATIO), at least CONN_MARK_MIN_PX, and odd - so the triangle's apex and the
-        ring's centre fall on a whole pixel and the 1 px strokes stay crisp."""
+        """The pip's box side in logical px: about the arrow glyph's height (the arrow font's ascent x
+        CONN_MARK_HEIGHT_RATIO), at least CONN_MARK_MIN_PX, and odd - so its centre falls on a whole
+        pixel's centre."""
         r = constants.renderer
         s = max(r.CONN_MARK_MIN_PX, int(round(self.arrow_metrics.ascent() * r.CONN_MARK_HEIGHT_RATIO)))
         return s if s % 2 else s - 1
@@ -1563,39 +1571,56 @@ class WidgetRenderer:
         return QRect(left, top, s, s)
 
     def _draw_conn_mark(self, painter: QPainter, box: QRect) -> None:
-        """Draw this frame's mark in ``box``: CONN_MARK_LOST - a ring with a slash (never mirrored: it is
-        a symbol, like the arrows, not text); CONN_MARK_WINDOWS - a warning triangle with a bar and a dot. Vector paths in
-        whole pixels, aliased like the hardware icons (_draw_icon), so the 1 px strokes stay crisp."""
+        """Draw this frame's pip, centred in ``box``: CONN_MARK_LOST - a solid disc (we measured it);
+        CONN_MARK_WINDOWS - a hollow ring (Windows' second-hand verdict). Round, so the same in a
+        right-to-left UI. Antialiased: a 6 px circle drawn aliased is a jagged plus sign."""
+        r = constants.renderer
         shape = self.conn_mark
-        pen = QPen(self._cached_pens.get('conn_' + str(shape), self._cached_pens['default']))
+        color = QColor(self._cached_pens.get('conn_' + str(shape), self._cached_pens['default']).color())
         s = box.width()
-        stroke = 1 + s // constants.renderer.CONN_MARK_STROKE_STEP_PX
-        pen.setWidth(stroke)
-        pen.setCapStyle(Qt.PenCapStyle.SquareCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
+        # Odd, like the box: centred on a pixel's centre, its edge then falls on whole pixels - crisp.
+        d = max(r.CONN_PIP_MIN_PX, round(s * r.CONN_PIP_RATIO))
+        d = min(s, d if d % 2 else d - 1 if d - 1 >= r.CONN_PIP_MIN_PX else d + 1)
+        cx, cy = box.left() + s / 2.0, box.top() + s / 2.0
         painter.save()
         try:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-            painter.setPen(pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            left, top = box.left(), box.top()
-            last = s - 1                       # the box's last pixel row / column
-            mid = last // 2                    # s is odd: the exact centre pixel
-            if shape == constants.renderer.CONN_MARK_LOST:
-                painter.drawEllipse(QRect(left, top, last, last))
-                d = int(mid * 0.70710678)   # floor: the slash meets the ring corner-to-corner, no 2x2 blob
-                painter.drawLine(left + mid - d, top + mid - d, left + mid + d, top + mid + d)
-            elif shape == constants.renderer.CONN_MARK_WINDOWS:
-                painter.drawPolygon(QPolygon([QPoint(left + mid, top), QPoint(left + last, top + last),
-                                              QPoint(left, top + last)]))
-                bar_top = top + max(stroke + 1, int(round(s * 0.36)))
-                dot = top + last - stroke - 1
-                # From 9 px a clear pixel between the bar and the dot (they fused into one stroke); a
-                # thicker stroke spreads both, so the gap grows with it.
-                bar_bottom = dot - stroke - (1 if s >= 9 else 0)
-                if bar_bottom >= bar_top:
-                    painter.drawLine(left + mid, bar_top, left + mid, bar_bottom)
-                painter.drawPoint(left + mid, dot)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            if shape == r.CONN_MARK_WINDOWS:
+                w = max(r.CONN_RING_STROKE_MIN_PX, d * r.CONN_RING_STROKE_RATIO)
+                pen = QPen(color)
+                pen.setWidthF(w)
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                rr = (d - w) / 2.0
+                painter.drawEllipse(QPointF(cx, cy), rr, rr)
+            else:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(color)
+                painter.drawEllipse(QPointF(cx, cy), d / 2.0, d / 2.0)
+        finally:
+            painter.restore()
+        self.conn_mark_rects.append(painter.transform().mapRect(QRectF(box)))
+
+    def _draw_conn_rail(self, painter: QPainter, box: QRectF) -> None:
+        """The pip's stand-in when the rows have no arrow cell ("Hide arrows", a side bar too narrow for
+        arrows): a vertical rail filling ``box`` in the free left margin (widget_paint._conn_rail_rect).
+        CONN_MARK_LOST - one solid bar (we measured it); CONN_MARK_WINDOWS - a tall "!" (a bar, a clear
+        gap one rail-width tall, a square dot: Windows' verdict). Same colours as the pip; High Contrast
+        draws it in WindowText."""
+        shape = self.conn_mark
+        color = QColor(self._cached_pens.get('conn_' + str(shape), self._cached_pens['default']).color())
+        w = box.width()
+        rad = w / 2.0
+        painter.save()
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(color)
+            if shape == constants.renderer.CONN_MARK_WINDOWS:
+                painter.drawRoundedRect(QRectF(box.left(), box.top(), w, box.height() - 2 * w), rad, rad)
+                painter.drawRoundedRect(QRectF(box.left(), box.bottom() - w, w, w), rad, rad)
+            else:
+                painter.drawRoundedRect(box, rad, rad)
         finally:
             painter.restore()
         self.conn_mark_rects.append(painter.transform().mapRect(QRectF(box)))
@@ -2369,6 +2394,7 @@ class WidgetRenderer:
         self._content_bounds = QRect()
         self._pause_slots = []
         self.conn_mark_rects = []
+        self._conn_rows = QRectF()
 
     def _extend_content_bounds(self, rect: QRect) -> None:
         """Grow _content_bounds to include ``rect`` (each drawn segment)."""
