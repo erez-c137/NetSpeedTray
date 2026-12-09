@@ -14,7 +14,7 @@ Graph-free + matplotlib-free.
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QPainter, QColor
@@ -38,6 +38,16 @@ def _is_active(row: Dict[str, Any]) -> bool:
 
 def _row_key(row: Dict[str, Any]) -> str:
     return str(row.get("identity_key", row.get("display_name", "")))
+
+
+def _sync_row_order(layout: QVBoxLayout, rows: Sequence[QWidget]) -> None:
+    """Insert new rows and move rows out of order, leaving the trailing stretch in place."""
+    for index, row in enumerate(rows):
+        item = layout.itemAt(index)
+        if item is not None and item.widget() is row:
+            continue
+        layout.removeWidget(row)
+        layout.insertWidget(index, row)
 
 
 class _ActivityBar(QWidget):
@@ -136,22 +146,24 @@ class AppRow(QFrame):
             self._selected = on
             self._apply_row_style()
 
-    def _apply_row_style(self) -> None:
+    def _apply_row_style(self, colors: Optional[dict] = None) -> None:
         # Selected row gets a subtle fill + a left accent stripe; hover gives a lighter fill so the
         # whole list reads as clickable. Re-resolved on each call so a theme switch is picked up.
-        c = su.semantic_colors()
+        c = su.semantic_colors() if colors is None else colors
         if self._selected:
-            self.setStyleSheet(
+            sheet = (
                 f"#appRow {{ background: {c['subtle_fill']}; border-radius: {tokens.RADIUS_CONTROL}px;"
                 f" border-left: 2px solid {c['accent']}; }}")
         else:
-            self.setStyleSheet(
+            sheet = (
                 f"#appRow {{ background: transparent; border-radius: {tokens.RADIUS_CONTROL}px;"
                 f" border-left: 2px solid transparent; }}"
                 f" #appRow:hover {{ background: {c['subtle_fill']}; }}"
                 f" #appRow:focus {{ background: {c['subtle_fill']}; border-left: 2px solid {c['accent']}; }}")
+        if sheet != self.styleSheet():
+            self.setStyleSheet(sheet)
 
-    def update_row(self, row: Dict[str, Any], max_conn: int) -> None:
+    def update_row(self, row: Dict[str, Any], max_conn: int, *, colors: Optional[dict] = None) -> None:
         self._key = str(row.get("identity_key", row.get("display_name", "")))
         name = str(row.get("display_name", "-"))
         conn = int(row.get("conn_count", 0))
@@ -166,23 +178,25 @@ class AppRow(QFrame):
 
         # Dim idle apps so the eye lands on what's actually talking. Re-resolve colors each tick so
         # a mid-session light/dark switch is picked up (the bar already re-reads per paint).
-        c = su.semantic_colors()
+        c = su.semantic_colors() if colors is None else colors
         name_color = c["text_primary"] if active else c["text_secondary"]
-        self._name.setStyleSheet(f"color: {name_color}; background: transparent;")
+        sheet = f"color: {name_color}; background: transparent;"
+        self._apply_row_style(c)
+        if sheet != self._name.styleSheet():
+            self._name.setStyleSheet(sheet)
         # After the sheet: a process name the UI face lacks (微信.exe) gets its own face, measured in it.
         su.set_elided_text_in_face(self._name, name, _NAME_W)
         self._bar.set_value(frac, active)
         self._count.setText(str(conn))
-        self._apply_row_style()   # keep selection/hover styling fresh across theme changes
         # Qt does NOT expose a tooltip to screen readers, so also set the accessible name from the same
         # content - otherwise an assistive reader announces a blank frame for the tab's primary control.
         template = self._tr("APP_ROW_TOOLTIP", "{name} - {conn} connections, {active} active, {hosts} hosts")
         summary = template.format(name=name, conn=conn, active=est, hosts=hosts)
-        # The process name in its own face, the sentence in the UI face (a Hebrew / Bengali sentence
-        # around 微信.exe has no one face).
-        self.setToolTip(su.tooltip_with_text_in_face(template, "name", name=name, conn=conn, active=est,
-                                                     hosts=hosts))
-        self.setAccessibleName(summary)
+        if summary != self.accessibleName():
+            # The process name in its own face, the sentence in the UI face.
+            self.setToolTip(su.tooltip_with_text_in_face(template, "name", name=name, conn=conn, active=est,
+                                                         hosts=hosts))
+            self.setAccessibleName(summary)
 
     def _tr(self, key: str, default: str) -> str:
         from netspeedtray.utils.helpers import tr
@@ -264,6 +278,7 @@ class AppBarList(QWidget):
                                                str(r.get("display_name", "")).casefold()))
         seen = set()
         ordered: List[AppRow] = []
+        colors = su.semantic_colors() if rows else None
         for r in rows:
             key = _row_key(r)
             seen.add(key)
@@ -272,19 +287,14 @@ class AppBarList(QWidget):
                 w = AppRow(self._i18n)
                 w.clicked.connect(self._on_row_clicked)
                 self._rows[key] = w
-            w.update_row(r, max_conn)
+            w.update_row(r, max_conn, colors=colors)
             w.set_selected(key == sel)
             ordered.append(w)
-        # Relayout: detach only the row widgets (keep the single trailing stretch), prune gone rows
-        # (an EMPTY payload prunes them all - no stale last-seen apps linger), re-insert before the
-        # stretch so no QSpacerItem is leaked per tick.
-        for i in reversed(range(self._list_layout.count())):
-            if self._list_layout.itemAt(i).widget() is not None:
-                self._list_layout.takeAt(i)
         for key in [k for k in self._rows if k not in seen]:
-            self._rows.pop(key).deleteLater()
-        for j, w in enumerate(ordered):
-            self._list_layout.insertWidget(j, w)
+            row = self._rows.pop(key)
+            self._list_layout.removeWidget(row)
+            row.deleteLater()
+        _sync_row_order(self._list_layout, ordered)
         self._summary.setText(self._summary_text(payload, rows) if rows else self._empty_text(payload))
         # One-shot after a fresh click: bring the now-pinned selected row into view (without yanking
         # the scroll back every 2 s tick if the user has since scrolled away to browse other apps).

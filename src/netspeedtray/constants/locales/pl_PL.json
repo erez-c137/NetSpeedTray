@@ -718,5 +718,21 @@
     "CONN_STATE_WINDOWS_LIMITED_DETAIL": "Ta sieć może wymagać zalogowania - Windows zwykle otwiera stronę logowania. NetSpeedTray nic w tym celu nie wysyła.",
     "CONN_STATE_SINCE": "od {time}",
     "CONN_STATE_TEACH": "Kliknij dwukrotnie, aby zobaczyć historię połączenia",
-    "CONN_STATE_WIDGET_LABEL": "Pokazuj problemy z połączeniem na widżecie"
+    "CONN_STATE_WIDGET_LABEL": "Pokazuj problemy z połączeniem na widżecie",
+    "CONN_ALERTS_LABEL": "Powiadamiaj, gdy połączenie zostanie przerwane",
+    "CONN_ALERTS_DESC": "Powiadomienie, gdy połączenie nie działa od minuty, i gdy wróci. Nic nie opuszcza Twojego komputera.",
+    "ALERT_ROUTER_LOST_TITLE": "Utracono kontakt z routerem",
+    "ALERT_ROUTER_LOST_BODY": "Brak odpowiedzi od około {duration}. Twoje Wi-Fi lub sieć lokalna mogą nie działać.",
+    "ALERT_INTERNET_LOST_TITLE": "Brak dostępu do internetu",
+    "ALERT_INTERNET_LOST_BODY": "Router odpowiada, ale {host} nie odpowiada od około {duration}.",
+    "ALERT_INTERNET_LOST_BODY_NO_ROUTER": "{host} nie odpowiada od około {duration}.",
+    "ALERT_WINDOWS_TITLE": "Windows zgłasza brak internetu",
+    "ALERT_WINDOWS_BODY": "Router odpowiada, ale własne sprawdzanie Windows zawodzi od około {duration}.",
+    "ALERT_WINDOWS_BODY_NO_ROUTER": "Własne sprawdzanie Windows zawodzi od około {duration}.",
+    "ALERT_BACK_TITLE": "Znów online",
+    "ALERT_BACK_BODY": "Twoje połączenie nie działało przez około {duration}.",
+    "ALERT_BACK_BODY_NO_DURATION": "Połączenie wróciło.",
+    "ALERT_REPEATED_TITLE": "Połączenie ciągle się zrywa",
+    "ALERT_REPEATED_BODY": "Przerwy w ostatniej godzinie: {count}. Brak kolejnych powiadomień do {time} - każda przerwa nadal jest w historii.",
+    "ALERT_ACTION_HISTORY": "Pokaż historię"
 }

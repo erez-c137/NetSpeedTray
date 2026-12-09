@@ -243,6 +243,36 @@ Start menu, taskbar or desktop shortcut, or an exe double-clicked in Explorer - 
 a Startup-folder shortcut), the updater's relaunch, and any other start (Task Scheduler, a script) never
 open it.
 
+## Drop notifications
+
+Since 2.3 NetSpeedTray shows a notification when the connection has been down for a minute, and again
+when it is back (one entry per outage, replaced in place). It is **on by default** and adds **no network
+traffic**: it reads the latency check's results and, while the internet check is off, Windows' own
+connectivity verdict. It never notifies for an adapter disconnect (cable out, Wi-Fi off), within 90 s
+of start, a wake from sleep or a network switch, or more than 3 times an hour.
+
+- **Installed builds** use Windows toasts. Setup registers the toast identity
+  `HKLM\Software\Classes\AppUserModelId\NetSpeedTray.NetSpeedTray` (display name and icon) and the
+  `netspeedtray:` URL protocol under `HKLM\Software\Classes\netspeedtray`, which a click on a toast
+  uses to open the connection history (only `netspeedtray:open` / `netspeedtray:history` with an
+  outage number are accepted). Uninstall removes both keys. Windows' own rules apply: Do not disturb,
+  Focus, fullscreen and per-app notification settings, and its notification history / lock-screen
+  settings.
+- **The portable build** never uses the toast API (it has no registered identity); it shows a small card
+  beside the widget, not while the session is locked or idle, a fullscreen app runs or Do not disturb
+  is on. A card that cannot be shown is dropped, not queued; the drop is still in the history.
+- **Remote Desktop:** the notifications describe the connection of the PC NetSpeedTray runs on, and
+  appear in that session.
+- **Turning them off for everyone** (kiosks, shared PCs where a toast on the lock screen is unwanted):
+  set `HKLM\SOFTWARE\Policies\NetSpeedTray DisableConnectionAlerts` (a DWORD; any nonzero value turns
+  them off; the same value under `HKCU\SOFTWARE\Policies\NetSpeedTray` is honored too, OR-ed). The
+  Settings switch is then grayed "Managed by your organization". Read before every notification, so it
+  applies without a restart. Per user without a policy: pre-seed `"connection_alerts_enabled": false`.
+
+  ```
+  reg add "HKLM\SOFTWARE\Policies\NetSpeedTray" /v DisableConnectionAlerts /t REG_DWORD /d 1 /f
+  ```
+
 ## Network activity
 
 | What | Destination | When | Default | Turn off |

@@ -718,5 +718,21 @@
     "CONN_STATE_WINDOWS_LIMITED_DETAIL": "Dit netwerk vraagt misschien om aan te melden - Windows opent meestal de aanmeldpagina. NetSpeedTray verstuurt hiervoor niets.",
     "CONN_STATE_SINCE": "sinds {time}",
     "CONN_STATE_TEACH": "Dubbelklik voor je verbindingsgeschiedenis",
-    "CONN_STATE_WIDGET_LABEL": "Verbindingsproblemen op de widget tonen"
+    "CONN_STATE_WIDGET_LABEL": "Verbindingsproblemen op de widget tonen",
+    "CONN_ALERTS_LABEL": "Laat het weten als de verbinding wegvalt",
+    "CONN_ALERTS_DESC": "Een melding als je verbinding een minuut weg is, en als die terug is. Er verlaat niets je pc.",
+    "ALERT_ROUTER_LOST_TITLE": "Contact met je router verloren",
+    "ALERT_ROUTER_LOST_BODY": "Al ongeveer {duration} geen antwoord. Je wifi of lokale netwerk ligt misschien plat.",
+    "ALERT_INTERNET_LOST_TITLE": "Internet niet bereikbaar",
+    "ALERT_INTERNET_LOST_BODY": "Je router antwoordt, maar {host} antwoordt al ongeveer {duration} niet.",
+    "ALERT_INTERNET_LOST_BODY_NO_ROUTER": "{host} antwoordt al ongeveer {duration} niet.",
+    "ALERT_WINDOWS_TITLE": "Windows meldt geen internet",
+    "ALERT_WINDOWS_BODY": "Je router antwoordt, maar de eigen controle van Windows mislukt al ongeveer {duration}.",
+    "ALERT_WINDOWS_BODY_NO_ROUTER": "De eigen controle van Windows mislukt al ongeveer {duration}.",
+    "ALERT_BACK_TITLE": "Weer online",
+    "ALERT_BACK_BODY": "Je verbinding was ongeveer {duration} weg.",
+    "ALERT_BACK_BODY_NO_DURATION": "Je verbinding is terug.",
+    "ALERT_REPEATED_TITLE": "Je verbinding valt steeds weg",
+    "ALERT_REPEATED_BODY": "{count} keer weggevallen in het afgelopen uur. Geen meldingen meer tot {time} - elke onderbreking staat nog in de geschiedenis.",
+    "ALERT_ACTION_HISTORY": "Geschiedenis tonen"
 }

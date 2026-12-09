@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
 from netspeedtray.utils import styles as su
 from netspeedtray.constants.styles import styles as tokens
 from netspeedtray.utils.helpers import format_data_size, format_decimal
-from netspeedtray.views.monitor.network.app_list import _ActivityBar
+from netspeedtray.views.monitor.network.app_list import _ActivityBar, _sync_row_order
 
 _NAME_W = 168
 _CPU_W = 50
@@ -70,19 +70,22 @@ class HardwareRow(QFrame):
         lbl.setStyleSheet(f"color: {c['text_secondary']}; background: transparent;")
         return lbl
 
-    def update_row(self, row: Dict[str, Any], max_cpu: float, gpu_available: bool) -> None:
+    def update_row(self, row: Dict[str, Any], max_cpu: float, gpu_available: bool,
+                   *, colors: Optional[dict] = None) -> None:
         name = str(row.get("display_name", "-"))
         cpu = float(row.get("cpu_pct", 0.0))
         rss = int(row.get("rss_bytes", 0))
         gpu = float(row.get("gpu_pct", 0.0))
         busy = _is_busy(row)
 
-        c = su.semantic_colors()
+        c = su.semantic_colors() if colors is None else colors
         text = c["text_primary"] if busy else c["text_secondary"]
         # Emphasise/recede the WHOLE row together (name + numbers), not just the name, so a busy row
         # doesn't read as half-disabled. Re-resolved each tick -> picks up a theme switch.
-        for lbl in (self._name, self._cpu, self._ram, self._gpu):
-            lbl.setStyleSheet(f"color: {text}; background: transparent;")
+        sheet = f"color: {text}; background: transparent;"
+        if sheet != self._name.styleSheet():
+            for lbl in (self._name, self._cpu, self._ram, self._gpu):
+                lbl.setStyleSheet(sheet)
         # After the sheets: a process name the UI face lacks gets its own face, measured in it.
         su.set_elided_text_in_face(self._name, name, _NAME_W)
 
@@ -97,8 +100,9 @@ class HardwareRow(QFrame):
         self._gpu.setText(f"{gpu:.0f}%" if (gpu_available and gpu >= _GPU_SHOW_MIN) else "-")
 
         summary = f"{name} - CPU {cpu:.0f}% · RAM {rv_s} {ru} · GPU {gpu:.0f}%"
-        self.setToolTip(su.tooltip_in_face(summary))
-        self.setAccessibleName(summary)   # tooltips aren't exposed to screen readers; accessible name is
+        if summary != self.accessibleName():
+            self.setToolTip(su.tooltip_in_face(summary))
+            self.setAccessibleName(summary)   # tooltips aren't exposed to screen readers
 
 
 class HardwareBarList(QWidget):
@@ -158,6 +162,7 @@ class HardwareBarList(QWidget):
             return
         gpu_available = bool(payload.get("gpu_available", False))
         max_cpu = max((float(r.get("cpu_pct", 0.0)) for r in rows), default=0.0)
+        colors = su.semantic_colors()
 
         # Freeze the row ORDER while the pointer is over the list - CPU% is volatile, and a busiest-
         # first re-sort every 2s would slide the row you're reading out from under the cursor. Values
@@ -166,7 +171,7 @@ class HardwareBarList(QWidget):
             for r in rows:
                 w = self._rows.get(str(r.get("identity_key", r.get("display_name", ""))))
                 if w is not None:
-                    w.update_row(r, max_cpu, gpu_available)
+                    w.update_row(r, max_cpu, gpu_available, colors=colors)
             self._summary.setText(self._summary_text(payload))
             return
 
@@ -179,15 +184,13 @@ class HardwareBarList(QWidget):
             if w is None:
                 w = HardwareRow(self._i18n)
                 self._rows[key] = w
-            w.update_row(r, max_cpu, gpu_available)
+            w.update_row(r, max_cpu, gpu_available, colors=colors)
             ordered.append(w)
-        for i in reversed(range(self._list_layout.count())):
-            if self._list_layout.itemAt(i).widget() is not None:
-                self._list_layout.takeAt(i)
         for key in [k for k in self._rows if k not in seen]:
-            self._rows.pop(key).deleteLater()
-        for j, w in enumerate(ordered):
-            self._list_layout.insertWidget(j, w)
+            row = self._rows.pop(key)
+            self._list_layout.removeWidget(row)
+            row.deleteLater()
+        _sync_row_order(self._list_layout, ordered)
         self._summary.setText(self._summary_text(payload))
 
     def set_unavailable(self, reason: str) -> None:

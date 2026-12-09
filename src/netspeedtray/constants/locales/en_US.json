@@ -718,5 +718,21 @@
     "CONN_STATE_WINDOWS_LIMITED_DETAIL": "This network may need you to sign in - Windows usually opens the sign-in page. NetSpeedTray sends nothing for this.",
     "CONN_STATE_SINCE": "since {time}",
     "CONN_STATE_TEACH": "Double-click for your connection history",
-    "CONN_STATE_WIDGET_LABEL": "Show connection problems on the widget"
+    "CONN_STATE_WIDGET_LABEL": "Show connection problems on the widget",
+    "CONN_ALERTS_LABEL": "Tell me when the connection drops",
+    "CONN_ALERTS_DESC": "A notification when your connection has been down for a minute, and when it's back. Nothing leaves your PC.",
+    "ALERT_ROUTER_LOST_TITLE": "Lost contact with your router",
+    "ALERT_ROUTER_LOST_BODY": "No reply for about {duration}. Your Wi-Fi or local network may be down.",
+    "ALERT_INTERNET_LOST_TITLE": "Can't reach the internet",
+    "ALERT_INTERNET_LOST_BODY": "Your router answers, but {host} hasn't answered for about {duration}.",
+    "ALERT_INTERNET_LOST_BODY_NO_ROUTER": "{host} hasn't answered for about {duration}.",
+    "ALERT_WINDOWS_TITLE": "Windows reports no internet",
+    "ALERT_WINDOWS_BODY": "Your router answers, but Windows' own check has failed for about {duration}.",
+    "ALERT_WINDOWS_BODY_NO_ROUTER": "Windows' own check has failed for about {duration}.",
+    "ALERT_BACK_TITLE": "Back online",
+    "ALERT_BACK_BODY": "Your connection was down for about {duration}.",
+    "ALERT_BACK_BODY_NO_DURATION": "Your connection is back.",
+    "ALERT_REPEATED_TITLE": "Your connection keeps dropping",
+    "ALERT_REPEATED_BODY": "{count} drops in the last hour. No more alerts until {time} - every drop is still in the history.",
+    "ALERT_ACTION_HISTORY": "Show history"
 }

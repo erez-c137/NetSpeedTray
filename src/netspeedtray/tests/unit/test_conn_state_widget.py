@@ -77,7 +77,7 @@ def test_hover_row_wording_per_kind(kind):
     row = ui.hover_row(_st(kind), ON, EN, now=NOW)
     assert row.text == EXPECTED_LABEL[kind]
     assert row.problem is (kind in ui.PROBLEM_KINDS)
-    assert row.since == ("since 14:02" if row.problem else None)
+    assert row.since == ("since 2:02 PM" if row.problem else None)
     assert row.detail == {ConnKind.WINDOWS_NO_INTERNET: DETAIL_NO_ROUTER,
                           ConnKind.WINDOWS_LIMITED: DETAIL_LIMITED}.get(kind)
     assert row.offer is False and row.teach is False
@@ -92,7 +92,7 @@ def test_ok_names_what_was_measured():
 def test_an_older_start_names_its_day():
     row = ui.hover_row(_st(ConnKind.ROUTER_LOST, since_ts=datetime(2026, 12, 7, 23, 50).timestamp()),
                        ON, EN, now=NOW)
-    assert row.since == "since 12/7 23:50"
+    assert row.since == "since 12/7 11:50 PM"
 
 
 def test_hebrew_time_is_embedded_left_to_right():

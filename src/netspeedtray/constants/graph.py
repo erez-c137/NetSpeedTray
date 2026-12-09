@@ -16,6 +16,8 @@ class GraphConstants:
     
     # --- Timers and Performance ---
     REALTIME_UPDATE_INTERVAL_MS: Final[int] = 1000
+    MINUTE_HISTORY_UPDATE_INTERVAL_MS: Final[int] = 5000
+    LONG_HISTORY_UPDATE_INTERVAL_MS: Final[int] = 30000
     GRAPH_UPDATE_THROTTLE_MS: Final[int] = 200
     MAX_DATA_POINTS: Final[int] = 500
     STATS_UPDATE_INTERVAL: Final[float] = 1.0

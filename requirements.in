@@ -28,6 +28,10 @@ winrt-runtime==3.2.1 ; sys_platform == "win32"
 winrt-Windows.Foundation==3.2.1 ; sys_platform == "win32"
 winrt-Windows.Foundation.Collections==3.2.1 ; sys_platform == "win32"
 winrt-Windows.Networking.Connectivity==3.2.1 ; sys_platform == "win32"
+# Drop / restore notifications (2.3 C1a): native toasts. Same 3.2.1 line as the pins above (the 4.x
+# bump is E3, out of 2.3). MIT, pywinrt.
+winrt-Windows.Data.Xml.Dom==3.2.1 ; sys_platform == "win32"
+winrt-Windows.UI.Notifications==3.2.1 ; sys_platform == "win32"
 
 # C8 (2.3): GPU utilization / temperature / power as the GPU maker reports it (#638). Both pure Python,
 # imported lazily and only with that maker's GPU present; they load the driver's own signed DLLs.

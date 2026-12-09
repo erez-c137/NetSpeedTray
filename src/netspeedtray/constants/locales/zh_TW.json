@@ -718,5 +718,21 @@
     "CONN_STATE_WINDOWS_LIMITED_DETAIL": "此網路可能需要你登入 - Windows 通常會開啟登入頁面。NetSpeedTray 不會為此傳送任何內容。",
     "CONN_STATE_SINCE": "自 {time} 起",
     "CONN_STATE_TEACH": "按兩下查看連線記錄",
-    "CONN_STATE_WIDGET_LABEL": "在小工具上顯示連線問題"
+    "CONN_STATE_WIDGET_LABEL": "在小工具上顯示連線問題",
+    "CONN_ALERTS_LABEL": "連線中斷時通知我",
+    "CONN_ALERTS_DESC": "連線中斷滿一分鐘時以及恢復時發出通知。不會有任何資料離開你的電腦。",
+    "ALERT_ROUTER_LOST_TITLE": "與路由器失去聯繫",
+    "ALERT_ROUTER_LOST_BODY": "已約 {duration} 沒有回應。你的 Wi-Fi 或區域網路可能已中斷。",
+    "ALERT_INTERNET_LOST_TITLE": "無法連上網際網路",
+    "ALERT_INTERNET_LOST_BODY": "你的路由器有回應，但 {host} 已約 {duration} 沒有回應。",
+    "ALERT_INTERNET_LOST_BODY_NO_ROUTER": "{host} 已約 {duration} 沒有回應。",
+    "ALERT_WINDOWS_TITLE": "Windows 回報沒有網際網路",
+    "ALERT_WINDOWS_BODY": "你的路由器有回應，但 Windows 自己的檢查已失敗約 {duration}。",
+    "ALERT_WINDOWS_BODY_NO_ROUTER": "Windows 自己的檢查已失敗約 {duration}。",
+    "ALERT_BACK_TITLE": "已恢復上線",
+    "ALERT_BACK_BODY": "你的連線中斷了約 {duration}。",
+    "ALERT_BACK_BODY_NO_DURATION": "你的連線已恢復。",
+    "ALERT_REPEATED_TITLE": "你的連線一直中斷",
+    "ALERT_REPEATED_BODY": "過去一小時中斷 {count} 次。{time} 前不再提醒 - 每次中斷仍保留在記錄中。",
+    "ALERT_ACTION_HISTORY": "顯示記錄"
 }

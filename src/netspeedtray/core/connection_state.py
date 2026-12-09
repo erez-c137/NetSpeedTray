@@ -192,10 +192,21 @@ class _Outage:
     open: bool = True
 
 
+# ConnectionState.disrupted reasons: what reset the measurements' footing (start / wake / new network).
+DISRUPT_START = "start"
+DISRUPT_RESUME = "resume"
+DISRUPT_NETWORK = "network"
+
+
 class ConnectionState(QObject):
     """The state machine (see the module docstring). GUI thread only."""
 
     changed = pyqtSignal(object)   # ConnState
+    # App start (or the checks turned on), a resume from sleep (the system's notice or the probe's
+    # own sleep detector) or a new primary route - emitted EVEN while an outage holds the state (the
+    # state itself then stays put). The drop notifications' quiet window reads it (C1a): one source
+    # for "something just changed under the measurements", never a second detector.
+    disrupted = pyqtSignal(str)
 
     def __init__(self, enabled: bool = True, public_enabled: bool = False, host: str = "1.1.1.1",
                  clock: Optional[Callable[[], float]] = None,
@@ -251,24 +262,26 @@ class ConnectionState(QObject):
         elif not was_enabled:
             self._reset_measurements()
             self._begin_starting()
+            self.disrupted.emit(DISRUPT_START)
         self._evaluate()
 
-    def note_start(self) -> None:
+    def note_start(self, reason: str = DISRUPT_START) -> None:
         """App start (the constructor already does this) or a fresh probe."""
         if self._enabled:
             self._begin_starting()
+            self.disrupted.emit(reason)
             self._evaluate()
 
     def note_resume(self) -> None:
         """Resume from sleep: "starting" until the first measured cycle (the probe's quiet window)."""
-        self.note_start()
+        self.note_start(DISRUPT_RESUME)
 
     def note_network_change(self) -> None:
         """A new primary route (the probe re-resolves its gateway). A Windows verdict kept only across
         failed reads belongs to the old network: dropped."""
         if self._win_failed_since is not None:
             self._clear_windows()
-        self.note_start()
+        self.note_start(DISRUPT_NETWORK)
 
     def on_sample(self, sample, ts: Optional[float] = None, runs: Optional[LostRuns] = None) -> None:
         """One LatencySample. ``runs``: the widget's LostRuns, ALREADY stepped with this sample by
@@ -292,7 +305,10 @@ class ConnectionState(QObject):
             self._starting_since = None
         elif quiet and not self._in_quiet:
             self._begin_starting()   # the probe's own sleep detector opened the quiet window
+        opened_quiet = quiet and not self._in_quiet
         self._in_quiet = quiet
+        if opened_quiet:
+            self.disrupted.emit(DISRUPT_RESUME)
         # Disconnected: the adapter has no link for OUTAGE_MIN_CYCLES cycles in a row, counted
         # outside the wake-up quiet window (reconnecting after sleep is not "disconnected").
         link_down = bool(getattr(sample, "link_down", False))

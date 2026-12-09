@@ -718,5 +718,21 @@
     "CONN_STATE_WINDOWS_LIMITED_DETAIL": "এই নেটওয়ার্কে সাইন ইন করতে হতে পারে - Windows সাধারণত সাইন-ইন পৃষ্ঠাটি খোলে। NetSpeedTray এর জন্য কিছুই পাঠায় না।",
     "CONN_STATE_SINCE": "{time} থেকে",
     "CONN_STATE_TEACH": "আপনার সংযোগের ইতিহাস দেখতে ডাবল-ক্লিক করুন",
-    "CONN_STATE_WIDGET_LABEL": "উইজেটে সংযোগের সমস্যা দেখান"
+    "CONN_STATE_WIDGET_LABEL": "উইজেটে সংযোগের সমস্যা দেখান",
+    "CONN_ALERTS_LABEL": "সংযোগ বিচ্ছিন্ন হলে আমাকে জানান",
+    "CONN_ALERTS_DESC": "আপনার সংযোগ এক মিনিট ধরে বিচ্ছিন্ন থাকলে এবং ফিরে এলে একটি বিজ্ঞপ্তি। আপনার পিসি থেকে কিছুই বাইরে যায় না।",
+    "ALERT_ROUTER_LOST_TITLE": "আপনার রাউটারের সাথে যোগাযোগ বিচ্ছিন্ন",
+    "ALERT_ROUTER_LOST_BODY": "প্রায় {duration} ধরে কোনো উত্তর নেই। আপনার Wi-Fi বা স্থানীয় নেটওয়ার্ক বন্ধ থাকতে পারে।",
+    "ALERT_INTERNET_LOST_TITLE": "ইন্টারনেটে পৌঁছানো যাচ্ছে না",
+    "ALERT_INTERNET_LOST_BODY": "আপনার রাউটার উত্তর দিচ্ছে, কিন্তু {host} প্রায় {duration} ধরে উত্তর দিচ্ছে না।",
+    "ALERT_INTERNET_LOST_BODY_NO_ROUTER": "{host} প্রায় {duration} ধরে উত্তর দিচ্ছে না।",
+    "ALERT_WINDOWS_TITLE": "Windows জানাচ্ছে ইন্টারনেট নেই",
+    "ALERT_WINDOWS_BODY": "আপনার রাউটার উত্তর দিচ্ছে, কিন্তু Windows-এর নিজের পরীক্ষা প্রায় {duration} ধরে ব্যর্থ হচ্ছে।",
+    "ALERT_WINDOWS_BODY_NO_ROUTER": "Windows-এর নিজের পরীক্ষা প্রায় {duration} ধরে ব্যর্থ হচ্ছে।",
+    "ALERT_BACK_TITLE": "আবার অনলাইন",
+    "ALERT_BACK_BODY": "আপনার সংযোগ প্রায় {duration} বিচ্ছিন্ন ছিল।",
+    "ALERT_BACK_BODY_NO_DURATION": "আপনার সংযোগ ফিরে এসেছে।",
+    "ALERT_REPEATED_TITLE": "আপনার সংযোগ বারবার বিচ্ছিন্ন হচ্ছে",
+    "ALERT_REPEATED_BODY": "গত এক ঘণ্টায় {count} বার বিচ্ছিন্ন হয়েছে। {time} পর্যন্ত আর কোনো সতর্কতা নয় - প্রতিটি বিচ্ছিন্নতা এখনও ইতিহাসে আছে।",
+    "ALERT_ACTION_HISTORY": "ইতিহাস দেখান"
 }
