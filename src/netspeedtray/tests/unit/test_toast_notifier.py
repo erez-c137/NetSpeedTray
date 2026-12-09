@@ -42,9 +42,6 @@ class FakeBackend:
         self.removed.append((tag, group))
         self.history.discard(tag)
 
-    def tags(self, group):
-        return set(self.history)
-
     def release(self):
         self.released += 1
 
@@ -162,24 +159,20 @@ def test_a_failing_backend_never_raises():
         def show(self, *a):
             raise RuntimeError("winrt")
 
-        def tags(self, group):
-            raise RuntimeError("winrt")
-
         def remove(self, *a):
             raise RuntimeError("winrt")
     d = ToastDelivery(backend=Boom())
     assert d.post("drop-1", "t", "b", 1, "a") == POST_FAILED
     d.remove("drop-1")
-    assert d.shown_tags() == set()
 
 
 def test_remove_and_history():
     b = FakeBackend()
     d = ToastDelivery(backend=b)
     d.post("drop-1", "t", "b", 1, "a")
-    assert d.shown_tags() == {"drop-1"}
+    assert b.history == {"drop-1"}
     d.remove("drop-1")
-    assert b.removed == [("drop-1", "connection")] and d.shown_tags() == set()
+    assert b.removed == [("drop-1", "connection")] and b.history == set()
 
 
 # --- teardown on aboutToQuit (spike condition 2) --------------------------------------------------------
@@ -313,7 +306,7 @@ def _card(blocked=False, quiet=False):
 
 def test_card_shows_with_its_history_button(q_app):
     d, made, opened = _card()
-    assert d.native is False and d.shown_tags() == set()
+    assert d.native is False
     assert d.post("drop-1", "Lost", "No reply", 77, "Show history") == POST_SHOWN
     assert made[0].visible and made[0].action == "Show history"
     made[0].action_clicked.emit()
@@ -346,3 +339,21 @@ def test_card_back_replaces_and_remove_closes(q_app):
     assert made[1].closed
     d.shutdown()
     assert d.post("drop-2", "Lost", "x", 2, "a") == POST_FAILED
+
+
+# --- review fixes (C1a review 2026-12-09) -----------------------------------------------------------
+
+def test_no_dead_history_reading_api():
+    """Nothing reads Notification Center back (an earlier run's toast is tracked by its saved tag)."""
+    from netspeedtray.core.toast_notifier import _WinrtBackend
+    from netspeedtray.views.widget.conn_alert_card import CardDelivery
+    assert not hasattr(ToastDelivery, "shown_tags")
+    assert not hasattr(CardDelivery, "shown_tags")
+    assert not hasattr(_WinrtBackend, "tags")
+
+
+@pytest.mark.parametrize("uri", ["netspeedtray:open\n", "netspeedtray:history?outage=5\n",
+                                 "netspeedtray:open/\n", "netspeedtray:history\r\n"])
+def test_a_trailing_newline_is_not_a_valid_uri(uri):
+    assert parse_activation_uri(uri) is None
+    assert TN.find_activation([uri]) is None

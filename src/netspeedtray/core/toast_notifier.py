@@ -30,7 +30,7 @@ import os
 import re
 import sys
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Optional, Set, Tuple
+from typing import Any, Callable, Optional, Tuple
 from xml.sax.saxutils import escape, quoteattr
 
 from netspeedtray import constants
@@ -42,7 +42,7 @@ logger = logging.getLogger("NetSpeedTray.Toasts")
 URI_VERBS = ("open", "history")
 _URI_MAX_LEN = 120
 _OUTAGE_ID_MAX = 0xFFFFFFFF   # an epoch second, as the activate message's 32-bit lParam carries it
-_URI_RX = re.compile(r"^(?:/{0,2})(?P<verb>[a-z]+)/?(?:\?outage=(?P<id>[0-9]{1,10}))?/?$", re.ASCII)
+_URI_RX = re.compile(r"^(?:/{0,2})(?P<verb>[a-z]+)/?(?:\?outage=(?P<id>[0-9]{1,10}))?/?\Z", re.ASCII)
 
 # NotificationSetting (Windows.UI.Notifications): 0 Enabled; 1 DisabledForApplication; 2 DisabledForUser;
 # 3 DisabledByGroupPolicy; 4 DisabledByManifest.
@@ -209,14 +209,6 @@ class _WinrtBackend:
         _x, _t, manager = self._modules()
         manager.history.remove_grouped_tag_with_id(tag, group, self._aumid)
 
-    def tags(self, group: str) -> Set[str]:
-        _x, _t, manager = self._modules()
-        found = set()
-        for toast in manager.history.get_history_with_id(self._aumid):
-            if toast.group == group:
-                found.add(str(toast.tag))
-        return found
-
     def release(self) -> None:
         self._notifier = None
 
@@ -224,7 +216,7 @@ class _WinrtBackend:
 class ToastDelivery:
     """Posts, replaces and removes NetSpeedTray's connection toasts. GUI thread only.
 
-    ``post`` / ``remove`` / ``shown_tags`` never raise. After ``shutdown()`` (aboutToQuit) nothing is
+    ``post`` / ``remove`` never raise. After ``shutdown()`` (aboutToQuit) nothing is
     posted any more and no winrt object is held."""
 
     def __init__(self, aumid: Optional[str] = None, backend: Any = None,
@@ -271,16 +263,6 @@ class ToastDelivery:
             self._backend.remove(tag, self._group)
         except Exception as e:
             logger.debug("Connection notification %s not removed: %s", tag, e)
-
-    def shown_tags(self) -> Set[str]:
-        """Tags of our connection toasts still in Notification Center (an earlier run's included)."""
-        if self._closed:
-            return set()
-        try:
-            return set(self._backend.tags(self._group))
-        except Exception as e:
-            logger.debug("Notification history not read: %s", e)
-            return set()
 
     def shutdown(self) -> None:
         """Drop every winrt object (aboutToQuit). Idempotent."""

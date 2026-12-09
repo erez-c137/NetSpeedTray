@@ -13,7 +13,7 @@ cannot be shown is DROPPED, never queued: the drop is still in the history.
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Dict, Optional, Set
+from typing import Any, Callable, Dict, Optional
 
 from PyQt6.QtCore import QPoint, QTimer
 
@@ -130,9 +130,6 @@ class CardDelivery:
                 card.close()
             except Exception:
                 pass
-
-    def shown_tags(self) -> Set[str]:
-        return set()
 
     def shutdown(self) -> None:
         self._closed = True
