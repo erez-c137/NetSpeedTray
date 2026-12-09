@@ -182,6 +182,10 @@ def test_copy_text_names_no_address_but_the_chosen_server():
                               datetime.fromtimestamp(NOW))
     assert not re.findall(r"\b\d+\.\d+\.\d+\.\d+\b", router_only)
     assert "internet-side outages weren't checked" in router_only
+    # The internet WAS checked in the range (since turned off): the header says what it pinged.
+    was_checked = S.copy_text(_hist(_entries(), public_enabled=False, internet_checked=True), "TIMELINE_WEEK",
+                              EN, datetime.fromtimestamp(NOW))
+    assert "weren't checked" not in was_checked and "Internet = pings to 1.1.1.1" in was_checked
 
 
 def test_hebrew_lines_are_rtl_with_ltr_runs():
@@ -215,6 +219,15 @@ def test_accessible_texts_carry_no_bidi_marks(qt_owned, qtbot, ws):
     (_hist([], summary=CH.Summary("anchor", 0, 0.0, None, 99)), "TIMELINE_ALL", "No drops recorded."),
     (_hist([], public_enabled=False, summary=CH.Summary("gateway", 0, 0.0, None, 99)), "TIMELINE_24_HOURS",
      "No router drops in the last 24 hours. Internet-side outages aren't checked."),
+    (_hist([], summary=CH.Summary("anchor", 0, 0.0, None, 0)), "TIMELINE_WEEK", "Internet: checking…"),
+    (_hist([], summary=CH.Summary("anchor", 0, 0.0, None, 99, datetime.fromtimestamp(NOW - 2 * DAY),
+                                  datetime.fromtimestamp(NOW - 7 * DAY))), "TIMELINE_WEEK",
+     "Internet: steady since "),
+    (_hist([], summary=CH.Summary("anchor", 0, 0.0, None, 99, datetime.fromtimestamp(NOW - 7 * DAY + 60),
+                                  datetime.fromtimestamp(NOW - 7 * DAY))), "TIMELINE_WEEK",
+     "No drops in the last 7 days."),
+    (_hist([], public_enabled=False, internet_checked=True, summary=CH.Summary("gateway", 0, 0.0, None, 99)),
+     "TIMELINE_WEEK", "Router: steady"),
 ])
 def test_empty_states_say_why(h, key, want):
     assert want in S.summary_text(h, key, EN, datetime.fromtimestamp(NOW))

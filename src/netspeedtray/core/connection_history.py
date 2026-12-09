@@ -55,6 +55,19 @@ class Summary(NamedTuple):
     total_down_seconds: float
     last_start: Optional[datetime]
     rows: int = 0                   # that hop's rows in the window: 0 = it measured nothing here
+    first: Optional[datetime] = None          # that hop's first row in the window
+    window_start: Optional[datetime] = None   # the window it was read for
+
+    def covered_from(self) -> Optional[datetime]:
+        """When the counted hop started checking, if that is well inside the window (turned on, or
+        first installed, part-way through): the summary then says "steady since" that time, never
+        "no drops in the last 7 days" (the Overview's _covered_since rule). None when it covers the
+        window."""
+        first, start = self.first, self.window_start
+        if not isinstance(first, datetime) or not isinstance(start, datetime):
+            return None
+        slack = constants.network.latency.HEALTH_PARTIAL_SLACK_SEC
+        return first if (first - start).total_seconds() > slack else None
 
 
 @dataclass(frozen=True)
@@ -113,6 +126,13 @@ class ConnectionHistory:
     router_silent: bool                       # the router never answers ping (F6) - can't be checked
     has_data: bool                            # anything at all was recorded in the range
     pending_upgrade: bool = False             # a 2.1 file whose upgrade is deferred: nothing to show
+    internet_checked: bool = False            # the internet hop has rows in the range (on now or not)
+
+    @property
+    def counted_lane(self) -> str:
+        """The hop the summary counts - and so the hop whose drops are listed: the internet when its
+        check is on, else the router (window_outages' rule)."""
+        return LANE_INTERNET if self.public_enabled else LANE_ROUTER
 
     def lane(self, key: str) -> Optional[Lane]:
         return next((ln for ln in self.lanes if ln.key == key), None)
@@ -150,11 +170,13 @@ def window_outages(ws, start: datetime, end: datetime, latency_enabled: bool,
 
 
 def _summary(events: Mapping[str, Any]) -> Summary:
-    last = events.get("last_start")
+    last, first, ws = events.get("last_start"), events.get("first"), events.get("window_start")
     return Summary(hop=str(events.get("hop", HOP_OFF)), count=int(events.get("count", 0) or 0),
                    total_down_seconds=float(events.get("total_down_seconds", 0.0) or 0.0),
                    last_start=last if isinstance(last, datetime) else None,
-                   rows=int(events.get("rows", 0) or 0))
+                   rows=int(events.get("rows", 0) or 0),
+                   first=first if isinstance(first, datetime) else None,
+                   window_start=ws if isinstance(ws, datetime) else None)
 
 
 def _epoch(ts) -> float:
@@ -325,12 +347,17 @@ def read_connection_history(ws, start: datetime, end: datetime, config: Mapping[
     # 1. The summary: the Overview's own call.
     events = window_outages(ws, start, end, latency_enabled, public)
 
-    # 2. Per-hop drops (each hop's own runs) and the list's outages (both hops merged).
+    # 2. Per-hop drops (each hop's own runs) and the list's outages: both hops merged, but only those
+    # the summary counts - an outage holding a run of the counted hop (one run per hop per outage, so
+    # the list has exactly the summary's count of drop rows). The other hop's lone runs (a router that
+    # stops answering ping while the internet answers; the internet before its check was turned off)
+    # stay on that hop's lane.
     loss = ws.get_loss_history([gw, an], start, end) or {}
     gw_rows, an_rows = list(loss.get(gw, []) or []), list(loss.get(an, []) or [])
     hop_runs = {LANE_ROUTER: S.monitor_outages(gw_rows)["outages"],
                 LANE_INTERNET: S.monitor_outages(an_rows)["outages"]}
-    merged = S.monitor_outages(gw_rows, an_rows)["outages"]
+    counted = 1 if public else 0   # index of the counted hop's series in the merge below
+    merged = [o for o in S.monitor_outages(gw_rows, an_rows)["outages"] if counted in o["hops"]]
 
     spans = reader.metric_spans([gw, an, win_no, win_lim], start, end) if reader is not None else None
     coverage = reader.coverage(start, end) if reader is not None else None
@@ -446,13 +473,16 @@ def read_connection_history(ws, start: datetime, end: datetime, config: Mapping[
         state.kind == ConnKind.CANT_CHECK or EV_ROUTER_SILENT in (state.evidence or ())))
     has_data = bool(entries or any(ln.measured for ln in lanes if ln.key in (LANE_ROUTER, LANE_INTERNET))
                     or gw_rows or an_rows)
+    internet = next((ln for ln in lanes if ln.key == LANE_INTERNET), None)
+    internet_checked = bool(an_rows or (internet is not None and internet.measured))
     entries.sort(key=lambda e: (e.start, e.kind), reverse=True)
     return ConnectionHistory(
         start=st, end=et, ok=spans is not None, latency_enabled=latency_enabled,
         public_enabled=public, host=str(config.get("latency_public_host", "1.1.1.1") or "1.1.1.1"),
         summary=_summary(events), lanes=tuple(lanes), entries=tuple(entries), app_off=tuple(app_off),
         asleep=tuple(asleep), unknown_before=unknown_before, series=tuple(series), bin_seconds=bin_s,
-        reach_before=reach, router_silent=router_silent, has_data=has_data)
+        reach_before=reach, router_silent=router_silent, has_data=has_data,
+        internet_checked=internet_checked)
 
 
 def entry_for(entries: Sequence[Entry], outage_id: Optional[int]) -> Optional[int]:

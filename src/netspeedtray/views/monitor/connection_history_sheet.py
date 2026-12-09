@@ -155,9 +155,9 @@ def summary_text(h: CH.ConnectionHistory, range_key: str, i18n, now: datetime) -
     if not h.latency_enabled:
         return _line(_tr(i18n, "CONN_HISTORY_CHECKS_OFF", "Connection checks are off."), i18n)
     s = h.summary
+    hop = (_tr(i18n, "LATENCY_LABEL", "Internet") if h.public_enabled
+           else _tr(i18n, "CHECK_CONN_ROUTER", "Router"))
     if s.count > 0:
-        hop = (_tr(i18n, "LATENCY_LABEL", "Internet") if h.public_enabled
-               else _tr(i18n, "CHECK_CONN_ROUTER", "Router"))
         last = drop_time_label(s.last_start, now, _lang(i18n)) if s.last_start is not None else ""
         if s.count == 1:
             tmpl = _tr(i18n, "CONN_HISTORY_SUMMARY_ONE", "{hop}: 1 drop, {duration} down · last {time}")
@@ -168,8 +168,20 @@ def summary_text(h: CH.ConnectionHistory, range_key: str, i18n, now: datetime) -
     if not s.rows and not h.has_data:
         return _line(_tr(i18n, "CONN_HISTORY_FRESH",
                          "Nothing recorded yet. Drops will appear here as they happen."), i18n)
+    # "No drops" only for what the counted hop covered - the Overview's words for the rest: "checking…"
+    # while it has no rows in the range, "steady since {time}" when it started well inside it.
+    if not s.rows:
+        return _line(f"{hop}: " + _tr(i18n, "CONN_HEALTH_CHECKING", "checking…"), i18n)
+    since = s.covered_from()
+    if since is not None:
+        word = _tr(i18n, "CONN_HEALTH_STEADY_SINCE", "steady since {time}").format(
+            time=_ltr(drop_time_label(since, now, _lang(i18n)), i18n))
+        return _line(f"{hop}: {word}", i18n)
     every = range_key == "TIMELINE_ALL"
     rng = range_text(range_key, i18n)
+    if not h.public_enabled and h.internet_checked:
+        # The internet WAS checked in this range (turned off since): never "aren't checked".
+        return _line(f"{hop}: " + _tr(i18n, "CONN_HEALTH_STEADY", "steady"), i18n)
     if h.public_enabled:
         text = (_tr(i18n, "CONN_HISTORY_EMPTY_ALL", "No drops recorded.") if every else
                 _tr(i18n, "CONN_HISTORY_EMPTY", "No drops in the last {range}.").format(range=rng))
@@ -232,7 +244,7 @@ def copy_text(h: CH.ConnectionHistory, range_key: str, i18n, now: datetime) -> s
     rng = _ltr(f"{_date_label(a, i18n)} {clock_label(a, lang)} – {_date_label(b, i18n)} {clock_label(b, lang)}",
                i18n)
     tz = _ltr(_tz_text(now), i18n)
-    if h.public_enabled:
+    if h.public_enabled or h.internet_checked:
         head = _tr(i18n, "CONN_HISTORY_COPY_HEADER",
                    "NetSpeedTray connection history, {range}. Router = pings to your router; Internet = pings "
                    "to {host}. Times are local ({tz}).").format(range=rng, host=_ltr(h.host, i18n), tz=tz)

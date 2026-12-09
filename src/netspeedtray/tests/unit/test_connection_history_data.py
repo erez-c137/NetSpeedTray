@@ -122,7 +122,7 @@ def test_every_counted_drop_is_a_row(week):
     ev = CH.window_outages(ws, start, end, True, True)
     drops = [e for e in h.entries if e.kind == CH.KIND_DROP]
     internet = [e for e in drops if CH.LANE_INTERNET in e.hops]
-    assert len(internet) == ev["count"]
+    assert len(internet) == len(drops) == ev["count"]
     assert sum(e.down_seconds for e in internet) == pytest.approx(ev["total_down_seconds"], rel=0.01)
 
 
@@ -183,6 +183,78 @@ def test_internet_drop_without_the_router_is_one_internet_row(tmp_path):
     assert drops[0].hops == (CH.LANE_INTERNET,)
     assert abs(drops[0].start - drop[0]) <= 3
     assert not h.lane(CH.LANE_ROUTER).blocks
+
+
+def _read(tmp_path, name, cfg, build, days=7):
+    db = F.ConnHistoryDB(tmp_path / name, NOW)
+    st = NOW - int(7.5 * DAY)
+    db.sessions([(st, None)])
+    build(db, st)
+    db.traffic(st, NOW)
+    db.close()
+    reader, conn = F.reader_for(tmp_path / name, NOW)
+    try:
+        return CH.read_connection_history(F.FakeWS(reader), *_window(days), cfg, now=NOW)
+    finally:
+        conn.close()
+
+
+def _texts(h, key="TIMELINE_WEEK"):
+    from netspeedtray.constants.i18n import I18nStrings
+    from netspeedtray.views.monitor import connection_history_sheet as SH
+    en, now = I18nStrings("en_US"), datetime.fromtimestamp(NOW)
+    return SH.summary_text(h, key, en, now), SH.copy_text(h, key, en, now)
+
+
+def test_internet_turned_on_part_way_says_steady_since(tmp_path):
+    """The internet check ran only for the last 2 of 7 days: never "No drops in the last 7 days" -
+    the Overview's "steady since {time}"."""
+    on = NOW - 2 * DAY
+    h = _read(tmp_path, "since.db", CFG, lambda db, st: db.probe(st, NOW, anchor_from=on))
+    assert h.summary.count == 0 and h.summary.rows > 0
+    assert abs(h.summary.covered_from().timestamp() - on) <= 61   # minute rows past a day
+    summary, _copy = _texts(h)
+    assert summary.startswith("Internet: steady since ") and "7 days" not in summary
+
+
+def test_internet_on_without_rows_says_checking(tmp_path):
+    """The internet check is on but has no rows in the range (the router has): "checking…", never
+    "No drops"."""
+    h = _read(tmp_path, "checking.db", CFG, lambda db, st: db.probe(st, NOW))
+    assert h.summary.count == 0 and h.summary.rows == 0 and h.has_data
+    assert _texts(h)[0] == "Internet: checking…"
+
+
+def test_a_full_week_of_checks_still_says_no_drops(tmp_path):
+    h = _read(tmp_path, "full.db", CFG, lambda db, st: db.probe(st, NOW, anchor_from=st))
+    assert h.summary.covered_from() is None
+    assert _texts(h)[0] == "No drops in the last 7 days."
+
+
+def test_internet_checked_earlier_lists_only_what_the_summary_counts(tmp_path):
+    """The internet check ran until 3 days ago and is off now: the summary counts the router, so the
+    list holds exactly the router's drops (one with the internet beside it), the internet's lone drop
+    stays on its lane, and nothing says internet-side outages weren't checked."""
+    off = NOW - 3 * DAY
+    both = (NOW - 4 * DAY, NOW - 4 * DAY + 300)     # router down: the internet lost too
+    lone = (NOW - 5 * DAY, NOW - 5 * DAY + 300)     # the internet lost, the router answered
+    later = (NOW - DAY, NOW - DAY + 300)            # router, with the internet check off
+    cfg = dict(CFG, latency_public_enabled=False)
+    h = _read(tmp_path, "off.db", cfg, lambda db, st: db.probe(
+        st, NOW, anchor_from=st, anchor_until=off, gw_lost=[both, later], an_lost=[lone]))
+    drops = [e for e in h.entries if e.kind == CH.KIND_DROP]
+    assert h.summary.count == len(drops) == 2
+    assert all(CH.LANE_ROUTER in e.hops for e in drops)
+    assert any(e.hops == (CH.LANE_ROUTER, CH.LANE_INTERNET) for e in drops)
+    assert len(h.lane(CH.LANE_INTERNET).blocks) == 2   # the lone drop is still drawn on its lane
+    assert h.internet_checked
+    summary, copy = _texts(h)
+    assert "checked" not in copy and "Internet = pings to 1.1.1.1" in copy
+    assert summary.startswith("Router: 2 drops")
+    quiet = _read(tmp_path, "off-quiet.db", cfg, lambda db, st: db.probe(
+        st, NOW, anchor_from=st, anchor_until=off, an_lost=[lone]))
+    assert quiet.summary.count == 0 and not [e for e in quiet.entries if e.kind == CH.KIND_DROP]
+    assert _texts(quiet)[0] == "Router: steady"
 
 
 # ------------------------------------------------------------------- Windows is never a drop
