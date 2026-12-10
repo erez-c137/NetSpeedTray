@@ -18,9 +18,9 @@ Waiting for the user (2.3, owner 2026-12-10 - a portable user who stepped away c
     return (its first sight of them, like a held card's).
   * The other gates: no card while a fullscreen app runs or a dialog of ours is modal (``blocked``,
     the widget's _connection_card_blocked), or while the shell says notifications should wait - D3D
-    fullscreen, presentation mode, quiet time (``quiet_mode``, SHQueryUserNotificationState only: the
-    card path never calls the toast API, so Do not disturb / Focus, which only that API reports, is
-    not seen). A card those gates refuse when it is posted is DROPPED, never queued: the drop is still
+    fullscreen, presentation mode, quiet time, or Do not disturb / Focus (``quiet_mode``: the shell's
+    state, then one read-only NotificationMode query that keeps no winrt object; the card path never
+    posts a toast or creates a notifier). A card those gates refuse when it is posted is DROPPED, never queued: the drop is still
     in the history. A HELD card the user returns to under them keeps waiting until they clear (the
     promise to wait for the user), up to its expiry.
 """
@@ -39,16 +39,20 @@ from netspeedtray.core.toast_notifier import POST_FAILED, POST_SHOWN
 logger = logging.getLogger("NetSpeedTray.ConnectionAlertCard")
 
 def windows_quiet_mode() -> bool:
-    """True while the shell says notifications should wait (SHQueryUserNotificationState): a fullscreen
-    app, D3D fullscreen, presentation mode, an immersive app in front, or quiet time. The card path
-    never touches the toast API (no WinRT: the portable build has no toast identity, and a winrt object
-    outliving QApplication crashed the frozen exe - core/toast_notifier). Limit: this state does not
-    show Do not disturb / Focus (toast spike §2); only the toast API could read that. Fails open."""
+    """True while Windows says notifications should wait: the shell's state
+    (SHQueryUserNotificationState: a fullscreen app, D3D fullscreen, presentation mode, an immersive app
+    in front, quiet time), else Do not disturb / Focus, which that state does not show (toast spike §2)
+    - read by core/toast_notifier.windows_notification_mode, one read-only query that keeps no winrt
+    object. The card path never posts a toast or creates a notifier. Fails open (False)."""
     try:
         from netspeedtray.utils.user_presence import QUNS_QUIET_TIME, BUSY_STATES, notification_state
-        return notification_state() in (BUSY_STATES | {QUNS_QUIET_TIME})
+        if notification_state() in (BUSY_STATES | {QUNS_QUIET_TIME}):
+            return True
     except Exception:
-        return False
+        pass
+    from netspeedtray.core.toast_notifier import MODE_UNRESTRICTED, windows_notification_mode
+    mode = windows_notification_mode()
+    return mode is not None and mode != MODE_UNRESTRICTED
 
 
 def _cursor_pos() -> Any:

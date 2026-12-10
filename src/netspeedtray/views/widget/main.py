@@ -93,7 +93,10 @@ def _feed_connection_state(widget: Any, sample: Any, now: float, runs: Any, ws: 
 def _connection_alert_delivery(widget: Any) -> Any:
     """C1a: native Windows toasts when this installation's toast identity is registered (the
     installer's HKLM AppUserModelId key) and this is not the portable build; else the in-app card. A
-    portable / unregistered copy must never call the toast API: Windows would drop the toast unseen."""
+    portable / unregistered copy never POSTS a toast or creates a notifier (Windows would drop the
+    toast unseen), and no winrt object may outlive QApplication (the frozen-exe exit crash). The one
+    WinRT call the card makes is a read-only Do not disturb query that keeps nothing
+    (core/toast_notifier.windows_notification_mode)."""
     from netspeedtray.utils.helpers import is_portable_install
     from netspeedtray.core.toast_notifier import ToastDelivery, identity_registered
     if not is_portable_install() and identity_registered():

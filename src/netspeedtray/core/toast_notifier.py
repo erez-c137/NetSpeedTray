@@ -52,6 +52,10 @@ _E_NOT_FOUND = 0x80070490   # HRESULT_FROM_WIN32(ERROR_NOT_FOUND): AUMID not sho
 # Characters XML 1.0 cannot carry (C0 controls except tab / LF / CR). A host name comes from config.
 _XML_ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
 
+# NotificationMode (Windows.UI.Notifications, Windows 10 2004+): 0 Unrestricted; 1 PriorityOnly (Do not
+# disturb / Focus); 2 AlarmsOnly (a fullscreen app, a game).
+MODE_UNRESTRICTED = 0
+
 POST_SHOWN = "shown"          # handed to Windows (it may still file it silently: Focus, fullscreen)
 POST_DISABLED = "disabled"    # Windows says NetSpeedTray's notifications are off: nothing, no fallback
 POST_FAILED = "failed"        # an error; nothing shown
@@ -162,6 +166,23 @@ def identity_registered(aumid: Optional[str] = None, exe_path: Optional[str] = N
         return os.path.commonpath([app_dir, icon_path]) == app_dir
     except (ValueError, OSError):
         return False
+
+
+def windows_notification_mode() -> Optional[int]:
+    """Windows' NotificationMode for the user (MODE_UNRESTRICTED = 0; Do not disturb / Focus = 1;
+    alarms only = 2), or None when it cannot be read. ONE read-only query, safe for an unregistered
+    copy (the portable card): it needs no AppUserModelId, creates no notifier, posts nothing, and keeps
+    no winrt object - the manager is dropped before this returns, so nothing can outlive QApplication
+    (the frozen-exe exit crash). The only WinRT read outside ToastDelivery."""
+    try:
+        from winrt.windows.ui.notifications import ToastNotificationManager
+        manager = ToastNotificationManager.get_default()
+        try:
+            return int(manager.notification_mode)
+        finally:
+            del manager
+    except Exception:
+        return None
 
 
 class _WinrtBackend:

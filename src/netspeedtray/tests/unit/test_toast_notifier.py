@@ -684,8 +684,9 @@ def test_the_autouse_fixture_makes_the_default_probe_present(q_app, monkeypatch)
     from netspeedtray.utils import user_presence as up
     from netspeedtray.views.widget.conn_alert_card import CardDelivery
     monkeypatch.setattr(up, "user_away", lambda s: True)          # an idle runner
+    monkeypatch.setattr(TN, "windows_notification_mode", lambda: 1)  # ... in Do not disturb
     made = []
-    d = CardDelivery(Anchor(), lambda o: None, blocked=lambda: False, quiet_mode=lambda: False,
+    d = CardDelivery(Anchor(), lambda o: None, blocked=lambda: False,
                      card_factory=lambda t, b, a: made.append(FakeCard(t, b, a)) or made[-1])
     assert d.post("drop-1", "Lost", "x", 1, "a") == POST_SHOWN and made[0].visible
     d.shutdown()
@@ -763,41 +764,102 @@ def test_a_refused_post_leaves_another_card_on_screen(q_app):
     (2, True), (3, True), (4, True), (6, True), (7, True),   # busy, D3D, presentation, quiet time, app
     (5, False), (None, False)])
 def test_card_quiet_probe_is_the_shell_state(monkeypatch, state, quiet):
+    monkeypatch.undo()                                  # the autouse stub: the real probe
     from netspeedtray.utils import user_presence as up
     from netspeedtray.views.widget import conn_alert_card as cac
     monkeypatch.setattr(up, "notification_state", lambda: state)
+    monkeypatch.setattr(TN, "windows_notification_mode", lambda: TN.MODE_UNRESTRICTED)
     assert cac.windows_quiet_mode() is quiet
 
 
-def test_the_card_path_never_calls_the_toast_api(monkeypatch, q_app):
-    """Portable builds never touch Windows.UI.Notifications (no identity; the winrt exit crash)."""
-    import sys
-    import types as _types
-    calls = []
+@pytest.mark.parametrize("mode,quiet", [(0, False), (1, True), (2, True), (None, False)])
+def test_card_quiet_probe_sees_do_not_disturb(monkeypatch, mode, quiet):
+    """The shell's state says "accepts" (5) under Do not disturb (toast spike section 2): the one
+    read-only NotificationMode query sees it (1 PriorityOnly; 2 AlarmsOnly). Unreadable fails open."""
+    monkeypatch.undo()                                  # the autouse stub: the real probe
+    from netspeedtray.utils import user_presence as up
+    from netspeedtray.views.widget import conn_alert_card as cac
+    monkeypatch.setattr(up, "notification_state", lambda: up.QUNS_ACCEPTS_NOTIFICATIONS)
+    monkeypatch.setattr(TN, "windows_notification_mode", lambda: mode)
+    assert cac.windows_quiet_mode() is quiet
 
-    class _Manager:
-        @staticmethod
-        def get_default():
-            calls.append("get_default")
-            raise AssertionError("toast API called")
 
-        @staticmethod
-        def create_toast_notifier_with_id(*a):
-            calls.append("notifier")
-            raise AssertionError("toast API called")
-    fake = _types.ModuleType("winrt.windows.ui.notifications")
-    fake.ToastNotificationManager = _Manager
-    monkeypatch.setitem(sys.modules, "winrt.windows.ui.notifications", fake)
+class _FakeToastApi:
+    """A fake Windows.UI.Notifications: get_default() and its notification_mode are the ONLY calls
+    allowed on the card path; every object handed out is tracked by a weak reference."""
+
+    def __init__(self, mode):
+        import weakref
+        api = self
+        self.calls, self.handed_out, self.mode = [], [], mode
+
+        class _ForUser:
+            @property
+            def notification_mode(self):
+                api.calls.append("notification_mode")
+                return api.mode
+
+            def __getattr__(self, name):
+                api.calls.append(name)
+                raise AssertionError(f"toast API {name} called on the card path")
+
+        class _Manager:
+            @staticmethod
+            def get_default():
+                api.calls.append("get_default")
+                obj = _ForUser()
+                api.handed_out.append(weakref.ref(obj))
+                return obj
+
+            def __getattr__(self, name):
+                raise AssertionError(name)
+
+        for forbidden in ("create_toast_notifier", "create_toast_notifier_with_id", "history",
+                          "get_for_user"):
+            def _no(*a, _n=forbidden, **k):
+                api.calls.append(_n)
+                raise AssertionError(f"toast API {_n} called on the card path")
+            setattr(_Manager, forbidden, staticmethod(_no))
+        self.manager = _Manager
+
+    def install(self, monkeypatch):
+        import sys
+        import types as _types
+        fake = _types.ModuleType("winrt.windows.ui.notifications")
+        fake.ToastNotificationManager = self.manager
+
+        def _no_toast(*a, **k):
+            self.calls.append("ToastNotification")
+            raise AssertionError("a toast was built on the card path")
+        fake.ToastNotification = _no_toast
+        monkeypatch.setitem(sys.modules, "winrt.windows.ui.notifications", fake)
+
+
+@pytest.mark.parametrize("mode", [0, 1])
+def test_the_card_path_only_reads_the_notification_mode(monkeypatch, q_app, mode):
+    """Portable builds never post a toast or create a notifier (no identity), and keep no winrt
+    object (the frozen-exe exit crash): one read-only NotificationMode query, dropped at once."""
+    import gc
+    monkeypatch.undo()                                  # the autouse stubs: the REAL quiet probe here
+    monkeypatch.setattr("netspeedtray.views.widget.conn_alert_card.user_away", lambda: False)
+    api = _FakeToastApi(mode)
+    api.install(monkeypatch)
     from netspeedtray.utils import user_presence as up
     monkeypatch.setattr(up, "notification_state", lambda: up.QUNS_ACCEPTS_NOTIFICATIONS)
     from netspeedtray.views.widget.conn_alert_card import CardDelivery
     made = []
     d = CardDelivery(Anchor(), lambda o: None, blocked=lambda: False,
                      card_factory=lambda t, b, a: made.append(FakeCard(t, b, a)) or made[-1])
-    assert d.post("drop-1", "Lost", "x", 1, "a") == POST_SHOWN
+    result = d.post("drop-1", "Lost", "x", 1, "a")
     d.tick()
+    gc.collect()
+    assert set(api.calls) <= {"get_default", "notification_mode"} and "notification_mode" in api.calls
+    assert api.handed_out and all(r() is None for r in api.handed_out)    # nothing kept
+    if mode == 0:
+        assert result == POST_SHOWN and made
+    else:                                                                   # Do not disturb
+        assert result == POST_FAILED and made == []
     d.shutdown()
-    assert calls == [] and made
 
 
 def test_a_held_repeated_notice_is_dropped_once_its_time_has_passed(q_app):
