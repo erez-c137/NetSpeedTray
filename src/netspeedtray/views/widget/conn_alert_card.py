@@ -5,15 +5,28 @@ identity written at run time would be an orphan no uninstaller removes) and any 
 identity is missing (core/toast_notifier.identity_registered).
 
 Same text and "Show history" button as the toast, on the widget's Flyout card (views/flyout.py):
-auto-dismissing, never taking the keyboard. Gated like the automatic update offer - not shown while
-the session is locked, the user is away, a fullscreen app or presentation runs, a dialog of ours is
-modal (``blocked``), or Windows' Do not disturb / Focus is on (``notification_mode``). A card that
-cannot be shown is DROPPED, never queued: the drop is still in the history.
+auto-dismissing, never taking the keyboard.
+
+Waiting for the user (2.3, owner 2026-12-10 - a portable user who stepped away came back to nothing):
+  * Posted while the user is AWAY (no input for CARD_MAX_IDLE_S, or the session locked -
+    utils/user_presence.user_away), the card is HELD and shown on the first input after they return.
+    Only the latest state is held: a "back" replaces the "lost", a silent rewrite updates it, the
+    "keeps dropping" notice replaces either - as the toasts replace each other. A card held longer than
+    TOAST_EXPIRY_SEC (24 h, the toasts' own expiry) is dropped silently.
+  * The CARD_DISMISS_MS countdown runs only while the user is at the screen and the pointer is not on
+    the card. A card left on screen while the user went away gets the full countdown again when they
+    return (its first sight of them, like a held card's).
+  * The other gates are unchanged - like the automatic update offer, no card while a fullscreen app or
+    presentation runs, a dialog of ours is modal (``blocked``), or Windows' Do not disturb / Focus is on
+    (``notification_mode``). A card those gates refuse - when posted, or when a held one comes due - is
+    DROPPED, never queued: the drop is still in the history.
 """
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Dict, Optional
+import time
+from dataclasses import dataclass
+from typing import Any, Callable, Optional
 
 from PyQt6.QtCore import QPoint, QTimer
 
@@ -39,25 +52,65 @@ def windows_quiet_mode() -> bool:
         return False
 
 
+def user_away() -> bool:
+    """Nobody at the screen (utils/user_presence.user_away at CARD_MAX_IDLE_S). Fails open (False)."""
+    try:
+        from netspeedtray.utils.user_presence import user_away as _away
+        return _away(constants.network.alerts.CARD_MAX_IDLE_S)
+    except Exception:
+        return False
+
+
+@dataclass
+class _Content:
+    tag: str
+    title: str
+    body: str
+    outage_id: Optional[int]
+    action_text: str
+    since: float          # monotonic: when this state was posted (or last rewritten)
+
+
 class CardDelivery:
     """ToastDelivery's interface on the Flyout card. ``anchor``: the widget (the card opens beside it).
-    ``blocked``: the update offer's "not now" gate. ``open_history(outage_id)``: the button's target."""
+    ``blocked``: the update offer's "not now" gate. ``open_history(outage_id)``: the button's target.
+    ``away``: is the user away (held, not dropped). ``clock``: monotonic seconds. ``card_factory`` /
+    ``away`` / ``clock`` are injected by the tests; ``tick()`` is what the timer calls."""
 
     def __init__(self, anchor: Any, open_history: Callable[[int], None],
                  blocked: Optional[Callable[[], bool]] = None,
                  quiet_mode: Callable[[], bool] = windows_quiet_mode,
-                 card_factory: Optional[Callable[..., Any]] = None) -> None:
+                 card_factory: Optional[Callable[..., Any]] = None,
+                 away: Callable[[], bool] = user_away,
+                 clock: Callable[[], float] = time.monotonic) -> None:
         self._anchor = anchor
         self._open_history = open_history
         self._blocked = blocked
         self._quiet_mode = quiet_mode
         self._card_factory = card_factory
-        self._cards: Dict[str, Any] = {}
+        self._away = away
+        self._clock = clock
+        self._held: Optional[_Content] = None        # waiting for the user to come back
+        self._shown: Optional[_Content] = None       # what the card on screen says
+        self._card: Any = None
+        self._remaining = 0.0                        # seconds of the dismiss countdown left
+        self._paused_away = False                    # the user went away while the card was up
+        self._last_tick = 0.0
+        self._timer: Optional[QTimer] = None
         self._closed = False
 
     @property
     def native(self) -> bool:
         return False
+
+    # --- gates ---------------------------------------------------------------------------------------
+
+    def _user_away(self) -> bool:
+        try:
+            return bool(self._away())
+        except Exception as e:
+            logger.debug("Away check failed (treated as present): %s", e)
+            return False
 
     def _gate_says_no(self) -> bool:
         try:
@@ -79,38 +132,43 @@ class CardDelivery:
         except Exception:
             return False
 
+    @staticmethod
+    def _hovered(card: Any) -> bool:
+        try:
+            return bool(card.underMouse())
+        except Exception:
+            return False
+
+    # --- the card ------------------------------------------------------------------------------------
+
     def _make(self, title: str, body: str, action_text: str) -> Any:
         if self._card_factory is not None:
             return self._card_factory(title, body, action_text)
         from netspeedtray.views.flyout import Flyout
-        return Flyout(title, body, action_text=action_text,
-                      auto_dismiss_ms=constants.network.alerts.CARD_DISMISS_MS)
+        # auto_dismiss_ms=0: the countdown is ours (tick) - it pauses while the user is away or
+        # the pointer is on the card, which the Flyout's own timer cannot do.
+        return Flyout(title, body, action_text=action_text, auto_dismiss_ms=0)
 
-    def _close_all(self) -> None:
-        for tag in list(self._cards):
-            self.remove(tag)
+    def _close_card(self) -> None:
+        card, self._card, self._shown = self._card, None, None
+        if self._alive(card):
+            try:
+                card.close()
+            except Exception:
+                pass
 
-    def post(self, tag: str, title: str, body: str, outage_id: Optional[int], action_text: str,
-             popup: bool = True) -> str:
-        """Show the card (one at a time: the previous one is replaced). ``popup`` False (a silent update)
-        only rewrites a card that is still on screen - it never opens one."""
-        if self._closed:
-            return POST_FAILED
-        current = self._cards.get(tag)
-        if not popup:
-            if not self._alive(current):
-                return POST_SHOWN   # nothing on screen to rewrite; nothing to refuse either
-        elif self._gate_says_no():
-            logger.info("Connection card not shown: nobody at the screen, a fullscreen app or Do not "
-                        "disturb (dropped, not queued).")
-            return POST_FAILED
+    def _show(self, content: _Content, restart_countdown: bool = True) -> bool:
+        """Open the card for ``content`` (replacing any card on screen). False if it failed."""
         try:
-            self._close_all()
-            card = self._make(title, body, action_text)
-            oid = int(outage_id or 0)
+            self._close_card()
+            card = self._make(content.title, content.body, content.action_text)
+            oid = int(content.outage_id or 0)
             card.action_clicked.connect(
                 lambda o=oid: QTimer.singleShot(0, lambda: self._open_history(o)))
-            self._cards[tag] = card
+            self._card, self._shown = card, content
+            if restart_countdown:
+                self._remaining = constants.network.alerts.CARD_DISMISS_MS / 1000.0
+                self._paused_away = False
             geo = self._anchor.frameGeometry()
             card.show_at(QPoint(geo.left(), geo.top()))
             try:
@@ -118,19 +176,129 @@ class CardDelivery:
                 _startup_notices_yield(self._anchor, card)
             except Exception:
                 pass
-            return POST_SHOWN
+            return True
         except Exception as e:
             logger.error("Connection card failed: %s", e, exc_info=True)
+            self._card = self._shown = None
+            return False
+
+    # --- ToastDelivery's interface ---------------------------------------------------------------------
+
+    def post(self, tag: str, title: str, body: str, outage_id: Optional[int], action_text: str,
+             popup: bool = True) -> str:
+        """Show the card (one at a time: the previous one is replaced), or hold it while the user is
+        away. ``popup`` False (a silent update) only rewrites the card on screen or the held one - it
+        never opens one."""
+        if self._closed:
             return POST_FAILED
+        now = self._clock()
+        content = _Content(tag, title, body, outage_id, action_text, now)
+        if not popup:
+            if self._held is not None and self._held.tag == tag:
+                self._held = content
+            elif self._shown is not None and self._shown.tag == tag and self._alive(self._card):
+                # Rewritten in place: same countdown (a silent update is no new banner).
+                if not self._show(content, restart_countdown=False):
+                    return POST_FAILED
+            return POST_SHOWN   # nothing on screen or held to rewrite; nothing to refuse either
+        self._last_tick = now
+        if self._user_away():
+            # Nobody there: hold the latest state for their return (a card on screen is replaced).
+            self._close_card()
+            self._held = content
+            logger.info("Connection card held: nobody at the screen (shown on the next input).")
+            self._sync_timer()
+            return POST_SHOWN
+        self._held = None
+        if self._gate_says_no():
+            logger.info("Connection card not shown: a fullscreen app, a presentation or Do not "
+                        "disturb (dropped, not queued).")
+            self._close_card()
+            self._sync_timer()
+            return POST_FAILED
+        shown = self._show(content)
+        self._sync_timer()
+        return POST_SHOWN if shown else POST_FAILED
 
     def remove(self, tag: str) -> None:
-        card = self._cards.pop(tag, None)
-        if self._alive(card):
-            try:
-                card.close()
-            except Exception:
-                pass
+        if self._held is not None and self._held.tag == tag:
+            self._held = None
+        if self._shown is not None and self._shown.tag == tag:
+            self._close_card()
+        self._sync_timer()
 
     def shutdown(self) -> None:
         self._closed = True
-        self._close_all()
+        self._held = None
+        self._close_card()
+        self._sync_timer()
+
+    # --- the clock -------------------------------------------------------------------------------------
+
+    def _sync_timer(self) -> None:
+        """The tick runs only while a card is held or on screen."""
+        want = not self._closed and (self._held is not None or self._card is not None)
+        if want:
+            if self._timer is None:
+                self._timer = QTimer()
+                self._timer.setInterval(constants.network.alerts.CARD_TICK_MS)
+                self._timer.timeout.connect(self.tick)
+            if not self._timer.isActive():
+                self._timer.start()
+        elif self._timer is not None:
+            self._timer.stop()
+            if self._closed:
+                self._timer.deleteLater()
+                self._timer = None
+
+    def tick(self) -> None:
+        """Expire / show a held card, and run the dismiss countdown of the card on screen."""
+        try:
+            self._tick()
+        except Exception as e:
+            logger.debug("Connection card tick failed: %s", e)
+        self._sync_timer()
+
+    def _tick(self) -> None:
+        if self._closed:
+            return
+        alerts = constants.network.alerts
+        now = self._clock()
+        # A tick late by far more than its interval (a sleep, a hung GUI) is not reading time.
+        elapsed = min(max(0.0, now - self._last_tick), 2.0 * alerts.CARD_TICK_MS / 1000.0)
+        self._last_tick = now
+        if self._card is not None and not self._alive(self._card):
+            self._card = self._shown = None   # closed by the user (X, Show history) or by Windows
+        for content in (self._held, self._shown):
+            if content is not None and now - content.since >= alerts.TOAST_EXPIRY_SEC:
+                logger.info("Connection card dropped: older than its %d h expiry.",
+                            alerts.TOAST_EXPIRY_SEC // 3600)
+                if content is self._held:
+                    self._held = None
+                else:
+                    self._close_card()
+        if self._held is None and self._card is None:
+            return
+        if self._user_away():
+            if self._card is not None:
+                self._paused_away = True
+            return
+        if self._held is not None:
+            held, self._held = self._held, None
+            if self._gate_says_no():
+                logger.info("Held connection card not shown: a fullscreen app, a presentation or Do "
+                            "not disturb (dropped, not queued).")
+                self._close_card()
+            elif self._show(held):
+                logger.info("Held connection card shown: the user is back.")
+            return
+        if self._paused_away:
+            # Back after walking away from a card on screen: a full countdown from their return.
+            self._paused_away = False
+            self._remaining = alerts.CARD_DISMISS_MS / 1000.0
+            return
+        if self._hovered(self._card):
+            return
+        self._remaining -= elapsed
+        if self._remaining <= 0:
+            self._close_card()

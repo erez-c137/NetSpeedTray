@@ -330,7 +330,8 @@ class AlertPolicy:
             self._banners.append(now)
             self._set_open_tag(ep.tag)
         else:
-            ep.phase = _SKIPPED   # Windows has us off / nobody there for the card: never queued
+            ep.phase = _SKIPPED   # Windows has us off / the card refused (fullscreen, DND): never queued.
+            # (A card for a user who is AWAY is held by the delivery and reported shown.)
 
     def _rate_allows(self, now: float) -> bool:
         window = self._c.RATE_WINDOW_SEC

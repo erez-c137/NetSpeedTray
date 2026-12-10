@@ -275,6 +275,10 @@ class FakeCard(QObject):
         self.title, self.body, self.action = title, body, action
         self.visible = False
         self.closed = False
+        self.hover = False
+
+    def underMouse(self):
+        return self.hover
 
     def show_at(self, point):
         self.visible = True
@@ -292,15 +296,17 @@ class Anchor:
         return QRect(100, 100, 80, 30)
 
 
-def _card(blocked=False, quiet=False):
+def _card(blocked=False, quiet=False, away=False, clock=None):
+    """``away``: a bool, or a callable (the tests' user presence; never the real machine's idle)."""
     from netspeedtray.views.widget.conn_alert_card import CardDelivery
     made, opened = [], []
 
     def factory(t, b, a):
         made.append(FakeCard(t, b, a))
         return made[-1]
+    kwargs = {} if clock is None else {"clock": clock}
     d = CardDelivery(Anchor(), opened.append, blocked=lambda: blocked, quiet_mode=lambda: quiet,
-                     card_factory=factory)
+                     card_factory=factory, away=away if callable(away) else (lambda: away), **kwargs)
     return d, made, opened
 
 
@@ -357,3 +363,298 @@ def test_no_dead_history_reading_api():
 def test_a_trailing_newline_is_not_a_valid_uri(uri):
     assert parse_activation_uri(uri) is None
     assert TN.find_activation([uri]) is None
+
+
+# --- the portable card waits for the user (2.3, owner 2026-12-10; VM test 12-10 F3) -------------------
+
+class _Clock:
+    def __init__(self, t=1000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+class _Presence:
+    def __init__(self, away=False):
+        self.away = away
+
+    def __call__(self):
+        return self.away
+
+
+def _waiting_card(blocked=False, quiet=False):
+    clock, presence = _Clock(), _Presence()
+    d, made, opened = _card(blocked=blocked, quiet=quiet, away=presence, clock=clock)
+    return d, made, opened, clock, presence
+
+
+def _run(d, clock, seconds, step=1.0):
+    """Advance the clock ``seconds`` in timer-sized steps, ticking the delivery each step."""
+    n = int(round(seconds / step))
+    for _ in range(n):
+        clock.t += step
+        d.tick()
+
+
+_DISMISS_S = constants.network.alerts.CARD_DISMISS_MS / 1000.0
+
+
+def test_card_for_an_active_user_still_hides_after_the_dismiss_time(q_app):
+    d, made, _, clock, _p = _waiting_card()
+    assert d.post("drop-1", "Lost", "x", 1, "a") == POST_SHOWN
+    _run(d, clock, _DISMISS_S - 2)
+    assert made[0].visible
+    _run(d, clock, 3)
+    assert made[0].closed
+
+
+def test_card_posted_while_away_is_held_and_shown_on_the_first_input(q_app):
+    d, made, _, clock, presence = _waiting_card()
+    presence.away = True
+    assert d.post("drop-1", "Lost", "x", 1, "a") == POST_SHOWN   # held: the policy tracks its "back"
+    assert made == []
+    _run(d, clock, 3600)                                         # an hour away: still held, not shown
+    assert made == []
+    presence.away = False                                        # the first input
+    _run(d, clock, 1)
+    assert len(made) == 1 and made[0].visible and made[0].title == "Lost"
+    _run(d, clock, _DISMISS_S + 1)                               # then the usual countdown
+    assert made[0].closed
+
+
+def test_only_the_latest_state_is_held_back_replaces_lost(q_app):
+    d, made, opened, clock, presence = _waiting_card()
+    presence.away = True
+    d.post("drop-1", "Lost", "router", 1, "a")
+    d.post("drop-1", "Lost", "internet", 1, "a", popup=False)    # an escalation rewrites the held one
+    _run(d, clock, 60)
+    d.post("drop-1", "Back online", "down for about 1m", 1, "Show history")
+    _run(d, clock, 60)
+    presence.away = False
+    _run(d, clock, 1)
+    assert [c.title for c in made] == ["Back online"]            # never the stale "lost"
+    assert made[0].action == "Show history"
+    made[0].action_clicked.emit()
+    q_app.processEvents()
+    assert opened == [1]
+
+
+def test_a_silent_escalation_rewrites_the_held_card(q_app):
+    d, made, _, clock, presence = _waiting_card()
+    presence.away = True
+    d.post("drop-1", "Lost", "router", 1, "a")
+    d.post("drop-1", "Lost", "internet", 1, "a", popup=False)
+    presence.away = False
+    _run(d, clock, 1)
+    assert [(c.title, c.body) for c in made] == [("Lost", "internet")]
+
+
+def test_several_outages_while_away_show_only_the_latest(q_app):
+    d, made, _, clock, presence = _waiting_card()
+    presence.away = True
+    d.post("drop-1", "Lost", "a", 1, "x")
+    d.post("drop-1", "Back online", "a", 1, "x")
+    d.post("drop-2", "Lost", "b", 2, "x")
+    d.post("drop-2", "Back online", "b", 2, "x")
+    d.post("repeat", "Keeps dropping", "c", None, "x")           # the rate limit's notice, as toasts
+    presence.away = False
+    _run(d, clock, 1)
+    assert [c.title for c in made] == ["Keeps dropping"]
+
+
+def test_a_silent_update_for_another_tag_never_replaces_the_held_card(q_app):
+    d, made, _, clock, presence = _waiting_card()
+    presence.away = True
+    d.post("drop-2", "Lost", "b", 2, "x")
+    d.post("drop-1", "Lost", "old", 1, "x", popup=False)
+    presence.away = False
+    _run(d, clock, 1)
+    assert [(c.title, c.body) for c in made] == [("Lost", "b")]
+
+
+def test_a_held_card_removed_by_the_policy_is_never_shown(q_app):
+    d, made, _, clock, presence = _waiting_card()
+    presence.away = True
+    d.post("drop-1", "Lost", "x", 1, "a")
+    d.remove("drop-1")                                           # e.g. Windows' verdict cleared
+    presence.away = False
+    _run(d, clock, 2)
+    assert made == []
+
+
+def test_a_held_card_past_the_expiry_is_dropped_silently(q_app):
+    d, made, _, clock, presence = _waiting_card()
+    presence.away = True
+    d.post("drop-1", "Lost", "x", 1, "a")
+    clock.t += constants.network.alerts.TOAST_EXPIRY_SEC - 5
+    d.tick()
+    _run(d, clock, 10)
+    presence.away = False
+    _run(d, clock, 2)
+    assert made == []
+
+
+def test_a_held_card_just_inside_the_expiry_is_shown(q_app):
+    d, made, _, clock, presence = _waiting_card()
+    presence.away = True
+    d.post("drop-1", "Lost", "x", 1, "a")
+    clock.t += constants.network.alerts.TOAST_EXPIRY_SEC - 10
+    d.tick()
+    presence.away = False
+    _run(d, clock, 1)
+    assert len(made) == 1 and made[0].visible
+
+
+def test_countdown_runs_only_while_the_user_is_active(q_app):
+    d, made, _, clock, presence = _waiting_card()
+    d.post("drop-1", "Lost", "x", 1, "a")
+    _run(d, clock, 5)
+    presence.away = True                                         # walked away with the card up
+    _run(d, clock, 600)
+    assert made[0].visible and not made[0].closed
+    presence.away = False
+    _run(d, clock, _DISMISS_S - 2)                               # a full countdown from the return
+    assert made[0].visible
+    _run(d, clock, 3)
+    assert made[0].closed
+
+
+def test_hovering_the_card_pauses_the_countdown(q_app):
+    d, made, _, clock, _p = _waiting_card()
+    d.post("drop-1", "Lost", "x", 1, "a")
+    _run(d, clock, 10)
+    made[0].hover = True
+    _run(d, clock, 120)
+    assert made[0].visible
+    made[0].hover = False                                        # resumes where it stopped (~5 s left)
+    _run(d, clock, 3)
+    assert made[0].visible
+    _run(d, clock, 3)
+    assert made[0].closed
+
+
+def test_a_late_tick_does_not_eat_the_countdown(q_app):
+    """A sleep / hung GUI between two ticks is not reading time."""
+    d, made, _, clock, _p = _waiting_card()
+    d.post("drop-1", "Lost", "x", 1, "a")
+    clock.t += 3600
+    d.tick()
+    assert made[0].visible
+
+
+@pytest.mark.parametrize("blocked,quiet", [(True, False), (False, True)])
+def test_a_held_card_refused_on_return_is_dropped_not_queued(q_app, blocked, quiet):
+    """Fullscreen / presentation / modal / Do not disturb keep their rule: dropped, not queued."""
+    gate = {"blocked": False, "quiet": False}
+    from netspeedtray.views.widget.conn_alert_card import CardDelivery
+    made = []
+    clock, presence = _Clock(), _Presence(True)
+    d = CardDelivery(Anchor(), lambda o: None, blocked=lambda: gate["blocked"],
+                     quiet_mode=lambda: gate["quiet"],
+                     card_factory=lambda t, b, a: made.append(FakeCard(t, b, a)) or made[-1],
+                     away=presence, clock=clock)
+    d.post("drop-1", "Lost", "x", 1, "a")
+    gate["blocked"], gate["quiet"] = blocked, quiet
+    presence.away = False
+    _run(d, clock, 1)
+    gate["blocked"] = gate["quiet"] = False
+    _run(d, clock, 5)
+    assert made == []
+
+
+def test_a_new_card_while_away_replaces_the_one_on_screen(q_app):
+    d, made, _, clock, presence = _waiting_card()
+    d.post("drop-1", "Lost", "x", 1, "a")
+    presence.away = True
+    d.post("drop-1", "Back online", "y", 1, "a")
+    assert made[0].closed and len(made) == 1                     # the stale "lost" is gone at once
+    presence.away = False
+    _run(d, clock, 1)
+    assert len(made) == 2 and made[1].title == "Back online" and made[1].visible
+
+
+def test_the_card_timer_runs_only_while_a_card_is_held_or_shown(q_app):
+    d, made, _, clock, presence = _waiting_card()
+    assert d._timer is None
+    presence.away = True
+    d.post("drop-1", "Lost", "x", 1, "a")
+    assert d._timer is not None and d._timer.isActive()
+    assert d._timer.interval() == constants.network.alerts.CARD_TICK_MS
+    presence.away = False
+    _run(d, clock, _DISMISS_S + 3)
+    assert made[0].closed and not d._timer.isActive()
+    d.post("drop-2", "Lost", "x", 2, "a")
+    made[1].close()                                              # the user closed it (X)
+    d.tick()
+    assert not d._timer.isActive()
+    d.shutdown()
+    assert d._timer is None
+
+
+def test_shutdown_drops_a_held_card(q_app):
+    d, made, _, clock, presence = _waiting_card()
+    presence.away = True
+    d.post("drop-1", "Lost", "x", 1, "a")
+    d.shutdown()
+    presence.away = False
+    d.tick()
+    assert made == []
+
+
+def test_the_real_card_has_no_flyout_timer_of_its_own(q_app, monkeypatch):
+    """The Flyout's own auto-dismiss would close the card on time even while the user is away."""
+    from netspeedtray.views import flyout as flyout_mod
+    from netspeedtray.views.widget.conn_alert_card import CardDelivery
+    seen = {}
+
+    class _Spy:
+        def __init__(self, title, body, action_text=None, auto_dismiss_ms=12000, **kw):
+            seen["ms"] = auto_dismiss_ms
+    monkeypatch.setattr(flyout_mod, "Flyout", _Spy)
+    CardDelivery(Anchor(), lambda o: None, away=lambda: False)._make("t", "b", "a")
+    assert seen["ms"] == 0
+
+
+def test_user_away_is_locked_or_idle_never_busy(monkeypatch):
+    from netspeedtray.utils import user_presence as up
+    monkeypatch.setattr(up, "idle_seconds", lambda: 5.0)
+    monkeypatch.setattr(up, "notification_state", lambda: up.QUNS_NOT_PRESENT)
+    assert up.user_away(120) is True                              # locked / screen saver
+    for busy in (up.QUNS_BUSY, up.QUNS_RUNNING_D3D_FULL_SCREEN, up.QUNS_PRESENTATION_MODE):
+        monkeypatch.setattr(up, "notification_state", lambda b=busy: b)
+        assert up.user_away(120) is False                         # someone IS there: the gate's call
+    monkeypatch.setattr(up, "notification_state", lambda: None)
+    monkeypatch.setattr(up, "idle_seconds", lambda: 120.0)
+    assert up.user_away(120) is True
+    monkeypatch.setattr(up, "idle_seconds", lambda: None)
+    assert up.user_away(120) is False                             # fails open
+
+
+def test_the_default_away_probe_uses_the_card_idle_limit(monkeypatch):
+    from netspeedtray.utils import user_presence as up
+    from netspeedtray.views.widget import conn_alert_card as cac
+    seen = []
+    monkeypatch.setattr(up, "user_away", lambda s: seen.append(s) or True)
+    assert cac.user_away() is True
+    assert seen == [constants.network.alerts.CARD_MAX_IDLE_S]
+
+
+def test_the_real_flyout_card_closes_on_the_delivery_countdown_and_pauses_under_the_pointer(qtbot):
+    from PyQt6.QtCore import Qt
+    from netspeedtray.views.widget.conn_alert_card import CardDelivery
+    clock, presence = _Clock(), _Presence()
+    d = CardDelivery(Anchor(), lambda o: None, blocked=lambda: False, quiet_mode=lambda: False,
+                     away=presence, clock=clock)
+    assert d.post("drop-1", "Lost", "x", 1, "Show history") == POST_SHOWN
+    card = d._card
+    assert card.isVisible() and not card._timer.isActive()        # no Flyout timer: ours only
+    card.setAttribute(Qt.WidgetAttribute.WA_UnderMouse, True)       # the pointer is on it
+    _run(d, clock, _DISMISS_S + 5)
+    assert card.isVisible()
+    card.setAttribute(Qt.WidgetAttribute.WA_UnderMouse, False)
+    _run(d, clock, _DISMISS_S + 1)
+    assert d._card is None
+    from PyQt6 import sip
+    qtbot.waitUntil(lambda: sip.isdeleted(card) or not card.isVisible())
+    d.shutdown()

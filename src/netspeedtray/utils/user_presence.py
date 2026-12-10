@@ -65,3 +65,15 @@ def notice_would_go_unseen(max_idle_s: float) -> bool:
         return True
     idle = idle_seconds()
     return idle is not None and idle >= max_idle_s
+
+
+def user_away(max_idle_s: float) -> bool:
+    """True while nobody is at the screen: the session is locked / a screen saver runs (the shell's
+    QUNS_NOT_PRESENT) or there has been no input for ``max_idle_s``. Narrower than
+    notice_would_go_unseen - a fullscreen app or a presentation means someone IS there, busy. The
+    portable connection card waits through this (views/widget/conn_alert_card) and is shown on the
+    first input after it ends. Fails open (False)."""
+    if notification_state() == QUNS_NOT_PRESENT:
+        return True
+    idle = idle_seconds()
+    return idle is not None and idle >= max_idle_s
