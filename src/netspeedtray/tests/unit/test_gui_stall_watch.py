@@ -410,6 +410,48 @@ def test_a_real_stall_dumps_the_gui_stack_into_the_crash_log(tmp_path):
     assert "written=True" in text
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows loader lock")
+def test_a_stall_while_a_thread_starts_still_dumps_the_gui_stack(tmp_path):
+    """VM 2026-12-10 (F5): a 4.5 s stall dumped only "Timeout (0:00:03)!" + "<freed thread state>".
+    CPython's dump starts at the newest thread state and stops at one with thread_id 0 - a thread
+    Thread.start() has created but whose OS thread has not run yet, e.g. while the loader lock is
+    held. Reproduced here exactly: another thread holds the loader lock, the main thread starts a
+    thread and waits for it. faulthandler's block has no stack; crash_log's own sampler then writes
+    the main thread's, naming the stuck frame. (A normal stall is still faulthandler's alone, one
+    block: test_a_real_stall_dumps_the_gui_stack_into_the_crash_log.)"""
+    env = dict(os.environ, APPDATA=str(tmp_path), PYTHONPATH=str(SRC))
+    code = (
+        "import ctypes, threading, time\n"
+        "from ctypes import wintypes\n"
+        "from netspeedtray import crash_log\n"
+        "crash_log.enable(); crash_log.startup_complete()\n"
+        "ntdll = ctypes.WinDLL('ntdll')\n"
+        "ntdll.LdrLockLoaderLock.argtypes = [wintypes.ULONG, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t)]\n"
+        "ntdll.LdrUnlockLoaderLock.argtypes = [wintypes.ULONG, ctypes.c_size_t]\n"
+        "locked = threading.Event()\n"
+        "def hold():\n"
+        "    cookie = ctypes.c_size_t(0)\n"
+        "    ntdll.LdrLockLoaderLock(0, None, ctypes.byref(cookie))\n"
+        "    locked.set(); time.sleep(2.5)\n"
+        "    ntdll.LdrUnlockLoaderLock(0, cookie.value)\n"
+        "assert crash_log.arm_stall_dump(0.5)\n"
+        "time.sleep(0.2)\n"   # faulthandler's watchdog thread and the sampler are up before the lock
+        "threading.Thread(target=hold, daemon=True).start(); locked.wait()\n"
+        "def stuck_starting_a_thread():\n"
+        "    threading.Thread(target=lambda: None).start()\n"
+        "stuck_starting_a_thread()\n"
+        "crash_log.note('written=%s' % crash_log.stall_dump_written())\n"
+        "crash_log.cancel_stall_dump()\n"
+    )
+    subprocess.run([sys.executable, "-c", code], env=env, timeout=60,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    text = (tmp_path / "NetSpeedTray" / crash_log.CRASH_LOG_FILENAME).read_text(
+        encoding="utf-8", errors="replace")
+    assert "<freed thread state>" in text, text           # the CPython behavior, reproduced
+    assert "own sampler" in text and "in stuck_starting_a_thread" in text, text
+    assert "written=True" in text
+
+
 # --------------------------------------------------------------------- cost: no timer, no thread
 
 def test_the_watch_owns_no_timer_and_no_thread():
