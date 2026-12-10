@@ -889,6 +889,28 @@ def semantic_colors() -> dict:
     }
 
 
+def monitor_colors() -> dict:
+    """``semantic_colors()`` for the Monitor window's own surfaces (the shell, its tab bar and the
+    Overview / Network / Hardware tabs), plus ``accent_text`` (text ON an accent fill) and
+    ``high_contrast``.
+
+    With a contrast theme on, every token is the theme's own system color - the Connection history
+    sheet's rule (views/monitor/connection_history_sheet.py): COLOR_WINDOW for surfaces and fills,
+    COLOR_WINDOWTEXT for text, secondary text (no theme grays) and strokes, COLOR_HIGHLIGHT /
+    COLOR_HIGHLIGHTTEXT for the accent. Without this the Monitor kept its light Fluent palette under
+    High Contrast while only its frame followed (VM 2026-12-10, F4; the same since 2.0)."""
+    c = semantic_colors()
+    c["accent_text"] = "white"
+    c["high_contrast"] = False
+    from netspeedtray.utils.taskbar_appearance import read_high_contrast_ui_colors
+    hc = read_high_contrast_ui_colors()
+    if hc:
+        c.update(card_bg=hc["background"], subtle_fill=hc["background"], card_stroke=hc["text"],
+                 text_primary=hc["text"], text_secondary=hc["text"], accent=hc["highlight"],
+                 accent_text=hc["highlight_text"], high_contrast=True)
+    return c
+
+
 # The app's own "Reduce motion" setting (config `reduce_motion`), pushed in by set_app_reduce_motion()
 # whenever config is applied. ON forces reduced motion; OFF defers to the Windows setting.
 _app_reduce_motion = False

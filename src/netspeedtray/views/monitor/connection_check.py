@@ -802,7 +802,7 @@ class ConnectionCheckSheet(QDialog):
 def make_check_button(i18n) -> QToolButton:
     """The "Check connection" action, styled like the Overview header's Export action - the same
     control on the network hero and in the Network tab header."""
-    c = su.semantic_colors()
+    c = su.monitor_colors()   # a Monitor-tab control (network hero, Network header)
     btn = QToolButton()
     btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
     # Fluent "Globe" - the right-click menu's and the running panel's Check connection glyph (U2).
@@ -824,7 +824,7 @@ def make_check_button(i18n) -> QToolButton:
 def make_history_button(i18n) -> QToolButton:
     """The Network tab's "Connection history" button (2.3 C5): the Check connection button's look,
     icon only (Fluent "History"), named in its tooltip and accessible name."""
-    c = su.semantic_colors()
+    c = su.monitor_colors()
     btn = QToolButton()
     btn.setObjectName("connectionHistoryButton")
     btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)

@@ -127,7 +127,7 @@ class NetworkHeader(QWidget):
                  graph_host=None) -> None:
         super().__init__(parent)
         self._i18n = i18n
-        c = su.semantic_colors()
+        c = su.monitor_colors()
 
         # One calm, full-width band: the Download/Upload totals as the headline (left), and the two
         # controls - interface filter + the SAME timeline dropdown the Overview uses - given proper room
@@ -207,7 +207,7 @@ class NetworkHeader(QWidget):
             f"QMenu {{ background: {c['card_bg']}; color: {c['text_primary']};"
             f" border: 1px solid {c['card_stroke']}; border-radius: 6px; padding: 4px; }}"
             f" QMenu::item {{ padding: 5px 28px 5px 12px; border-radius: 4px; }}"
-            f" QMenu::item:selected {{ background: {c['accent']}; color: white; }}")
+            f" QMenu::item:selected {{ background: {c['accent']}; color: {c['accent_text']}; }}")
         self._iface_btn.setMenu(self._iface_menu)
         self.set_interfaces([])   # build the menu (just "All Interfaces") + label the button
         controls.addWidget(self._iface_btn, 0, Qt.AlignmentFlag.AlignVCenter)

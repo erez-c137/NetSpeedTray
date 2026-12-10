@@ -28,7 +28,7 @@ class _TeleTile(QFrame):
     def __init__(self, caption: str, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setObjectName("teleTile")
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         # One card recipe everywhere: 8px RADIUS_CARD + a 1px card_stroke (was 4px control-radius with no
         # stroke, so the same metrics read as two different containers across tabs).
         self.setStyleSheet(

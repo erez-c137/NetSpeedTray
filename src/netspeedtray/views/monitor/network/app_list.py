@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional, Sequence
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QPainter, QColor
 from PyQt6.QtWidgets import (
     QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QSizePolicy,
@@ -66,7 +66,7 @@ class _ActivityBar(QWidget):
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         h = min(self.height(), 8)
         y = (self.height() - h) / 2.0
         r = h / 2.0
@@ -74,9 +74,17 @@ class _ActivityBar(QWidget):
         try:
             p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             p.setPen(Qt.PenStyle.NoPen)
-            track = QColor(c["card_stroke"])
-            p.setBrush(track)
-            p.drawRoundedRect(0, int(y), self.width(), h, r, r)
+            if c["high_contrast"]:
+                # A contrast theme: an outlined empty track (a filled one in the text color read
+                # as a full bar), the fill in Highlight / the text color.
+                p.setPen(QColor(c["card_stroke"]))
+                p.setBrush(QColor(c["card_bg"]))
+                p.drawRoundedRect(QRectF(0.5, y + 0.5, self.width() - 1.0, h - 1.0), r, r)
+                p.setPen(Qt.PenStyle.NoPen)
+            else:
+                track = QColor(c["card_stroke"])
+                p.setBrush(track)
+                p.drawRoundedRect(0, int(y), self.width(), h, r, r)
             fill_w = int(self.width() * self._frac)
             if fill_w > 0:
                 # Solid muted fill for idle (an alpha override washed it out on the light track);
@@ -103,7 +111,7 @@ class AppRow(QFrame):
         self.setObjectName("appRow")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)   # keyboard-reachable, not mouse-only
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         lay = QHBoxLayout(self)
         lay.setContentsMargins(8, 5, 8, 5)
         lay.setSpacing(12)
@@ -149,7 +157,7 @@ class AppRow(QFrame):
     def _apply_row_style(self, colors: Optional[dict] = None) -> None:
         # Selected row gets a subtle fill + a left accent stripe; hover gives a lighter fill so the
         # whole list reads as clickable. Re-resolved on each call so a theme switch is picked up.
-        c = su.semantic_colors() if colors is None else colors
+        c = su.monitor_colors() if colors is None else colors
         if self._selected:
             sheet = (
                 f"#appRow {{ background: {c['subtle_fill']}; border-radius: {tokens.RADIUS_CONTROL}px;"
@@ -178,7 +186,7 @@ class AppRow(QFrame):
 
         # Dim idle apps so the eye lands on what's actually talking. Re-resolve colors each tick so
         # a mid-session light/dark switch is picked up (the bar already re-reads per paint).
-        c = su.semantic_colors() if colors is None else colors
+        c = su.monitor_colors() if colors is None else colors
         name_color = c["text_primary"] if active else c["text_secondary"]
         sheet = f"color: {name_color}; background: transparent;"
         self._apply_row_style(c)
@@ -217,7 +225,7 @@ class AppBarList(QWidget):
         self._row_data: Dict[str, Dict[str, Any]] = {}   # latest payload row per identity_key
         self._selected_key: Optional[str] = None
         self._scroll_pending = False   # one-shot: bring a freshly-selected row into view after relayout
-        c = su.semantic_colors()
+        c = su.monitor_colors()
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -278,7 +286,7 @@ class AppBarList(QWidget):
                                                str(r.get("display_name", "")).casefold()))
         seen = set()
         ordered: List[AppRow] = []
-        colors = su.semantic_colors() if rows else None
+        colors = su.monitor_colors() if rows else None
         for r in rows:
             key = _row_key(r)
             seen.add(key)

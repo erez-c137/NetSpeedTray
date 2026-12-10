@@ -34,7 +34,7 @@ class ConnectionDetailPanel(QWidget):
         self._i18n = i18n
         self._last_name = ""
         self._current_key = ""   # which app the body currently shows (to decide scroll reset vs keep)
-        c = su.semantic_colors()
+        c = su.monitor_colors()
 
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 8, 8, 12)

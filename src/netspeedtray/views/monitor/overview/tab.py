@@ -424,10 +424,14 @@ class OverviewTab(QWidget):
         self._vram_series: Deque[float] = deque(maxlen=120)
 
         dark = su.is_dark_mode()
+        _mc = su.monitor_colors()
+        hc_text = _mc["text_primary"] if _mc["high_contrast"] else None
 
         def accent(key: str) -> str:
+            if hc_text:   # a contrast theme: the theme's text color, not the metric hues
+                return hc_text
             pair = _ACCENTS.get(key)
-            return (pair[0] if dark else pair[1]) if pair else su.semantic_colors()["accent"]
+            return (pair[0] if dark else pair[1]) if pair else su.monitor_colors()["accent"]
 
         # The global timeline scopes every card to real DB history; default to the saved period (24h
         # if unset), so the control center opens on history, not "since the page opened".
@@ -488,7 +492,7 @@ class OverviewTab(QWidget):
         content = QWidget()
         content.setStyleSheet("background: transparent;")
 
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         _m = constants.layout.MONITOR_BODY_MARGIN
 
         # --- Header band: a discoverable Export action (left) + the timeline dropdown (right). It lives
@@ -1212,7 +1216,7 @@ class OverviewTab(QWidget):
         gw = getattr(mw, "latency_gw", None)
         anchor = getattr(mw, "latency_anchor", None)
         label = self._latency_label(hop)
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         colors = constants.network.latency.VERDICT_COLORS
         name = f"<span style='color:{c['text_primary']};'>{label}:</span> "
         if count == 0:
@@ -1241,7 +1245,7 @@ class OverviewTab(QWidget):
         return out, hop
 
     def _checking_html(self, hop) -> str:
-        sub = su.semantic_colors()["text_secondary"]
+        sub = su.monitor_colors()["text_secondary"]
         return (f"<span style='color:{sub};'>{self._latency_label(hop)}: "
                 f"{self._tr('CONN_HEALTH_CHECKING', 'checking…')}</span>")
 
@@ -1434,7 +1438,7 @@ class OverviewTab(QWidget):
         verdict = latency_verdict(ms, loss)
         word = self._tr(_VERDICT_KEYS[verdict][0], _VERDICT_KEYS[verdict][1])
         color = constants.network.latency.VERDICT_COLORS[verdict]
-        sub = su.semantic_colors()["text_secondary"]
+        sub = su.monitor_colors()["text_secondary"]
         out = f"<span style='color:{color};'>{label}: {word}</span>"
         detail = []
         if ms is not None:
