@@ -21,7 +21,7 @@ from PyQt6.QtCore import (Qt, QSize, pyqtSignal, QPropertyAnimation, QEasingCurv
                           QRectF)
 from PyQt6.QtGui import QFont, QPaintEvent, QPainter, QColor, QIcon
 from netspeedtray.utils.styles import (
-    toggle_style, slider_style, font as token_font, semantic_colors, get_accent_color,
+    toggle_style, slider_style, font as token_font, semantic_colors, monitor_colors, get_accent_color,
     prefers_reduced_motion, is_dark_mode, ui_font, ui_family_css, icon_font_family, symbol_face, set_ui_text, face_for_text, set_text_in_face, apply_text_face,
 )
 from netspeedtray.constants.styles import styles as tokens
@@ -1339,7 +1339,7 @@ class ColorField(QWidget):
         return None
 
     def _apply_swatch(self) -> None:
-        c = semantic_colors()
+        c = monitor_colors()   # the Monitor flyout's swatch: outlined in the text color under High Contrast
         self._swatch.setStyleSheet(
             f"QPushButton {{ background-color: {self._hex}; border: 1px solid {c['card_stroke']}; "
             f"border-radius: {tokens.RADIUS_CONTROL}px; }}"

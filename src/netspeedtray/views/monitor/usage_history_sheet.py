@@ -124,10 +124,10 @@ class UsageHistorySheet(QDialog):
 
         self.setModal(True)
         self.setWindowTitle(self._tr("USAGE_HISTORY_TITLE", "Usage history"))
-        self.setStyleSheet(su.dialog_style())
+        self.setStyleSheet(su.monitor_dialog_style())
         self.setMinimumSize(520, 520)
 
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         self._c = c
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 18)
@@ -176,7 +176,7 @@ class UsageHistorySheet(QDialog):
         foot = QHBoxLayout()
         foot.addStretch(1)
         self._export_btn = QPushButton(self._tr("USAGE_HISTORY_EXPORT", "Export CSV…"))
-        self._export_btn.setStyleSheet(su.button_style(accent=True))
+        self._export_btn.setStyleSheet(su.monitor_button_style(accent=True))
         self._export_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._export_btn.setEnabled(False)            # nothing to export until the rows are in
         self._export_btn.clicked.connect(self._export)

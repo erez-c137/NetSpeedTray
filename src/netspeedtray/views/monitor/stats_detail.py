@@ -221,10 +221,10 @@ class StatsDetailSheet(QDialog):
 
         self.setModal(True)
         self.setWindowTitle(self._tr("STATS_DETAIL_TITLE", "Statistics"))
-        self.setStyleSheet(su.dialog_style())
+        self.setStyleSheet(su.monitor_dialog_style())
         self.setMinimumWidth(440)
 
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 18)
         root.setSpacing(14)
@@ -552,13 +552,13 @@ class StatsDetailSheet(QDialog):
         row = QHBoxLayout()
         row.setSpacing(8)
         copy_btn = QPushButton(self._tr("STATS_DETAIL_COPY", "Copy figures"))
-        copy_btn.setStyleSheet(su.button_style(accent=False))
+        copy_btn.setStyleSheet(su.monitor_button_style(accent=False))
         copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         copy_btn.clicked.connect(self._copy)
         copy_btn.setEnabled(False)   # nothing to copy until the figures have loaded
         self._copy_btn = copy_btn
         export_btn = QPushButton(self._tr("STATS_DETAIL_EXPORT", "Export period (CSV)…"))
-        export_btn.setStyleSheet(su.button_style(accent=True))
+        export_btn.setStyleSheet(su.monitor_button_style(accent=True))
         export_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         export_btn.clicked.connect(self._export)
         row.addWidget(copy_btn)

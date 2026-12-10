@@ -96,6 +96,14 @@ class _ActivityBar(QWidget):
             p.end()
 
 
+def _label_sheet(c: dict, color: str) -> str:
+    """An app row label's own sheet. A contrast theme leaves its color to the row's sheet, which
+    switches it to HighlightText on the Highlight fill (a label's own color would win over it)."""
+    if c.get("high_contrast"):
+        return "background: transparent;"
+    return f"color: {color}; background: transparent;"
+
+
 class AppRow(QFrame):
     """One app: name (elided) + activity bar + live-connection count. Clickable: selecting a row
     opens the detail panel for that app (its hosts + live connections)."""
@@ -119,7 +127,7 @@ class AppRow(QFrame):
         self._name = QLabel("")
         self._name.setFont(su.font(tokens.TYPE_BODY))
         self._name.setFixedWidth(_NAME_W)
-        self._name.setStyleSheet(f"color: {c['text_primary']}; background: transparent;")
+        self._name.setStyleSheet(_label_sheet(c, c['text_primary']))
 
         self._bar = _ActivityBar()
 
@@ -127,7 +135,7 @@ class AppRow(QFrame):
         self._count.setFont(su.font(tokens.TYPE_BODY))
         self._count.setFixedWidth(_COUNT_W)
         self._count.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self._count.setStyleSheet(f"color: {c['text_secondary']}; background: transparent;")
+        self._count.setStyleSheet(_label_sheet(c, c['text_secondary']))
 
         lay.addWidget(self._name)
         lay.addWidget(self._bar, 1)
@@ -168,6 +176,17 @@ class AppRow(QFrame):
                 f" border-left: 2px solid transparent; }}"
                 f" #appRow:hover {{ background: {c['subtle_fill']}; }}"
                 f" #appRow:focus {{ background: {c['subtle_fill']}; border-left: 2px solid {c['accent']}; }}")
+        if c.get("high_contrast"):
+            # A contrast theme: selected, hover and focus as a Highlight fill (the history sheet's
+            # rule); the row's labels take HighlightText through AppRow's own sheet below.
+            hi = f"background: {c['accent']}; border-left: 2px solid {c['accent_text']};"
+            sheet = (f"#appRow {{ background: transparent; border-radius: {tokens.RADIUS_CONTROL}px;"
+                     f" border-left: 2px solid transparent; }}"
+                     f" #appRow QLabel {{ color: {c['text_primary']}; }}"
+                     f" #appRow:hover, #appRow:focus {{ {hi} }}"
+                     f" #appRow:hover QLabel, #appRow:focus QLabel {{ color: {c['accent_text']}; }}")
+            if self._selected:
+                sheet += (f" #appRow {{ {hi} }} #appRow QLabel {{ color: {c['accent_text']}; }}")
         if sheet != self.styleSheet():
             self.setStyleSheet(sheet)
 
@@ -188,7 +207,7 @@ class AppRow(QFrame):
         # a mid-session light/dark switch is picked up (the bar already re-reads per paint).
         c = su.monitor_colors() if colors is None else colors
         name_color = c["text_primary"] if active else c["text_secondary"]
-        sheet = f"color: {name_color}; background: transparent;"
+        sheet = _label_sheet(c, name_color)
         self._apply_row_style(c)
         if sheet != self._name.styleSheet():
             self._name.setStyleSheet(sheet)
