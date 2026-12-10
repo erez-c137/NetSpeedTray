@@ -896,7 +896,7 @@ class WidgetRenderer:
             
         painter.fillRect(rect, self._cached_bg_color)
 
-    def draw_network_speeds(self, painter: QPainter, upload: float, download: float, width: int, height: int, config: RenderConfig, layout_mode: str = 'vertical', x_offset: int = 0, slot_width: Optional[int] = None, fixed_width: Optional[int] = None, identity_text: Optional[str] = None, identity_color: Optional[str] = None, identity_solid: bool = False, identity_ssid: Optional[str] = None, y_offset: int = 0) -> None:
+    def draw_network_speeds(self, painter: QPainter, upload: float, download: float, width: int, height: int, config: RenderConfig, layout_mode: str = 'vertical', x_offset: int = 0, slot_width: Optional[int] = None, fixed_width: Optional[int] = None, identity_text: Optional[str] = None, identity_color: Optional[str] = None, identity_solid: bool = False, identity_ssid: Optional[str] = None, y_offset: int = 0, right_align: bool = True) -> None:
         """Draws current upload and download speeds.
 
         identity_text: optional network-identity band tag (e.g. "5G") drawn to the right of the unit
@@ -905,6 +905,8 @@ class WidgetRenderer:
         (IDENTITY_BAND_REFERENCE), so a 2.4G<->5G change never shifts the layout.
         y_offset: top of the band (`height` tall) the readout is centered in; side_by_side on a side
         taskbar stacks its segments in bands down the widget.
+        right_align: when True (tray-side dock), spare slot_width lands on the left so the readout
+        hugs the hardware / tray; when False (left-anchored pin), spare width stays on the right.
         """
         try:
             cols = self._speed_columns(upload, download, config)
@@ -918,16 +920,16 @@ class WidgetRenderer:
             vertical_gap = config.line_spacing
             margin = constants.renderer.TEXT_MARGIN
 
-            # Right-align the whole readout inside its reserved slot (side_by_side) so the network hugs
-            # the hardware instead of floating left in the worst-case width. The slack lands on the left,
-            # toward the app icons; both rows shift equally so the arrows stay mutually aligned.
+            # Right-align the whole readout inside its reserved slot (side_by_side) when docked at
+            # the tray so the network hugs the hardware instead of floating left in the worst-case
+            # width; a left-anchored pinned widget sets right_align=False so slack stays on the right.
             # v2.1: reserve the identity badge slot (SSID pill / band pill / compound capsule) so
             # right-align accounts for it and the layout reserves the same amount. Matches
             # NetworkSpeedWidget._identity_reserve_px (same identity_layout geometry).
             identity_badge_w, identity_parts = identity_layout(self.metrics, identity_ssid, identity_text)
             identity_reserve = (IDENTITY_BAND_GAP_PX + identity_badge_w) if identity_badge_w else 0
             block_width = max_arrow_width + arrow_gap + number_area_width + unit_gap + max_unit_width + identity_reserve
-            if slot_width and slot_width > block_width + 2 * margin:
+            if right_align and slot_width and slot_width > block_width + 2 * margin:
                 x_offset += slot_width - block_width - 2 * margin
 
             # Fixed Offsets (Arrow and Number start are fixed)

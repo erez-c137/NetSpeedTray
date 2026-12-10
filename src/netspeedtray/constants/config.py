@@ -202,6 +202,11 @@ class ConfigConstants:
     DEFAULT_START_WITH_WINDOWS: Final[bool] = True
     DEFAULT_TRAY_OFFSET_X: Final[int] = 0
     DEFAULT_TRAY_OFFSET_Y: Final[int] = 3
+    # The left-anchor pin's drag offset (`left_anchor_drag_dx`): how far RIGHT of the left anchor
+    # (the Widgets/weather button's right edge, or the bar's left edge) the user dragged the
+    # widget, in logical px. Never negative - the widget cannot be dragged onto the shell button
+    # it is anchored off. Reset position clears it back to 0.
+    DEFAULT_LEFT_ANCHOR_DRAG_DX: Final[int] = 0
     # Pre-1.3.0 tray_offset_x defaults (10 up to 1.2.0, then 1, then 3; 0 since 1.3.0). Every
     # config those versions saved carries one of them although the user never moved the widget, so
     # Reset position (shown only once the widget was moved) treats them as the default too (rc.2 W6).
@@ -345,6 +350,11 @@ class ConfigConstants:
         "pause_in_menu": False,            # opt-in: surface Pause/Resume in the right-click menu
         "usage_history_in_menu": DEFAULT_USAGE_HISTORY_IN_MENU,  # opt-in: Usage history in the menu (#619)
         "lock_position_in_menu": DEFAULT_LOCK_POSITION_IN_MENU,  # opt-in: Lock position in the menu (#616)
+        "pin_left_edge": False,            # opt-in: anchor the widget to the left end of a top/bottom taskbar (Widget page)
+        # The pin's drag offset: how far right of the left anchor the user dragged the widget
+        # (logical px, >= 0 - measured from the anchor, never from tray_offset_x). Cleared by
+        # Reset position, like the tray drag offsets.
+        "left_anchor_drag_dx": DEFAULT_LEFT_ANCHOR_DRAG_DX,
         "context_menu_hidden_items": list(DEFAULT_CONTEXT_MENU_HIDDEN_ITEMS),  # ids from CONTEXT_MENU_HIDEABLE_ITEMS
         "dark_mode": DEFAULT_DARK_MODE,
         "history_period": data.history_period.DEFAULT_PERIOD,
@@ -455,6 +465,9 @@ class ConfigConstants:
         # The tray_offset_x the user dropped the widget at ON the app buttons (#24 drop baseline): the
         # yield stays off for that spot, across restarts, until a probe sees it clear once. None = none.
         "app_overlap_drop_offset": None,
+        # The left_anchor_drag_dx the user dropped the pinned widget at ON the app buttons (#24
+        # left-anchor drop baseline): same contract as app_overlap_drop_offset on the tray side.
+        "left_anchor_drop_offset": None,
         "cpu_load_high_threshold": DEFAULT_CPU_LOAD_HIGH_THRESHOLD,
         "cpu_load_low_threshold": DEFAULT_CPU_LOAD_LOW_THRESHOLD,
         "gpu_load_high_threshold": DEFAULT_GPU_LOAD_HIGH_THRESHOLD,
@@ -554,6 +567,8 @@ class ConfigConstants:
         "pause_in_menu": {"type": bool, "default": False},
         "usage_history_in_menu": {"type": bool, "default": DEFAULT_USAGE_HISTORY_IN_MENU},
         "lock_position_in_menu": {"type": bool, "default": DEFAULT_LOCK_POSITION_IN_MENU},
+        "pin_left_edge": {"type": bool, "default": False},
+        "left_anchor_drag_dx": {"type": int, "default": DEFAULT_LEFT_ANCHOR_DRAG_DX, "min": 0, "max": 10000},
         # "item_choices": unknown ids (incl. "settings"/"exit", which always show) are dropped one by
         # one and duplicates collapsed - a bad entry never costs the user the rest of the list. The default
         # is its own list (as in DEFAULT_CONFIG), never the shared constant.
@@ -658,6 +673,7 @@ class ConfigConstants:
         "app_overlap_notice_shown": {"type": bool, "default": False},
         "second_launch_notice_shown": {"type": bool, "default": False},
         "app_overlap_drop_offset": {"type": (int, type(None)), "default": None},
+        "left_anchor_drop_offset": {"type": (int, type(None)), "default": None},
         "cpu_load_high_threshold": {"type": (int, float), "default": DEFAULT_CPU_LOAD_HIGH_THRESHOLD, "min": 0, "max": 100},
         "cpu_load_low_threshold": {"type": (int, float), "default": DEFAULT_CPU_LOAD_LOW_THRESHOLD, "min": 0, "max": 100},
         "gpu_load_high_threshold": {"type": (int, float), "default": DEFAULT_GPU_LOAD_HIGH_THRESHOLD, "min": 0, "max": 100},
