@@ -85,7 +85,7 @@ class SettingsDialog(QDialog):
         "app_overlap_drop_offset", "second_launch_notice_shown", "internet_offer_declines", "conn_state_taught",
         "connection_alert_open",
         "first_run_tip_shown", "last_seen_version", "first_seen_at", "support_prompt_shown",
-        "cpu_sensor_source_last", "gpu_sensor_source_last",
+        "cpu_sensor_source_last", "gpu_sensor_source_last", "locked_positions",
     )
 
     def __init__(

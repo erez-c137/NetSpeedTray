@@ -1,0 +1,226 @@
+"""
+Lock position keeps a docked widget at a fixed spot (2.3, #647).
+
+Before: Lock only blocked dragging. With Free Move off the widget is placed at a fixed distance from
+the tray on every reposition (the 1 s refresh, a tray-width change), so it slid each time a tray icon
+came or went - "Lock position keeps resetting, and the widget keeps moving". Now, while locked, the
+spot is recorded once per screen layout and placement uses it; it still stays on the visible strip,
+the app-button yield still hides it (never moves it), side bars lock too, and turning the lock off
+goes back to the tray-relative placement.
+"""
+from unittest.mock import MagicMock, patch
+
+from PyQt6.QtCore import QPoint, QRect
+
+from netspeedtray import constants
+from netspeedtray.core.position_manager import PositionManager, WindowState
+from netspeedtray.utils.taskbar_utils import TaskbarInfo
+
+W_WIDTH, W_HEIGHT = 190, 48
+BOTTOM_TRAY = (1694, 1032, 1920, 1080)
+WIDER_TRAY = (1646, 1032, 1920, 1080)     # two more tray icons
+
+
+def _bottom_bar(tray=BOTTOM_TRAY, screen_w=1920):
+    screen = MagicMock()
+    screen.name.return_value = "DISPLAY1"
+    screen.geometry.return_value = QRect(0, 0, screen_w, 1080)
+    screen.availableGeometry.return_value = QRect(0, 0, screen_w, 1032)
+    tb = MagicMock(spec=TaskbarInfo)
+    tb.hwnd = 2884060
+    tb.rect = (0, 1032, screen_w, 1080)
+    tb.dpi_scale = 1.0
+    tb.tasklist_rect = (651, 1032, 1136, 1080)
+    tb.widgets_rect = None
+    tb.toolbars_rect = None
+    tb.get_tray_rect.return_value = tray
+    tb.get_edge_position.return_value = constants.taskbar.edge.BOTTOM
+    tb.get_screen.return_value = screen
+    return tb
+
+
+def _left_bar(tray_top=1000):
+    """A classic (task-list) LEFT bar: the tray sits at the bottom, the widget just above it."""
+    screen = MagicMock()
+    screen.name.return_value = "DISPLAY1"
+    screen.geometry.return_value = QRect(0, 0, 1920, 1080)
+    screen.availableGeometry.return_value = QRect(62, 0, 1858, 1080)
+    tb = MagicMock(spec=TaskbarInfo)
+    tb.hwnd = 2884060
+    tb.rect = (0, 0, 62, 1080)
+    tb.dpi_scale = 1.0
+    tb.tasklist_rect = (0, 100, 62, 800)
+    tb.widgets_rect = None
+    tb.toolbars_rect = None
+    tb.get_tray_rect.return_value = (0, tray_top, 62, 1080)
+    tb.get_edge_position.return_value = constants.taskbar.edge.LEFT
+    tb.get_screen.return_value = screen
+    return tb
+
+
+def _manager(config, width=W_WIDTH, height=W_HEIGHT, **kwargs):
+    """A widget whose pos() follows move(), like a real QWidget; saves land in ``saved``."""
+    widget = MagicMock()
+    widget.width.return_value = width
+    widget.height.return_value = height
+    widget.isVisible.return_value = True
+    state = {"pos": QPoint(0, 0)}
+    widget.pos.side_effect = lambda: state["pos"]
+    widget.move.side_effect = lambda x, y: state.__setitem__("pos", QPoint(x, y))
+    pm = PositionManager(WindowState(config=config, widget=widget, taskbar_info=None), **kwargs)
+    saved = []
+    pm.on_lock_persist = saved.append
+    return pm, state, saved
+
+
+def _refresh(pm, tb):
+    pm.update_position(fresh_taskbar_info=tb, _float_refreshed=True)
+
+
+def test_unlocked_widget_follows_the_tray_as_before():
+    pm, state, saved = _manager({})
+    _refresh(pm, _bottom_bar())
+    before = state["pos"]
+    _refresh(pm, _bottom_bar(WIDER_TRAY))
+    assert state["pos"].x() == before.x() - 48            # slid left with the tray
+    assert saved == [] and "locked_positions" not in pm._state.config
+
+
+def test_locked_widget_stays_put_when_the_tray_grows_or_shrinks():
+    pm, state, saved = _manager({"position_locked": True})   # an old config: no locked_positions key
+    _refresh(pm, _bottom_bar())
+    spot = state["pos"]
+    _refresh(pm, _bottom_bar(WIDER_TRAY))
+    assert state["pos"] == spot
+    _refresh(pm, _bottom_bar((1742, 1032, 1920, 1080)))     # icons gone again
+    assert state["pos"] == spot
+    # Recorded once, for this screen layout, and saved through the persist hook.
+    assert len(saved) == 1
+    (records,) = saved[0].values()
+    assert records == {"DISPLAY1|bottom|1920x1080|1.00": {"x": spot.x(), "y": spot.y(),
+                                                          "w": W_WIDTH, "h": W_HEIGHT}}
+
+
+def test_turning_the_lock_off_goes_back_to_the_tray_and_forgets_the_spot():
+    config = {"position_locked": True}
+    pm, state, saved = _manager(config)
+    _refresh(pm, _bottom_bar())
+    locked = state["pos"]
+    _refresh(pm, _bottom_bar(WIDER_TRAY))
+    assert state["pos"] == locked
+    config["position_locked"] = False
+    _refresh(pm, _bottom_bar(WIDER_TRAY))
+    assert state["pos"].x() == locked.x() - 48
+    assert config["locked_positions"] is None and saved[-1] == {"locked_positions": None}
+    # On again: the spot is where the widget is NOW, not the old one.
+    config["position_locked"] = True
+    _refresh(pm, _bottom_bar(WIDER_TRAY))
+    _refresh(pm, _bottom_bar())                           # the tray shrinks back: it stays
+    assert state["pos"].x() == locked.x() - 48
+
+
+def test_a_spot_off_the_taskbar_falls_back_to_the_tray_and_is_kept(caplog):
+    key = "DISPLAY1|bottom|1920x1080|1.00"
+    config = {"position_locked": True,
+              "locked_positions": {key: {"x": 1850, "y": 1032, "w": 190, "h": 48}}}   # right edge past 1920
+    pm, state, saved = _manager(config)
+    with caplog.at_level("WARNING"):
+        _refresh(pm, _bottom_bar())
+        _refresh(pm, _bottom_bar())
+    unlocked, _s, _v = _manager({})
+    _refresh(unlocked, _bottom_bar())
+    assert state["pos"] == unlocked._state.widget.pos()       # the normal tray spot
+    assert sum("off the taskbar" in r.getMessage() for r in caplog.records) == 1   # logged once
+    assert saved == [] and key in config["locked_positions"]   # kept for when it fits again
+
+
+def test_the_cross_bar_coordinate_still_follows_the_visible_strip():
+    """Only the along-bar coordinate is locked: a thicker bar re-centers the widget in it."""
+    pm, state, _saved = _manager({"position_locked": True})
+    _refresh(pm, _bottom_bar())
+    spot = state["pos"]
+    thick = _bottom_bar()
+    thick.rect = (0, 1016, 1920, 1080)
+    thick.get_screen.return_value.availableGeometry.return_value = QRect(0, 0, 1920, 1016)
+    _refresh(pm, thick)
+    assert state["pos"].x() == spot.x() and state["pos"].y() == 1016 + (64 - W_HEIGHT) // 2
+
+
+def test_a_new_screen_layout_records_its_own_spot():
+    pm, state, saved = _manager({"position_locked": True})
+    _refresh(pm, _bottom_bar())
+    _refresh(pm, _bottom_bar(tray=(2254, 1032, 2560, 1080), screen_w=2560))
+    assert set(pm._state.config["locked_positions"]) == {"DISPLAY1|bottom|1920x1080|1.00",
+                                                         "DISPLAY1|bottom|2560x1080|1.00"}
+    _refresh(pm, _bottom_bar(WIDER_TRAY))                         # back on the first layout
+    assert state["pos"] == QPoint(*[pm._state.config["locked_positions"]["DISPLAY1|bottom|1920x1080|1.00"][k]
+                                    for k in ("x", "y")])
+
+
+def test_a_locked_widget_on_a_side_bar_stays_put():
+    pm, state, _saved = _manager({"position_locked": True}, width=62, height=60)
+    _refresh(pm, _left_bar(1000))
+    spot = state["pos"]
+    _refresh(pm, _left_bar(950))                                 # the tray grew upward
+    assert state["pos"] == spot
+    unlocked, ustate, _ = _manager({}, width=62, height=60)
+    _refresh(unlocked, _left_bar(1000))
+    _refresh(unlocked, _left_bar(950))
+    assert ustate["pos"].y() == spot.y() - 50                    # what the lock prevents
+
+
+def test_the_app_button_yield_sees_one_spot_so_it_hides_instead_of_moving():
+    """The yield's two default spots (left of a Widgets button / by the tray) are both the locked spot,
+    so it has no second spot to retreat to: covered, it hides the widget where it is."""
+    pm, state, _saved = _manager({"position_locked": True})
+    tb = _bottom_bar()
+    _refresh(pm, tb)
+    spot = float(state["pos"].x())
+    wide = _bottom_bar(WIDER_TRAY)
+    assert pm._would_be_x(wide, None, widgets_step=True) == spot
+    assert pm._would_be_x(wide, None, widgets_step=False) == spot
+    pm._state.config["position_locked"] = False
+    assert pm._would_be_x(wide, None, widgets_step=True) != spot
+
+
+def test_free_move_keeps_its_own_saved_spot_and_records_nothing():
+    pm, state, saved = _manager({"position_locked": True, "free_move": True,
+                                 "position_x": 400, "position_y": 1030})
+    screen = MagicMock()
+    screen.geometry.return_value = QRect(0, 0, 1920, 1080)
+    screen.name.return_value = "DISPLAY1"
+    with patch("netspeedtray.core.position_manager.QApplication.screenAt", return_value=screen):
+        _refresh(pm, _bottom_bar())
+    assert state["pos"] == QPoint(400, 1030) and saved == []
+
+
+def test_a_show_on_all_taskbars_copy_is_not_locked():
+    pm, state, saved = _manager({"position_locked": True}, app_yield_copy=True)
+    _refresh(pm, _bottom_bar())
+    before = state["pos"]
+    _refresh(pm, _bottom_bar(WIDER_TRAY))
+    assert state["pos"].x() == before.x() - 48 and saved == []
+
+
+def test_reset_position_relocks_at_the_default_spot():
+    config = {"position_locked": True}
+    pm, state, saved = _manager(config)
+    tb = _bottom_bar()
+    _refresh(pm, tb)
+    _refresh(pm, _bottom_bar(WIDER_TRAY))
+    locked = state["pos"]
+    pm._state.taskbar_info = _bottom_bar(WIDER_TRAY)
+    pm.ensure_topmost = MagicMock()
+    with patch("netspeedtray.core.position_manager.get_taskbar_info", return_value=_bottom_bar(WIDER_TRAY)):
+        pm.reset_to_default()
+    assert state["pos"].x() == locked.x() - 48          # the default spot by today's wider tray
+    rec = config["locked_positions"]["DISPLAY1|bottom|1920x1080|1.00"]
+    assert (rec["x"], rec["y"]) == (state["pos"].x(), state["pos"].y())
+
+
+def test_the_new_key_is_in_the_defaults_the_schema_and_reset_alls_keep_list():
+    from netspeedtray.views.settings.dialog import SettingsDialog
+    defaults = constants.config.defaults
+    assert defaults.DEFAULT_CONFIG["locked_positions"] is None
+    assert defaults.VALIDATION_SCHEMA["locked_positions"]["default"] is None
+    assert "locked_positions" in SettingsDialog.RESET_ALL_KEEPS

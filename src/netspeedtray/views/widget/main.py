@@ -752,6 +752,9 @@ class NetworkSpeedWidget(QWidget):
             self.position_manager.on_app_yield_changed = lambda: self._on_app_yield_changed()
             self.position_manager.on_app_yield_first = lambda: self._maybe_show_app_overlap_notice()
             self.position_manager.on_app_yield_persist = lambda updates: self.update_config(updates)
+            # Lock position's recorded spot (#647): save_config_keys, so an open Settings dialog's preview
+            # edits never reach the file with it, and neither its Save nor its Cancel undoes it.
+            self.position_manager.on_lock_persist = lambda updates: self.save_config_keys(updates)
             # Note: InputHandler is initialized in _init_ui_components() after tray_manager is created
             
             self.logger.debug("Managers initialized successfully.")

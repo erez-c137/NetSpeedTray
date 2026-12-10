@@ -1077,6 +1077,14 @@ class PositionManager(QObject):
                                           enabled=app_yield_enabled,
                                           background_probes=self._app_yield_copy,
                                           log_tag=log_tag)
+        # Lock position keeps a DOCKED widget at a fixed spot (2.3, #647): the spot is recorded once per
+        # screen layout (_lock_key) when the lock is on, and placement uses it instead of the tray-relative
+        # formula. Main widget only - a "Show on all taskbars" copy keeps its default spot as before.
+        # ``on_lock_persist`` saves the records (the widget wires it to save_config_keys, so an open
+        # Settings dialog's preview edits never reach the file with them).
+        self._position_lock_enabled: bool = not self._app_yield_copy
+        self.on_lock_persist: Optional[Callable[[Dict[str, Any]], None]] = None
+        self._lock_fallback_logged: Optional[str] = None   # one log line per fallback reason
 
         # Timers
         self._tray_watcher_timer = QTimer(self)
@@ -1157,11 +1165,17 @@ class PositionManager(QObject):
             if self.holding_for_taskbar(self._state.taskbar_info):
                 return
 
+            tray_ready = self._tray_rect_ready()
+            # Lock position (#647): the recorded spot, never the tray-relative one - a tray icon that
+            # comes or goes no longer slides a locked widget. Falls through when it does not apply.
+            if self._apply_locked_position(tray_ready):
+                return
+
             # A just-restarted taskbar reports a degenerate tray rect for seconds (live: the
             # TrayNotifyWnd sat at (0,1032,0,1032) for ~11 s until TaskbarCreated); computing
             # from it snaps the widget to the far left, over the Widgets button. Place it on the
             # new taskbar from the last good tray geometry instead.
-            if not self._tray_rect_ready():
+            if not tray_ready:
                 self._apply_position_with_substitute_tray()
                 return
 
@@ -1371,6 +1385,172 @@ class PositionManager(QObject):
             )
         self._apply_geometry(clamped.x, clamped.y)
         return True
+
+    # --- Lock position (2.3, #647) ----------------------------------------------------------------
+
+    # How many screen layouts keep a recorded spot (oldest dropped first): a laptop that docks to a few
+    # monitors, a Remote Desktop resolution - never an unbounded list in the config file.
+    _LOCK_MAX_RECORDS = 8
+
+    def _lock_on(self) -> bool:
+        """The lock governs placement: main widget, docked (Free Move keeps its own saved spot, and a
+        display without a taskbar floats), and ``position_locked`` on."""
+        if not self._position_lock_enabled or self.is_floating():
+            return False
+        return bool(self._state.config.get("position_locked", constants.config.defaults.DEFAULT_POSITION_LOCKED))
+
+    @staticmethod
+    def _lock_key(info: Any) -> Optional[str]:
+        """The screen layout a recorded spot belongs to: monitor, taskbar edge, logical size and scale.
+        A spot is only ever reused on the layout it was taken on, in the units the placement uses
+        (logical px at that scale); a new layout (the bar moved to another edge, a new resolution or
+        scale) records its own spot instead of reusing coordinates that mean something else there.
+        None when it can't be told."""
+        try:
+            screen = info.get_screen()
+            geo = screen.geometry()
+            edge = info.get_edge_position()
+            dpi = info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0
+            return (f"{screen.name()}|{getattr(edge, 'value', edge)}|{geo.width()}x{geo.height()}"
+                    f"|{float(dpi):.2f}")
+        except Exception:
+            return None
+
+    def _lock_records(self) -> Dict[str, Dict[str, int]]:
+        """The saved ``locked_positions``, as a fresh dict (malformed entries dropped)."""
+        raw = self._state.config.get("locked_positions")
+        records: Dict[str, Dict[str, int]] = {}
+        if isinstance(raw, Mapping):
+            for key, rec in raw.items():
+                if (isinstance(key, str) and isinstance(rec, Mapping)
+                        and all(isinstance(rec.get(k), int) and not isinstance(rec.get(k), bool)
+                                for k in ("x", "y", "w", "h"))):
+                    records[key] = {k: int(rec[k]) for k in ("x", "y", "w", "h")}
+        return records
+
+    def _persist_lock_records(self, records: Optional[Dict[str, Dict[str, int]]]) -> None:
+        value = records or None
+        self._state.config["locked_positions"] = value
+        if self.on_lock_persist is not None:
+            try:
+                self.on_lock_persist({"locked_positions": value})
+            except Exception as e:
+                self._logger.error("Could not save the locked position: %s", e, exc_info=True)
+
+    def _forget_lock_records_if_unlocked(self) -> None:
+        """Lock turned off: drop every recorded spot, so turning it on again records where the widget
+        is THEN, not where it was the last time."""
+        if not self._position_lock_enabled:
+            return
+        if bool(self._state.config.get("position_locked", constants.config.defaults.DEFAULT_POSITION_LOCKED)):
+            return
+        if self._state.config.get("locked_positions"):
+            self._logger.info("Lock position is off: the widget follows the tray again.")
+            self._lock_fallback_logged = None
+            self._persist_lock_records(None)
+
+    def _locked_spot(self, info: Any, size: Tuple[int, int],
+                     normal: ScreenPosition) -> Tuple[Optional[ScreenPosition], str]:
+        """Where the locked widget goes on ``info``: (position, "ok"), (None, "none") with no spot
+        recorded for this layout, or (None, reason) when the recorded spot no longer fits on the bar.
+
+        Only the coordinate ALONG the bar is locked; the one across it is the normal placement's
+        (``normal``), so the widget stays centered in the visible strip even when the bar's height
+        changes. The tray-side edge is what stays put (right on a top/bottom bar, bottom on a side
+        bar), as the normal placement does: a widget that grows (a font, a stat turned on) grows away
+        from the tray."""
+        key = self._lock_key(info)
+        if key is None:
+            return None, "none"
+        rec = self._lock_records().get(key)
+        if rec is None:
+            return None, "none"
+        width, height = size
+        try:
+            edge = info.get_edge_position()
+            geo = info.get_screen().geometry()
+        except Exception:
+            return None, "the taskbar can't be read"
+        if edge in (constants.taskbar.edge.BOTTOM, constants.taskbar.edge.TOP):
+            x = rec["x"] + rec["w"] - width
+            if x < geo.left() or x + width > geo.right() + 1:
+                return None, "the locked spot is off the taskbar"
+            return ScreenPosition(x, normal.y), "ok"
+        if edge in (constants.taskbar.edge.LEFT, constants.taskbar.edge.RIGHT):
+            y = rec["y"] + rec["h"] - height
+            if y < geo.top() or y + height > geo.bottom() + 1:
+                return None, "the locked spot is off the taskbar"
+            return ScreenPosition(normal.x, y), "ok"
+        return None, "the taskbar edge is unknown"
+
+    def _record_lock(self, info: Any, size: Tuple[int, int], pos: ScreenPosition) -> None:
+        key = self._lock_key(info)
+        if key is None:
+            return
+        records = self._lock_records()
+        records.pop(key, None)
+        records[key] = {"x": int(pos.x), "y": int(pos.y), "w": int(size[0]), "h": int(size[1])}
+        while len(records) > self._LOCK_MAX_RECORDS:
+            records.pop(next(iter(records)))
+        self._logger.info("Lock position: the widget stays at (%s,%s) on this taskbar.", pos.x, pos.y)
+        self._persist_lock_records(records)
+
+    def _apply_locked_position(self, tray_ready: bool = True) -> bool:
+        """Place a locked widget at its recorded spot (2.3, #647); record the spot first when this
+        layout has none yet - the spot the normal placement gives now, which is where the widget is.
+        False (the caller places it normally) when the lock is off or doesn't apply. A recorded spot
+        that no longer fits on the bar falls back to the normal placement, logged once, and is kept:
+        it applies again once the bar is back."""
+        self._forget_lock_records_if_unlocked()
+        if not self._lock_on():
+            return False
+        info = self._state.taskbar_info
+        widget = self._state.widget
+        if info is None or not getattr(info, "hwnd", 0) or widget is None:
+            return False
+        size = (widget.width(), widget.height())
+        if size[0] <= 0 or size[1] <= 0:
+            return False
+        if not tray_ready:
+            # The normal spot is not trustworthy now: use a recorded spot if there is one, but never
+            # record from a half-built taskbar.
+            pos, status = self._locked_spot(info, size, ScreenPosition(widget.pos().x(), widget.pos().y()))
+            if pos is None:
+                return False
+            # The cross-bar coordinate from the widget's own position would be stale only if the bar
+            # changed thickness mid-restart; the next ready tick re-centers it.
+            self._apply_geometry(pos.x, pos.y)
+            return True
+        normal = self.get_calculated_position()
+        if normal is None:
+            return False
+        pos, status = self._locked_spot(info, size, normal)
+        if status == "none":
+            self._record_lock(info, size, normal)
+            pos = normal
+        elif pos is None:
+            if self._lock_fallback_logged != status:
+                self._logger.warning("Lock position: %s - placing the widget by the tray until it fits.",
+                                     status)
+                self._lock_fallback_logged = status
+            pos = normal
+        else:
+            self._lock_fallback_logged = None
+        self._apply_geometry(pos.x, pos.y)
+        return True
+
+    def locked_x_for(self, info: Any, size: Tuple[int, int]) -> Optional[float]:
+        """The locked x on a top/bottom bar ``info`` (for the app-button yield's view of where the
+        widget sits), or None when the lock doesn't place it there."""
+        if not self._lock_on():
+            return None
+        try:
+            if info.get_edge_position() not in (constants.taskbar.edge.BOTTOM, constants.taskbar.edge.TOP):
+                return None
+        except Exception:
+            return None
+        pos, _status = self._locked_spot(info, size, ScreenPosition(0, 0))
+        return float(pos.x) if pos is not None else None
 
     def _apply_calculated_position(self) -> bool:
         """Calculates and applies position based on taskbar rules."""
@@ -1801,6 +1981,11 @@ class PositionManager(QObject):
         beside the tray."""
         try:
             widget = self._state.widget
+            # A locked widget has ONE spot (#647): both default spots are it, so the yield never sees
+            # a second one to retreat to - covered, it hides and does not move.
+            locked = self.locked_x_for(info, (widget.width(), widget.height()))
+            if locked is not None:
+                return locked
             if widgets_step is None:
                 widgets_step = not self._app_yield.retreated
             pos = self._calculator.calculate_position(info, (widget.width(), widget.height()),
@@ -1912,6 +2097,13 @@ class PositionManager(QObject):
         self._state.config['tray_offset_y'] = defaults.DEFAULT_TRAY_OFFSET_Y
         self.forget_side_placement()
         self._last_applied_geometry = None
+        # A locked widget is locked at the default spot from now on (#647): drop this layout's spot,
+        # and the update below records the default one.
+        key = self._lock_key(self._state.taskbar_info) if self._state.taskbar_info is not None else None
+        records = self._lock_records()
+        if key is not None and key in records:
+            records.pop(key)
+            self._persist_lock_records(records)
         # We rely on the caller (Widget) to persist this config change to disk if needed.
         self.update_position()
         self.ensure_topmost()
