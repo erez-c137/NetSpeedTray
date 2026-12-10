@@ -36,7 +36,7 @@ from PyQt6.QtWidgets import (
 from netspeedtray import constants
 from netspeedtray.utils import styles as su
 from netspeedtray.constants.styles import styles as tokens
-from netspeedtray.utils.helpers import format_speed, get_machine_id, format_duration_short, reveal_in_explorer, tr as _tr
+from netspeedtray.utils.helpers import format_speed, get_machine_id, format_duration_short, format_outage_duration, reveal_in_explorer, tr as _tr
 from netspeedtray.core.db.schema_v8 import RAW_TS_RESOLUTION_SECONDS
 from netspeedtray.utils.timer_utils import resolve_poll_interval_seconds
 from netspeedtray.utils import summaries as S
@@ -510,7 +510,9 @@ class StatsDetailSheet(QDialog):
                     if lt:
                         drops += f" · {self._tr('STATS_DETAIL_LAST', 'last')} {lt}"
                     if o["total_down_seconds"] >= 1:
-                        drops += f" · {self._dur(o['total_down_seconds'])} {self._tr('STATS_DETAIL_DOWN', 'down')}"
+                        # The notifications' and the Connection history's own rule (one outage, one length).
+                        down = format_outage_duration(o['total_down_seconds'], self._i18n)
+                        drops += f" · {down} {self._tr('STATS_DETAIL_DOWN', 'down')}"
                     bits.append(drops)
             except Exception:
                 pass

@@ -20,7 +20,7 @@ EN = I18nStrings("en_US")
 
 
 @pytest.mark.parametrize("secs, want", [
-    (0.2, "1s"), (1, "1s"), (44.4, "44s"), (59.4, "59s"),
+    (0.2, "1s"), (1, "1s"), (2.5, "3s"), (2.49, "2s"), (44.4, "44s"), (59.4, "59s"),
     (59.5, "1m"), (89.9, "1m"), (90, "2m"), (149.9, "2m"), (150, "3m"),   # half up, never banker's
     (163, "3m"), (3599.6, "1h 0m"), (3600 + 5 * 60 + 31, "1h 6m"),
 ])
@@ -45,3 +45,22 @@ def test_the_vm_outage_reads_3m_in_both():
     entry = CH.Entry(CH.KIND_DROP, start, start + 163, 163.0, (CH.LANE_ROUTER,))
     assert S.row_text(entry, EN, datetime.fromtimestamp(start + 600)).endswith(" · Router · 3m")
     assert CA.back_text(163.0, EN)[1] == "Your connection was down for about 3m."
+
+
+def test_the_stats_sheet_says_the_same_down_time():
+    """The Stats detail sheet's "N connection drops · last ... · 3m down" (163 s read "2m down")."""
+    from types import SimpleNamespace
+    from netspeedtray.views.monitor.stats_detail import StatsDetailSheet
+    sheet = SimpleNamespace(_i18n=EN, _copy_text_parts=[], _tr=lambda key, default: default,
+                            _formatter=lambda kind, unit: (lambda v: f"{v}"),
+                            _dur=lambda secs: "WRONG-FORMATTER")
+    key = next(iter(S_detail_loss_keys()))
+    data = {"outage": {"count": 1, "last_start": None, "total_down_seconds": 163.0}}
+    label = StatsDetailSheet._context_line(sheet, key, "hw", "ms", [], None,
+                                           {"text_secondary": "#888888"}, data)
+    assert label is not None and "1 connection drops · 3m down" in label.text(), label.text()
+
+
+def S_detail_loss_keys():
+    from netspeedtray.views.monitor import stats_detail
+    return stats_detail._LOSS_SERIES_FOR
