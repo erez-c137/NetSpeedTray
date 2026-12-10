@@ -67,7 +67,9 @@ class _Content:
     body: str
     outage_id: Optional[int]
     action_text: str
-    since: float          # monotonic: when this state was posted (or last rewritten)
+    since: float          # monotonic: when this state was posted (a silent rewrite keeps it)
+    expires_at: Optional[float] = None   # WALL time after which it says something false ("no more
+                                         # alerts until 09:40"), or None
 
 
 class CardDelivery:
@@ -81,7 +83,8 @@ class CardDelivery:
                  quiet_mode: Optional[Callable[[], bool]] = None,
                  card_factory: Optional[Callable[..., Any]] = None,
                  away: Optional[Callable[[], bool]] = None,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic,
+                 wall: Callable[[], float] = time.time) -> None:
         self._anchor = anchor
         self._open_history = open_history
         self._blocked = blocked
@@ -89,6 +92,7 @@ class CardDelivery:
         self._card_factory = card_factory
         self._away = away if away is not None else user_away   # looked up here: tests stub it
         self._clock = clock
+        self._wall = wall
         self._held: Optional[_Content] = None        # waiting for the user to come back
         self._shown: Optional[_Content] = None       # what the card on screen says
         self._card: Any = None
@@ -101,6 +105,11 @@ class CardDelivery:
     @property
     def native(self) -> bool:
         return False
+
+    @property
+    def holds_cards(self) -> bool:
+        """It may hold a card for later: ConnectionAlerts gives it what a later showing needs."""
+        return True
 
     # --- gates ---------------------------------------------------------------------------------------
 
@@ -184,14 +193,16 @@ class CardDelivery:
     # --- ToastDelivery's interface ---------------------------------------------------------------------
 
     def post(self, tag: str, title: str, body: str, outage_id: Optional[int], action_text: str,
-             popup: bool = True) -> str:
+             popup: bool = True, *, expires_at: Optional[float] = None) -> str:
         """Show the card (one at a time: the previous one is replaced), or hold it while the user is
         away. ``popup`` False (a silent update) only rewrites the card on screen or the held one - it
-        never opens one."""
+        never opens one. ``expires_at`` (wall time): past it the card is dropped unseen - the rate
+        limit's "no more alerts until HH:MM" (ConnectionAlerts passes it to deliveries that
+        ``holds_cards``; ToastDelivery has no such argument)."""
         if self._closed:
             return POST_FAILED
         now = self._clock()
-        content = _Content(tag, title, body, outage_id, action_text, now)
+        content = _Content(tag, title, body, outage_id, action_text, now, expires_at)
         if not popup:
             # A rewrite of the same state keeps its age: the 24 h expiry counts from the banner.
             if self._held is not None and self._held.tag == tag:
@@ -277,10 +288,13 @@ class CardDelivery:
             self._card = self._shown = None   # closed by the user (X, Show history) or by Windows
         # The 24 h expiry is measured on the monotonic clock: QueryPerformanceCounter on Windows, which
         # keeps counting through standby and hibernate - a card held over a night asleep still expires.
+        wall = self._wall()
         for content in (self._held, self._shown):
-            if content is not None and now - content.since >= alerts.TOAST_EXPIRY_SEC:
-                logger.info("Connection card dropped: older than its %d h expiry.",
-                            alerts.TOAST_EXPIRY_SEC // 3600)
+            if content is None:
+                continue
+            if now - content.since >= alerts.TOAST_EXPIRY_SEC or (
+                    content.expires_at is not None and wall >= content.expires_at):
+                logger.info("Connection card dropped: past its expiry (%s).", content.tag)
                 if content is self._held:
                     self._held = None
                 else:

@@ -625,9 +625,14 @@ class ConnectionAlerts(QObject, AlertSink):
             logger.debug("Notification delivery not shut down: %s", e)
 
     # --- AlertSink ----------------------------------------------------------------------------------
-    def _post(self, tag: str, title: str, body: str, outage_id: Optional[int], popup: bool) -> bool:
+    def _post(self, tag: str, title: str, body: str, outage_id: Optional[int], popup: bool,
+              **later: Any) -> bool:
+        """``later``: what a delivery that may HOLD the card (the portable card, ``holds_cards``) needs
+        to show it truthfully later; a toast is shown now, so ToastDelivery never gets it."""
         from netspeedtray.core.toast_notifier import POST_SHOWN
-        result = self._delivery.post(tag, title, body, outage_id, action_text(self._i18n), popup=popup)
+        extra = later if getattr(self._delivery, "holds_cards", False) else {}
+        result = self._delivery.post(tag, title, body, outage_id, action_text(self._i18n), popup=popup,
+                                     **extra)
         return result == POST_SHOWN
 
     def lost(self, tag: str, outage_id: int, state: ConnState, down_sec: float, popup: bool) -> bool:
@@ -646,7 +651,7 @@ class ConnectionAlerts(QObject, AlertSink):
 
     def repeated(self, count: int, until_ts: float) -> bool:
         title, body = repeated_text(count, until_ts, self._i18n)
-        shown = self._post(REPEAT_TAG, title, body, None, True)
+        shown = self._post(REPEAT_TAG, title, body, None, True, expires_at=float(until_ts))
         logger.info("Connection notifications paused: %s drops in the last hour.", count)
         return shown
 

@@ -798,3 +798,71 @@ def test_the_card_path_never_calls_the_toast_api(monkeypatch, q_app):
     d.tick()
     d.shutdown()
     assert calls == [] and made
+
+
+def test_a_held_repeated_notice_is_dropped_once_its_time_has_passed(q_app):
+    """"No more alerts until 09:40" shown at 10:00 would be false."""
+    from netspeedtray.views.widget.conn_alert_card import CardDelivery
+    made = []
+    clock, presence, wall = _Clock(), _Presence(True), _Clock(1_800_000_000.0)
+    d = CardDelivery(Anchor(), lambda o: None, blocked=lambda: False, quiet_mode=lambda: False,
+                     card_factory=lambda t, b, a: made.append(FakeCard(t, b, a)) or made[-1],
+                     away=presence, clock=clock, wall=wall)
+    d.post("repeat", "Keeps dropping", "until 09:40", None, "a", expires_at=wall.t + 1800)
+    clock.t += 1700
+    wall.t += 1700
+    d.tick()
+    clock.t += 200
+    wall.t += 200
+    d.tick()
+    presence.away = False
+    _run(d, clock, 2)
+    assert made == []
+
+
+def test_a_held_repeated_notice_still_valid_is_shown(q_app):
+    from netspeedtray.views.widget.conn_alert_card import CardDelivery
+    made = []
+    clock, presence, wall = _Clock(), _Presence(True), _Clock(1_800_000_000.0)
+    d = CardDelivery(Anchor(), lambda o: None, blocked=lambda: False, quiet_mode=lambda: False,
+                     card_factory=lambda t, b, a: made.append(FakeCard(t, b, a)) or made[-1],
+                     away=presence, clock=clock, wall=wall)
+    d.post("repeat", "Keeps dropping", "until 09:40", None, "a", expires_at=wall.t + 1800)
+    wall.t += 600
+    presence.away = False
+    _run(d, clock, 1)
+    assert len(made) == 1
+
+
+def test_connection_alerts_passes_the_until_time_only_to_a_holding_delivery(q_app):
+    from netspeedtray.core import connection_alerts as CA
+    from netspeedtray.constants.i18n import I18nStrings
+    from PyQt6.QtCore import QObject as _QO, pyqtSignal as _sig
+
+    class _State(_QO):
+        changed = _sig(object)
+        disrupted = _sig(str)
+        state = None
+
+    class _Rec:
+        def __init__(self, holds):
+            if holds:
+                self.holds_cards = True
+            self.native = not holds
+            self.kw = None
+
+        def post(self, tag, title, body, outage_id, action_text, popup=True, **kw):
+            self.kw = kw
+            return POST_SHOWN
+
+        def remove(self, tag):
+            pass
+
+        def shutdown(self):
+            pass
+    for holds, expect in ((True, {"expires_at": 1_800_003_600.0}), (False, {})):
+        rec = _Rec(holds)
+        a = CA.ConnectionAlerts(_State(), lambda: {}, I18nStrings("en_US"), rec, policy=lambda: False)
+        a.repeated(4, 1_800_003_600.0)
+        assert rec.kw == expect
+        a.shutdown()
