@@ -738,3 +738,45 @@ def test_a_refused_post_leaves_another_card_on_screen(q_app):
     assert made[0].visible and len(made) == 1
     assert d.post("drop-1", "Lost", "z", 1, "a") == POST_FAILED   # the same tag: the stale one goes
     assert made[0].closed
+
+
+@pytest.mark.parametrize("state,quiet", [
+    (1, False),     # not present: away (held), never a refusal
+    (2, True), (3, True), (4, True), (6, True), (7, True),   # busy, D3D, presentation, quiet time, app
+    (5, False), (None, False)])
+def test_card_quiet_probe_is_the_shell_state(monkeypatch, state, quiet):
+    from netspeedtray.utils import user_presence as up
+    from netspeedtray.views.widget import conn_alert_card as cac
+    monkeypatch.setattr(up, "notification_state", lambda: state)
+    assert cac.windows_quiet_mode() is quiet
+
+
+def test_the_card_path_never_calls_the_toast_api(monkeypatch, q_app):
+    """Portable builds never touch Windows.UI.Notifications (no identity; the winrt exit crash)."""
+    import sys
+    import types as _types
+    calls = []
+
+    class _Manager:
+        @staticmethod
+        def get_default():
+            calls.append("get_default")
+            raise AssertionError("toast API called")
+
+        @staticmethod
+        def create_toast_notifier_with_id(*a):
+            calls.append("notifier")
+            raise AssertionError("toast API called")
+    fake = _types.ModuleType("winrt.windows.ui.notifications")
+    fake.ToastNotificationManager = _Manager
+    monkeypatch.setitem(sys.modules, "winrt.windows.ui.notifications", fake)
+    from netspeedtray.utils import user_presence as up
+    monkeypatch.setattr(up, "notification_state", lambda: up.QUNS_ACCEPTS_NOTIFICATIONS)
+    from netspeedtray.views.widget.conn_alert_card import CardDelivery
+    made = []
+    d = CardDelivery(Anchor(), lambda o: None, blocked=lambda: False,
+                     card_factory=lambda t, b, a: made.append(FakeCard(t, b, a)) or made[-1])
+    assert d.post("drop-1", "Lost", "x", 1, "a") == POST_SHOWN
+    d.tick()
+    d.shutdown()
+    assert calls == [] and made

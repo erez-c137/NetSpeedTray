@@ -80,8 +80,3 @@ def user_away(max_idle_s: float) -> bool:
         return True
     idle = idle_seconds()
     return idle is not None and idle >= max_idle_s
-
-
-def shell_busy() -> bool:
-    """True while the shell says someone is there but busy (BUSY_STATES). Fails open (False)."""
-    return notification_state() in BUSY_STATES

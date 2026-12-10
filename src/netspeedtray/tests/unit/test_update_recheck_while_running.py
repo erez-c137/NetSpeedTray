@@ -748,11 +748,6 @@ def test_card_gate_never_refuses_an_idle_or_locked_user(monkeypatch):
         assert W._connection_card_blocked(_unblocked_env(monkeypatch, state=state, idle=idle)) is False
 
 
-@pytest.mark.parametrize("state", sorted(user_presence.BUSY_STATES))
-def test_card_gate_refuses_fullscreen_and_presentation(monkeypatch, state):
-    assert W._connection_card_blocked(_unblocked_env(monkeypatch, state=state)) is True
-
-
 def test_card_gate_refuses_a_modal_a_nested_loop_and_the_widget_fullscreen(monkeypatch):
     from PyQt6.QtCore import QThread
     from PyQt6.QtWidgets import QApplication

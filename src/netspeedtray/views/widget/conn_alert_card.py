@@ -16,9 +16,11 @@ Waiting for the user (2.3, owner 2026-12-10 - a portable user who stepped away c
   * The CARD_DISMISS_MS countdown runs only while the user is at the screen and the pointer is not on
     the card. A card left on screen while the user went away gets the full countdown again when they
     return (its first sight of them, like a held card's).
-  * The other gates are unchanged - like the automatic update offer, no card while a fullscreen app or
-    presentation runs, a dialog of ours is modal (``blocked``), or Windows' Do not disturb / Focus is on
-    (``notification_mode``). A card those gates refuse - when posted, or when a held one comes due - is
+  * The other gates: no card while a fullscreen app runs or a dialog of ours is modal (``blocked``,
+    the widget's _connection_card_blocked), or while the shell says notifications should wait - D3D
+    fullscreen, presentation mode, quiet time (``quiet_mode``, SHQueryUserNotificationState only: the
+    card path never calls the toast API, so Do not disturb / Focus, which only that API reports, is
+    not seen). A card those gates refuse - when posted, or when a held one comes due - is
     DROPPED, never queued: the drop is still in the history.
 """
 from __future__ import annotations
@@ -35,19 +37,15 @@ from netspeedtray.core.toast_notifier import POST_FAILED, POST_SHOWN
 
 logger = logging.getLogger("NetSpeedTray.ConnectionAlertCard")
 
-# NotificationMode (Windows.UI.Notifications, Windows 10 2004+): 0 Unrestricted; 1 PriorityOnly (Do not
-# disturb / Focus); 2 AlarmsOnly (a fullscreen app, a game).
-_MODE_UNRESTRICTED = 0
-
-
 def windows_quiet_mode() -> bool:
-    """True while Windows itself holds notifications back (Do not disturb / Focus, or alarms only).
-    Read only when a card is about to show; fails open (False) - SHQueryUserNotificationState does not
-    see Do not disturb (spike §2), this does."""
+    """True while the shell says notifications should wait (SHQueryUserNotificationState): a fullscreen
+    app, D3D fullscreen, presentation mode, an immersive app in front, or quiet time. The card path
+    never touches the toast API (no WinRT: the portable build has no toast identity, and a winrt object
+    outliving QApplication crashed the frozen exe - core/toast_notifier). Limit: this state does not
+    show Do not disturb / Focus (toast spike §2); only the toast API could read that. Fails open."""
     try:
-        from winrt.windows.ui.notifications import ToastNotificationManager
-        mode = int(ToastNotificationManager.get_default().notification_mode)
-        return mode != _MODE_UNRESTRICTED
+        from netspeedtray.utils.user_presence import QUNS_QUIET_TIME, BUSY_STATES, notification_state
+        return notification_state() in (BUSY_STATES | {QUNS_QUIET_TIME})
     except Exception:
         return False
 
@@ -79,14 +77,14 @@ class CardDelivery:
 
     def __init__(self, anchor: Any, open_history: Callable[[int], None],
                  blocked: Optional[Callable[[], bool]] = None,
-                 quiet_mode: Callable[[], bool] = windows_quiet_mode,
+                 quiet_mode: Optional[Callable[[], bool]] = None,
                  card_factory: Optional[Callable[..., Any]] = None,
                  away: Optional[Callable[[], bool]] = None,
                  clock: Callable[[], float] = time.monotonic) -> None:
         self._anchor = anchor
         self._open_history = open_history
         self._blocked = blocked
-        self._quiet_mode = quiet_mode
+        self._quiet_mode = quiet_mode if quiet_mode is not None else windows_quiet_mode
         self._card_factory = card_factory
         self._away = away if away is not None else user_away   # looked up here: tests stub it
         self._clock = clock

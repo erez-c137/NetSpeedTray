@@ -3989,8 +3989,9 @@ class NetworkSpeedWidget(QWidget):
                 or QThread.currentThread().loopLevel() > 1)
 
     def _connection_card_blocked(self) -> bool:
-        """The portable connection card's "not now": a fullscreen app or presentation (the widget's
-        check, its latch, the shell's busy states), a modal dialog of ours or a nested event loop.
+        """The portable connection card's app-side "not now": a fullscreen app (the widget's check and
+        its latch), a modal dialog of ours or a nested event loop. The shell's own states (D3D
+        fullscreen, presentation, quiet time) are the card's quiet probe (conn_alert_card.windows_quiet_mode).
         NOT idle / locked: an away user's card is held by the card itself (conn_alert_card.user_away),
         never refused - the update offer's gate would drop it."""
         handler = getattr(self, "system_event_handler", None)
@@ -3998,9 +3999,6 @@ class NetworkSpeedWidget(QWidget):
             return True
         latch = getattr(self, "_fs_latch", None)
         if isinstance(latch, FullscreenLatch) and latch.covered:
-            return True
-        from netspeedtray.utils.user_presence import shell_busy
-        if shell_busy():
             return True
         from PyQt6.QtCore import QThread
         return (QApplication.activeModalWidget() is not None
