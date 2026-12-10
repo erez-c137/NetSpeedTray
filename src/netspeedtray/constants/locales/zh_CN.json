@@ -212,7 +212,7 @@
     "SUPPORT_BUNDLE_ERROR_MESSAGE": "支持包生成失败:\n{error}",
     "SAVE_BUTTON": "保存(&S)",
     "CANCEL_BUTTON": "取消(&C)",
-    "SETTINGS_UNSAVED_TITLE": "保存更改?",
+    "SETTINGS_UNSAVED_TITLE": "保存更改？",
     "SETTINGS_UNSAVED_TEXT": "若不保存，设置将恢复原状。",
     "SETTINGS_UNSAVED_DONT_SAVE": "不保存(&N)",
     "BPS_LABEL": "B/s",
