@@ -9,6 +9,7 @@ Handles live updates to the parent widget via signals and throttling.
 from __future__ import annotations
 
 
+import copy
 import logging
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
@@ -45,6 +46,10 @@ from netspeedtray.views.settings.pages.advanced import AdvancedPage
 # units.py + colors.py are now embedded inside AppearancePage (the dialog reaches them via
 # appearance_page.units_section / .colors_section for the threshold unit + color-picker routing).
 from netspeedtray.views.widget.preview import PreviewWidget
+
+
+# A config key the snapshot does not have: never equal to any value a page returns.
+_MISSING = object()
 
 
 class SettingsDialog(QDialog):
@@ -119,6 +124,11 @@ class SettingsDialog(QDialog):
         # The last deep link's landing: (anchor_key, outlined widgets) - open_page (D4).
         self._last_anchor: tuple = (None, [])
         self._closing_via_save = False   # Save's accept() is under way (closeEvent must not revert)
+        # What each built page returned right after it loaded (has_unsaved_changes, 2.3 #647). Frozen
+        # by Reset all, whose reload must not become the "unchanged" state.
+        self._page_baselines: Dict[str, Dict[str, Any]] = {}
+        self._baselines_frozen = False
+        self._close_prompt_open = False
         
         # Timer for throttling live setting updates
         self._update_timer = QTimer(self)
@@ -467,6 +477,7 @@ class SettingsDialog(QDialog):
                 self.logger.debug("display-mode note not set: %s", e)
         if name in ("appearance", "widget"):   # its accent-taskbar note, from the settings as they stand
             self._sync_accent_notes()
+        self._snapshot_baseline(name)
         return page
 
     def _wire_page(self, name: str, page: QWidget) -> None:
@@ -586,6 +597,8 @@ class SettingsDialog(QDialog):
             for name in list(self._built_pages):
                 self._load_page(name)
             self._sync_record_card()
+            for name in list(self._built_pages):
+                self._snapshot_baseline(name)
         try:
             self._refresh_metrics_status()
 
@@ -1130,6 +1143,10 @@ class SettingsDialog(QDialog):
         if not keep_baseline:
             self.original_config = config.copy()
             self.startup_enabled_initial_state = is_startup_enabled
+            self._page_baselines = {}
+            self._baselines_frozen = False
+        else:
+            self._baselines_frozen = True   # Reset all: unsaved until Save, whatever the pages now show
         self._init_ui_state()
 
     def _reset_advanced_page(self) -> None:
@@ -1355,8 +1372,104 @@ class SettingsDialog(QDialog):
             )
 
     def _cancel_and_close(self) -> None:
-        """Reverts settings, then persists the window position, then closes."""
+        """The footer's Cancel: reverts settings, then persists the window position, then closes. It
+        never asks - the button says what it does (2.3, #647); the title-bar X and Esc do ask."""
         self.reject()
+
+    # --- Unsaved changes (2.3, #647) ---------------------------------------------------------------
+
+    def _snapshot_baseline(self, name: str) -> None:
+        """Remember what page ``name`` returns right after loading: its own "unchanged" state, in its
+        own types (a page may normalize a config value as it loads it)."""
+        if self._baselines_frozen:
+            return
+        page = getattr(self, "_built_pages", {}).get(name)
+        if page is None or name in getattr(self, "_failed_pages", set()):
+            return
+        try:
+            self._page_baselines[name] = copy.deepcopy(page.get_settings())
+        except Exception as e:
+            self.logger.debug("No unsaved-changes baseline for page '%s': %s", name, e)
+
+    def has_unsaved_changes(self) -> bool:
+        """True when a page shows a value Save would change. A value counts as changed only when it
+        differs both from what the page showed when it loaded AND from the config the dialog would put
+        back - so a switch flipped and flipped back, or one the app already saved meanwhile (the
+        right-click menu's Lock position, the Monitor's internet check - both written into the
+        snapshots), is not a change. Pages never built hold no edits."""
+        built = getattr(self, "_built_pages", None)
+        if not isinstance(built, dict):
+            return False
+        failed = getattr(self, "_failed_pages", set())
+        for name, page in built.items():
+            if name in failed:
+                continue
+            try:
+                current = page.get_settings()
+            except Exception:
+                return True   # can't tell: asking is the safe side
+            baseline = self._page_baselines.get(name)
+            for key, value in current.items():
+                original = self.original_config.get(key, _MISSING)
+                if key == "start_with_windows":   # its truth is the Run key, not the config (General page)
+                    original = bool(self.startup_enabled_initial_state)
+                # After Reset all (frozen) - or for a page whose load could not be recorded - the
+                # config the dialog opened with is the only reference.
+                reference = original if (self._baselines_frozen or baseline is None) \
+                    else baseline.get(key, _MISSING)
+                if value != reference and value != original:
+                    return True
+        return False
+
+    def request_close(self) -> None:
+        """The title-bar X and Esc: close, asking first when there are unsaved changes - Save /
+        Don't save / Cancel (back to Settings). Without changes it closes as before (a revert that
+        changes nothing)."""
+        if self._close_prompt_open:
+            return
+        if not self.has_unsaved_changes():
+            self.reject()
+            return
+        from netspeedtray.views.settings.unsaved_prompt import UnsavedChangesPrompt
+        self._close_prompt_open = True
+        prompt = None
+        try:
+            prompt = UnsavedChangesPrompt(self.i18n, self)
+            prompt.exec()
+            choice = prompt.choice
+        except Exception as e:
+            # The question could not be asked: keep the dialog open rather than guess (the footer's
+            # Save / Cancel still work).
+            self.logger.error("Could not ask about unsaved changes: %s", e, exc_info=True)
+            choice = "cancel"
+        finally:
+            self._close_prompt_open = False
+            if prompt is not None:
+                prompt.deleteLater()
+        self.logger.info("Closing Settings with unsaved changes: %s.", choice)
+        if choice == "save":
+            self._save_and_close()
+        elif choice == "discard":
+            self.reject()
+
+    def _quitting(self) -> bool:
+        """The app (or the Windows session) is going away: never block it with a question."""
+        app = QApplication.instance()
+        if QApplication.closingDown() or (app is not None and app.isSavingSession()):
+            return True
+        quitting = getattr(self.parent_widget, "_app_is_quitting", None)
+        try:
+            return callable(quitting) and quitting() is True
+        except Exception:
+            return False
+
+    def keyPressEvent(self, event) -> None:
+        # Esc: QDialog sends it straight to reject(); ask first instead, like the title-bar X.
+        if event.key() == Qt.Key.Key_Escape and event.modifiers() == Qt.KeyboardModifier.NoModifier:
+            event.accept()
+            self.request_close()
+            return
+        super().keyPressEvent(event)
 
     def reject(self) -> None:
         """Every non-Save close - Cancel, the title-bar X, and Esc (QDialog routes Esc straight here) -
@@ -1398,8 +1511,13 @@ class SettingsDialog(QDialog):
         if self._closing_via_save or not self.isVisible():
             event.ignore()
             return
-        self._cancel_and_close()
         event.ignore()
+        # Only the user's own close asks (the title-bar X, Alt+F4 - a spontaneous event from Windows);
+        # a close() from code, and any close while the app or the session ends, reverts as before.
+        if not event.spontaneous() or self._quitting():
+            self.reject()
+            return
+        self.request_close()   # asks first when there are unsaved changes (2.3, #647)
 
     def has_pending_work(self) -> bool:
         """A history backup or delete started here has not reported back yet: destroying the dialog now
