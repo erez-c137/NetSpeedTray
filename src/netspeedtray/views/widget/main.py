@@ -65,6 +65,9 @@ def _feed_connection_state(widget: Any, sample: Any, now: float, runs: Any, ws: 
     """_on_latency, after the sample is persisted: the connection state reads it (with the lost-run
     counter just stepped), and while the state is Windows' "no internet" / "limited" one row of that
     lane is written per probe cycle (design §1.3) - its own metric, never a loss series or a drop.
+    Not for WINDOWS_NO_INTERNET_JOIN: Windows has said "no internet" since this network was joined
+    (Pi-hole / blocked-probe networks always do), so it says nothing about a drop - recording it would
+    put a "Windows reported no internet" row in the connection history for every such session.
     A module function: test stand-ins for the widget call _on_latency unbound."""
     cs = getattr(widget, "connection_state", None)
     if cs is None:
@@ -79,7 +82,6 @@ def _feed_connection_state(widget: Any, sample: Any, now: float, runs: Any, ws: 
     from netspeedtray.core.connection_state import ConnKind
     conn = constants.network.connection
     stat = {ConnKind.WINDOWS_NO_INTERNET: conn.STAT_WINDOWS_NO_INTERNET,
-            ConnKind.WINDOWS_NO_INTERNET_JOIN: conn.STAT_WINDOWS_NO_INTERNET,
             ConnKind.WINDOWS_LIMITED: conn.STAT_WINDOWS_LIMITED}.get(cs.state.kind)
     if stat is not None:
         try:
@@ -1030,9 +1032,9 @@ class NetworkSpeedWidget(QWidget):
         if ws is not None:
             try:
                 if sample.gw_ms is not None:
-                    ws.add_hardware_stat("latency_gw", float(sample.gw_ms), now=now_dt)
+                    ws.add_hardware_stat(lat.STAT_GW_RTT, float(sample.gw_ms), now=now_dt)
                 if sample.anchor_ms is not None:
-                    ws.add_hardware_stat("latency_anchor", float(sample.anchor_ms), now=now_dt)
+                    ws.add_hardware_stat(lat.STAT_ANCHOR_RTT, float(sample.anchor_ms), now=now_dt)
                 # The loss series: lost / sent of this cycle's burst (0, .25, .5, .75, 1). Old 0/1 rows
                 # (one echo per cycle) mean the same thing - the share of that cycle's probes lost - so
                 # every reader (rollup AVG, outage_summary's >= 0.5, the exporter) takes both unchanged.
@@ -1069,21 +1071,75 @@ class NetworkSpeedWidget(QWidget):
         except Exception as e:
             self.logger.debug("Open notification not saved: %s", e)
 
-    def open_connection_history(self, outage_id: int = 0) -> None:
-        """A notification's "Show history" (toast click via the second-launch forward, or the in-app
-        card's button). The connection history sheet (C5) is not built yet: until it is, this opens the
-        Monitor on its Overview, whose connection line lists the drops (the interim target). ``outage_id``
-        (the outage's start, epoch seconds; 0 = none) is what C5 will open at."""
+    def open_connection_history(self, outage_id: int = 0, range_key: Optional[str] = None) -> None:
+        """The one door to the connection history sheet (2.3 C5) for the widget's own entry points: a
+        notification's "Show history" (toast click via the second-launch forward, or the in-app card's
+        button), the hover card's link and the widget's double-click while it shows a problem. The
+        Monitor opens first (the sheet is its modal child), then the sheet - on the NEXT event-loop
+        turn: the toast forward arrives inside nativeEvent, where a nested modal loop must not start.
+        ``outage_id`` (the outage's start, epoch seconds; 0 = none) is the row the sheet selects. An
+        open sheet is reused: it selects that row instead."""
         if self._app_is_quitting():
             return
         self.logger.info("Connection history requested (outage %s).", int(outage_id or 0))
         self.open_monitor_window()
-        window = getattr(self, "monitor_window", None)
-        if window is not None:
-            try:
-                window.select_tab("overview")
-            except Exception as e:
-                self.logger.debug("Overview not selected: %s", e)
+        QTimer.singleShot(0, lambda: self._show_connection_history(int(outage_id or 0), range_key))
+
+    def _problem_outage_id(self) -> int:
+        """The outage a showing problem belongs to (its first lost cycle - the id C1a's notifications
+        carry), so the history opens on it; 0 for none."""
+        state = self._conn_state()
+        try:
+            from netspeedtray.views.widget.conn_state_ui import PROBLEM_KINDS
+            if state is not None and state.kind in PROBLEM_KINDS and state.since_ts:
+                return int(state.since_ts)
+        except Exception:
+            pass
+        return 0
+
+    def _open_history_from_card(self) -> None:
+        """The hover card's "See connection history" (2.3 C5): the card goes, the history opens on the
+        problem it showed."""
+        outage = self._problem_outage_id()
+        try:
+            self.dismiss_hover_card()
+        except Exception as e:
+            self.logger.debug("Hover card not dismissed: %s", e)
+        self.open_connection_history(outage)
+
+    def _show_connection_history(self, outage_id: int, range_key: Optional[str]) -> None:
+        if self._app_is_quitting():
+            return
+        try:
+            from netspeedtray.views.monitor.connection_history_sheet import open_connection_history
+            window = getattr(self, "monitor_window", None)
+            open_connection_history(self, self.config, self.i18n, parent=window, outage_id=outage_id,
+                                    range_key=range_key)
+        except Exception as e:
+            self.logger.error("Connection history not opened: %s", e, exc_info=True)
+
+    def turn_on_connection_checks(self) -> None:
+        """The connection history's "Turn on connection checks" (2.3 C5) - only ever called from that
+        click. Saves ``latency_enabled`` (save_config_keys: never Settings' unsaved edits) and starts
+        the probe. Reversible in Settings > Network."""
+        self.save_config_keys({"latency_enabled": True})
+        self.apply_latency_probe()
+        self._sync_settings_connection("set_latency_enabled", True)
+
+    def _sync_settings_connection(self, method: str, value: bool) -> None:
+        """Show a connection switch changed outside Settings in an open Settings dialog - only if its
+        Network page was built (the page is lazy; a built-later page loads the updated snapshot)."""
+        dialog = getattr(self, "settings_dialog", None)
+        if dialog is None:
+            return
+        try:
+            built = getattr(dialog, "_built_pages", None)
+            page = built.get("interfaces") if isinstance(built, dict) else None
+            section = getattr(page, "connection", None) if page is not None else None
+            if section is not None and hasattr(section, method):
+                getattr(section, method)(value)
+        except Exception as e:
+            self.logger.debug("Open Settings not synced (%s): %s", method, e)
 
     def _on_conn_stats(self, stats: object) -> None:
         """Every stats tick: Windows' verdict (when the watcher sent one) and the state's clocks."""
@@ -1872,8 +1928,14 @@ class NetworkSpeedWidget(QWidget):
 
     def _conn_teach_due(self) -> bool:
         """The one-time "Double-click for your connection history" line is due: enabled (it waits for
-        the connection history, TEACH_LINE_ENABLED), not shown before, and IT has not turned tips off."""
+        the connection history, TEACH_LINE_ENABLED), not shown before, IT has not turned tips off, and a
+        double-click does open the history (input_handler: only the default "Open Monitor" action
+        opens it while a mark shows - with any other action the line would teach a gesture that does
+        something else)."""
         if not constants.network.connection.TEACH_LINE_ENABLED:
+            return False
+        d = constants.config.defaults
+        if self.config.get("double_click_action", d.DEFAULT_DOUBLE_CLICK_ACTION) != d.CLICK_ACTION_OPEN_MONITOR:
             return False
         if bool(self.config.get("conn_state_taught", False)):
             return False
@@ -2223,7 +2285,8 @@ class NetworkSpeedWidget(QWidget):
             card = UsageFlyout(self.i18n, today, month, hint=hint, cap=cap, power=power,
                                history_note=note, hardware=hardware, month_label=month_label,
                                pin_hint=pin_hint, connection=conn_row,
-                               on_internet_offer=getattr(self, "_open_hover_internet_tip", None))
+                               on_internet_offer=getattr(self, "_open_hover_internet_tip", None),
+                               on_history=getattr(self, "_open_history_from_card", None))
             self._hover_card_pinned = bool(pinned)
             self._hover_hw_refreshed = time.monotonic()
             self._hover_usage_refreshed = time.monotonic()

@@ -393,16 +393,27 @@ def test_the_running_widget_opens_the_history_for_a_toast_click():
     fake.open_connection_history.assert_not_called()
 
 
-def test_history_opens_the_monitor_overview_until_c5_exists():
-    from netspeedtray.views.widget.main import NetworkSpeedWidget
+def test_history_opens_the_c5_sheet_over_the_monitor(monkeypatch):
+    """C5 exists: "Show history" opens the Monitor, then (next event-loop turn) the connection history
+    sheet on that outage - no longer the Overview as an interim target."""
+    from netspeedtray.views.widget import main as M
+    from netspeedtray.views.monitor import connection_history_sheet as CHS
     window = MagicMock()
-    fake = types.SimpleNamespace(logger=MagicMock(), _app_is_quitting=lambda: False, monitor_window=None)
+    fake = types.SimpleNamespace(logger=MagicMock(), _app_is_quitting=lambda: False, monitor_window=None,
+                                 config={}, i18n=None)
 
     def open_monitor():
         fake.monitor_window = window
     fake.open_monitor_window = open_monitor
-    NetworkSpeedWidget.open_connection_history(fake, 42)
-    window.select_tab.assert_called_once_with("overview")
+    fake._show_connection_history = types.MethodType(M.NetworkSpeedWidget._show_connection_history, fake)
+    monkeypatch.setattr(M.QTimer, "singleShot", lambda ms, fn: fn())
+    got = {}
+    monkeypatch.setattr(CHS, "open_connection_history",
+                        lambda mw, cfg, i18n, parent=None, outage_id=0, range_key=None:
+                        got.update(parent=parent, outage_id=outage_id))
+    M.NetworkSpeedWidget.open_connection_history(fake, 42)
+    assert got == {"parent": window, "outage_id": 42}
+    window.select_tab.assert_not_called()
 
 
 def test_a_first_launch_from_a_click_opens_the_history():

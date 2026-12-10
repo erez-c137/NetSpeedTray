@@ -1186,17 +1186,27 @@ class Win11Segmented(QWidget):
         accent = get_accent_color().name()
         c = semantic_colors()
         r = tokens.RADIUS_CONTROL
+        # High Contrast: the theme's own colors (window / text, and highlight for the chosen one and the
+        # hover), never the accent blue or the theme grays, which a contrast theme does not include.
+        from netspeedtray.utils.taskbar_appearance import read_high_contrast_ui_colors
+        hc = read_high_contrast_ui_colors()
+        if hc:
+            back, text, stroke, hover = hc["background"], hc["text"], hc["text"], hc["highlight"]
+            hover_text, sel, sel_text = hc["highlight_text"], hc["highlight"], hc["highlight_text"]
+        else:
+            back, text, stroke, hover = c["card_bg"], c["text_primary"], c["card_stroke"], c["subtle_fill"]
+            hover_text, sel, sel_text = text, accent, "white"
         self.setStyleSheet(f"""
             QToolButton {{
-                background-color: {c['card_bg']};
-                color: {c['text_primary']};
-                border: 1px solid {c['card_stroke']};
+                background-color: {back};
+                color: {text};
+                border: 1px solid {stroke};
                 border-radius: 0px;
                 padding: 7px 12px;
                 {ui_family_css()}
             }}
-            QToolButton:hover {{ background-color: {c['subtle_fill']}; }}
-            QToolButton:checked {{ background-color: {accent}; color: white; border-color: {accent}; }}
+            QToolButton:hover {{ background-color: {hover}; color: {hover_text}; }}
+            QToolButton:checked {{ background-color: {sel}; color: {sel_text}; border-color: {sel}; }}
             QToolButton#segFirst {{ border-top-left-radius: {r}px; border-bottom-left-radius: {r}px; }}
             QToolButton#segLast  {{ border-top-right-radius: {r}px; border-bottom-right-radius: {r}px; }}
             QToolButton#segOnly  {{ border-radius: {r}px; }}

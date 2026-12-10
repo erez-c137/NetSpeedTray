@@ -1,7 +1,7 @@
 """
 Constants related to network speeds, units, and interfaces.
 """
-from typing import Dict, Final, Set, List
+from typing import Dict, Final, Set, List, Tuple
 
 class UnitConstants:
     """Constants for unit conversions and i18n keys for labels."""
@@ -215,6 +215,9 @@ class LatencyConstants:
     # before 2.2 are 0/1 for a single echo). The rollups average either shape into a 0-1 rate.
     STAT_GW_TIMEOUT: Final[str] = "latency_gw_timeout"
     STAT_ANCHOR_TIMEOUT: Final[str] = "latency_anchor_timeout"
+    # Persisted per-cycle round-trip time (ms) per hop - written only for a cycle that got a reply.
+    STAT_GW_RTT: Final[str] = "latency_gw"
+    STAT_ANCHOR_RTT: Final[str] = "latency_anchor"
     # Per hop, "lost checks in a row" (2.2.3 F7): written beside a loss row only while > 0 - the
     # length of the current run of lost cycles (a cycle counts as lost from OUTAGE_LOST_FRACTION, the
     # same bar as outage_summary's bad row). The rollups keep MAX(value), so a minute / hour row holds
@@ -276,8 +279,8 @@ class LatencyConstants:
     }
     # RTT series -> the loss series of the same hop (the exporter's loss_pct).
     LOSS_SERIES_FOR: Final[Dict[str, str]] = {
-        "latency_gw": STAT_GW_TIMEOUT,
-        "latency_anchor": STAT_ANCHOR_TIMEOUT,
+        STAT_GW_RTT: STAT_GW_TIMEOUT,
+        STAT_ANCHOR_RTT: STAT_ANCHOR_TIMEOUT,
     }
     # The Good / OK / Slow verdict (the Overview pill and the connection check share it). A hop with
     # no RTT at all is Slow; otherwise the worse of its ms and its loss decides.
@@ -353,9 +356,9 @@ class ConnectionStateConstants:
     STAT_WINDOWS_NO_INTERNET: Final[str] = "conn_windows_no_internet"
     STAT_WINDOWS_LIMITED: Final[str] = "conn_windows_limited"
     # The hover card's one-time "Double-click for your connection history" line (2.3 C10 teach-in-place)
-    # points at the connection history (C5). It stays OFF until C5 lands: the line would otherwise send
-    # the user to a sheet that does not exist yet. The config flag (conn_state_taught) is already kept.
-    TEACH_LINE_ENABLED: Final[bool] = False
+    # points at the connection history (C5): while the widget shows a connection mark, a double-click
+    # with the default action (open the Monitor) opens the history instead (input_handler).
+    TEACH_LINE_ENABLED: Final[bool] = True
 
 
 class ConnectionAlertConstants:
@@ -394,6 +397,32 @@ class ConnectionAlertConstants:
     CARD_DISMISS_MS: Final[int] = 15_000
     # The card waits on the same "is anyone there" rule as the update offer (seconds of no input).
     CARD_MAX_IDLE_S: Final[int] = 120
+
+
+class ConnectionHistoryConstants:
+    """The connection history sheet (2.3 C5, core/connection_history.py, views/monitor/
+    connection_history_sheet.py). The drop rule is NOT here: every drop comes from
+    summaries.monitor_outages over the persisted loss series - the Overview's own call."""
+    # The sheet's ranges (constants.data.history_period keys - the same windows the Overview's
+    # timeline uses, so a range both show reads the same drops) and the one it opens on.
+    RANGES: Final[Tuple[str, ...]] = ("TIMELINE_24_HOURS", "TIMELINE_WEEK", "TIMELINE_MONTH", "TIMELINE_ALL")
+    DEFAULT_RANGE: Final[str] = "TIMELINE_WEEK"
+    # The latency / loss graph is read in about this many bins across the range (never finer than one
+    # probe cycle): enough for a sheet-wide chart, few enough to read a month in well under a second.
+    GRAPH_BINS: Final[int] = 360
+    # A notification's outage id (its start, epoch s) selects the list row it falls in, or the nearest
+    # one starting within this many seconds of it (the persisted run can start a cycle or two apart).
+    ENTRY_MATCH_SEC: Final[float] = 60.0
+    # An outage the live state still holds is "ongoing" when its last stored row is at most this old:
+    # rows reach the database on the 10 s persist tick, plus the gap rule's slack.
+    ONGOING_LAG_SEC: Final[float] = 45.0
+    # An adapter down/up pair this close to a wake-up or an app start (or to the sleep / exit before
+    # it) is the adapter re-associating, not a disconnect: within RESUME_QUIET_SEC of the wake plus one
+    # link poll (NetworkSpeedConstants.LINK_STATS_POLL_INTERVAL_SEC) it is collapsed away.
+    ADAPTER_WAKE_POLL_SLACK_SEC: Final[float] = 5.0
+    # "Before {date}, only drops recorded by version 2.2.3 or later are shown" - only when the range
+    # reaches more than this far into the hour tier (a month's range ends a few minutes into it).
+    REACH_NOTE_MIN_SEC: Final[int] = 6 * 3600
 
 
 class UsageOdometerConstants:
@@ -473,6 +502,7 @@ class NetworkConstants:
         self.latency = LatencyConstants()
         self.connection = ConnectionStateConstants()
         self.alerts = ConnectionAlertConstants()
+        self.history = ConnectionHistoryConstants()
         self.usage = UsageOdometerConstants()
         self.metrics = MetricsEndpointConstants()
 

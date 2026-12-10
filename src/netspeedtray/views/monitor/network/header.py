@@ -121,6 +121,7 @@ class NetworkHeader(QWidget):
     period_changed = pyqtSignal(int)     #: re-emits the pills' PERIOD_MAP index
     interface_changed = pyqtSignal(str)  #: NIC name, or "all"
     check_connection_requested = pyqtSignal()   #: the "Check connection" action (2.2 D3)
+    connection_history_requested = pyqtSignal()   #: the "Connection history" button (2.3 C5)
 
     def __init__(self, i18n, initial_key: str = _DEFAULT_KEY, parent: Optional[QWidget] = None,
                  graph_host=None) -> None:
@@ -174,6 +175,12 @@ class NetworkHeader(QWidget):
         self._check_btn = make_check_button(i18n)
         self._check_btn.clicked.connect(self.check_connection_requested)
         controls.addWidget(self._check_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        # "Connection history" (2.3 C5) beside it - icon only, its name in the tooltip / accessible
+        # name, so the band's compact fit (_fit) stays about the one labeled action.
+        from netspeedtray.views.monitor.connection_check import make_history_button
+        self._history_btn = make_history_button(i18n)
+        self._history_btn.clicked.connect(self.connection_history_requested)
+        controls.addWidget(self._history_btn, 0, Qt.AlignmentFlag.AlignVCenter)
 
         # Per-NIC filter - scopes both the graph and these totals to one interface (or all). Built as a
         # QToolButton + menu styled IDENTICALLY to the TimelineSelector (a QComboBox loses its native

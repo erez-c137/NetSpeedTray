@@ -49,6 +49,7 @@ class NetworkTab(QWidget):
         self._header.period_changed.connect(self._host.set_period)
         self._header.interface_changed.connect(self._host.set_interface_filter)
         self._header.check_connection_requested.connect(self._open_connection_check)
+        self._header.connection_history_requested.connect(self._open_connection_history)
         self._host.network_totals_ready.connect(self._on_totals)
         # Populate the NIC dropdown from the unified (live + historical) interface list.
         try:
@@ -121,6 +122,20 @@ class NetworkTab(QWidget):
         """The header's "Check connection" action - the same sheet the Overview hero opens (2.2 D3)."""
         from netspeedtray.views.monitor.connection_check import open_connection_check
         open_connection_check(self._main_widget, self._config, self._i18n, parent=self.window())
+
+    def _open_connection_history(self) -> None:
+        """The header's "Connection history" button (2.3 C5) - the sheet the Overview's health line
+        opens, at the tab's period (the nearest of the sheet's ranges)."""
+        from netspeedtray.views.monitor.connection_history_sheet import open_connection_history
+        key = None
+        try:
+            pv = getattr(self._host, "_history_period_value", None)
+            if pv is not None:
+                key = constants.data.history_period.PERIOD_MAP.get(int(pv))
+        except Exception:
+            key = None
+        open_connection_history(self._main_widget, self._config, self._i18n, parent=self.window(),
+                                range_key=key)
 
     def _on_totals(self, up_bytes: float, down_bytes: float, period_key: str,
                    reconstructed: bool = False) -> None:

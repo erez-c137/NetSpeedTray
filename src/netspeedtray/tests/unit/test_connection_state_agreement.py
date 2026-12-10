@@ -206,15 +206,16 @@ def test_the_windows_lane_is_never_a_drop(tmp_path):
 
 
 def test_the_windows_lane_is_written_only_while_the_state_holds(monkeypatch):
-    """§1.3: one conn_windows_* row per probe cycle while the state is Windows' "no internet" (edge or
-    join) or "limited" - absent otherwise; never with the internet check on."""
+    """§1.3: one conn_windows_* row per probe cycle while the state is Windows' "no internet" (an edge:
+    this network had internet before) or "limited" - absent otherwise; never with the internet check
+    on, and never for "no internet since it was joined" (Pi-hole / blocked-probe networks)."""
     clock = _Clock()
     clock.t = float(NOW - 3600)
     monkeypatch.setattr(CS, "wall_now", clock)
     rows = []
     conn = constants.network.connection
 
-    def run(public, level, key="ad/net", cycles=10):
+    def run(public, level, key="ad/net", cycles=10, first=3):
         cs = CS.ConnectionState(enabled=True, public_enabled=public, clock=clock, mono=clock)
         widget = types.SimpleNamespace(
             _latency_loss_windows=LP.LatencyLossWindows(), connection_state=cs,
@@ -222,7 +223,7 @@ def test_the_windows_lane_is_written_only_while_the_state_holds(monkeypatch):
                                                rows.append((s, v))))
         good = _sample("good", "good" if public else "none") if public else LP.LatencySample(
             gw_ms=3.0, anchor_ms=None, gw_timed_out=False, gw_sent=4, gw_lost=0)
-        cs.on_windows(CS.WindowsVerdict(3, key))
+        cs.on_windows(CS.WindowsVerdict(first, key))
         NetworkSpeedWidget._on_latency(widget, good)
         for _ in range(cycles):
             clock.t += CYCLE
@@ -239,6 +240,9 @@ def test_the_windows_lane_is_written_only_while_the_state_holds(monkeypatch):
     assert run(public=False, level=3) == []
     rows.clear()
     assert run(public=True, level=1) == [], "our own internet check wins: no Windows lane"
+    rows.clear()
+    joined = run(public=False, level=1, key="ad/pihole", first=1)
+    assert joined == [], "no internet since the join: never a Windows span"
     assert all(v == 1.0 for s, v in rows if s.startswith("conn_windows_"))
 
 

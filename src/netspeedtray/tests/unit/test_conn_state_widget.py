@@ -226,13 +226,14 @@ def test_accessible_name_updates_only_when_the_state_changes():
     assert fake.setAccessibleName.call_args.args == ("",)
 
 
-def test_teach_line_stays_off_until_the_history_exists(monkeypatch):
-    """C5 (the history the line points to) is not built yet: the switch is off and nothing is taught."""
-    assert constants.network.connection.TEACH_LINE_ENABLED is False
+def test_teach_line_is_on_now_the_history_exists(monkeypatch):
+    """C5 built the history the line points to: the switch is on, so a problem's card teaches it."""
+    from netspeedtray.core import startup_notices
+    monkeypatch.setattr(startup_notices, "tips_disabled_by_policy", lambda: False)
+    assert constants.network.connection.TEACH_LINE_ENABLED is True
     fake = _fake(ConnKind.ROUTER_LOST)
     fake._hover_internet_offer = lambda: None
-    assert fake._hover_conn_row().teach is False
-    assert fake.config.get("conn_state_taught", False) is False
+    assert fake._hover_conn_row().teach is True
 
 
 def test_teach_line_once_and_never_under_disable_tips(monkeypatch):
@@ -246,6 +247,19 @@ def test_teach_line_once_and_never_under_disable_tips(monkeypatch):
     assert fake._hover_conn_row().teach is True
     assert fake.config["conn_state_taught"] is True
     assert fake._hover_conn_row().teach is False
+
+
+@pytest.mark.parametrize("action", sorted(constants.config.defaults.CLICK_ACTION_CHOICES))
+def test_teach_line_only_when_double_click_opens_the_history(monkeypatch, action):
+    """The line says "Double-click for your connection history": only true for the "Open Monitor"
+    double-click (input_handler routes only that one to the history while a mark shows)."""
+    from netspeedtray.core import startup_notices
+    monkeypatch.setattr(startup_notices, "tips_disabled_by_policy", lambda: False)
+    fake = _fake(ConnKind.ROUTER_LOST, double_click_action=action)
+    fake._hover_internet_offer = lambda: None
+    want = action == constants.config.defaults.CLICK_ACTION_OPEN_MONITOR
+    assert fake._hover_conn_row().teach is want
+    assert bool(fake.config.get("conn_state_taught", False)) is want   # not used up while untrue
 
 
 def test_hover_offer_follows_internet_offer_available(monkeypatch):

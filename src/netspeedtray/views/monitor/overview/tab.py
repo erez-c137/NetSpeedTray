@@ -82,6 +82,9 @@ HOP_OFF = "off"
 _VERDICT_KEYS = {"good": ("LATENCY_GOOD", "Good"), "ok": ("LATENCY_OK", "OK"), "slow": ("LATENCY_SLOW", "Slow")}
 
 
+_HISTORY_HREF = "connection-history"
+
+
 def _resolve_window(ws, key: str, now: datetime, session_start: Optional[datetime], earliest_fn=None):
     """(start, end, is_session) for period ``key`` at ``now``. All / System uptime need the earliest
     stored sample - a DB read (plus a batch flush), so the Overview's reloads resolve it on the
@@ -369,33 +372,12 @@ def _read_db(ws, start: datetime, end: datetime, want_series: bool, poll: float,
             "up": ws.summarize_network("upload", start, end, None, poll),
         }
     # Connection-drop events over the window (from the persisted loss series), so a latency blip you
-    # missed live is still counted. ONE hop decides: the internet anchor when the internet ping is on
-    # (if it answered, the connection was up - and a real router failure loses it too, so nothing
-    # true is lost), else the router. The Stats sheet's block for the same hop reads the same.
-    # Every result names the hop it is about - the strip says "Router: ..." / "Internet: ..." (D5) and
-    # never shows a result read for another hop (the internet check just switched) - or HOP_OFF: read
-    # while latency was off, so it says nothing about either hop.
-    events: Dict[str, Any] = {"hop": HOP_OFF}
-    if latency_enabled:
-        from netspeedtray.utils import summaries as S   # lazy (only this reader uses it)
-        from netspeedtray.core.latency_probe import HOP_ANCHOR, HOP_GATEWAY
-        lat = constants.network.latency
-        stat = lat.STAT_ANCHOR_TIMEOUT if public_enabled else lat.STAT_GW_TIMEOUT
-        rows = ws.get_loss_history([stat], start, end).get(stat, [])
-        events = S.monitor_outages(rows)
-        events["hop"] = HOP_ANCHOR if public_enabled else HOP_GATEWAY
-        # How much of the window this hop covers: "Internet: steady" right after Turn on must not
-        # speak for a month the internet ping never saw (D5 review). Its own read: loss_history holds
-        # only the BAD rows and their neighbours on v8, none for a clean hop (live test F2 - the line
-        # said "checking…" for good while every reply came back).
-        coverage_fn = getattr(ws, "get_metric_coverage", None)
-        if callable(coverage_fn):
-            n, first = coverage_fn(stat, start, end)
-            events["rows"], events["first"] = int(n or 0), first
-        else:
-            events["rows"] = len(rows)
-            events["first"] = min((r.ts for r in rows if getattr(r, "ts", None) is not None), default=None)
-        events["window_start"] = start
+    # missed live is still counted. ONE hop decides (the internet anchor while the internet check is
+    # on, else the router), and the result names it - the strip says "Router: ..." / "Internet: ..."
+    # (D5) and never shows a result read for another hop. The connection history sheet's summary is
+    # this SAME call (core/connection_history.window_outages), so the two always agree.
+    from netspeedtray.core.connection_history import window_outages   # lazy (only this reader uses it)
+    events = window_outages(ws, start, end, latency_enabled, public_enabled)   # {"hop": HOP_OFF} when off
     return series, summ, events, _cap_coverage(ws, cap_start), ok
 
 
@@ -567,7 +549,13 @@ class OverviewTab(QWidget):
         # Tab-reachable: after Turn on / Not now focus lands here, so Narrator reads the new status.
         # Only while it says something (_render_health_strip): an empty line is no Tab stop - Narrator
         # would read an unnamed "group"/"text" (VM round 2).
+        # 2.3 C5: the health line is the door to the connection history (a link: click, or Tab + Enter).
+        self._context_r_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse
+                                                    | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        # AFTER the flags: keyboard-accessible links switch QLabel to a Tab stop, so an empty line would be one.
         self._context_r_lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._context_r_lbl.setOpenExternalLinks(False)
+        self._context_r_lbl.linkActivated.connect(lambda _href: self._open_connection_history())
         strip.addWidget(self._session_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
         strip.addStretch(1)
         strip.addWidget(self._context_r_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -1146,7 +1134,13 @@ class OverviewTab(QWidget):
         """The strip's right slot (health line, its tooltip / accessible description) and the internet
         offer beside it."""
         right, hop = self._context_right(mw)
-        self._context_r_lbl.setText(right)
+        # The health line (a hop's, not System power) is a link to the connection history. Its spans
+        # keep their own colors; the link adds no color or underline of its own.
+        shown = f"<a href='{_HISTORY_HREF}' style='text-decoration:none; color:inherit;'>{right}</a>" \
+            if right and hop is not None else right
+        self._context_r_lbl.setText(shown)
+        self._context_r_lbl.setCursor(Qt.CursorShape.PointingHandCursor if shown != right
+                                      else Qt.CursorShape.ArrowCursor)
         tip = self._health_tooltip(hop) if right else ""
         self._context_r_lbl.setToolTip(tip)
         self._context_r_lbl.setAccessibleName(_plain_text(right))
@@ -1548,6 +1542,19 @@ class OverviewTab(QWidget):
         from netspeedtray.views.monitor.usage_history_sheet import open_usage_history
         mw = self._main_widget
         open_usage_history(mw, getattr(mw, "config", None) or self._config, self._i18n, parent=self.window())
+
+    def _open_connection_history(self) -> None:
+        """The health line's link (2.3 C5): the connection history sheet over the very window the line
+        counted (its read's start / end; the period resolved now while none is read yet), so the sheet
+        says the same count. A period the sheet has no range for shows as an extra segment."""
+        from netspeedtray.views.monitor.connection_history_sheet import open_connection_history
+        mw = self._main_widget
+        ev = self._latency_events or {}
+        start, end = ev.get("window_start"), ev.get("window_end")
+        if not isinstance(start, datetime) or not isinstance(end, datetime):
+            start, end, _s = self._window()
+        open_connection_history(mw, getattr(mw, "config", None) or self._config, self._i18n,
+                                parent=self.window(), range_key=self._period_key(), window=(start, end))
 
     def _open_connection_check(self) -> None:
         """The hero's "Check connection" action - the one-shot report sheet (2.2 D3)."""
