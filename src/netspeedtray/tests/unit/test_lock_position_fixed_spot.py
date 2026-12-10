@@ -423,3 +423,32 @@ def test_no_spot_is_recorded_while_the_taskbar_settles_or_a_probe_is_out():
     assert saved == []
     _refresh(pm, _bottom_bar())
     assert len(saved) == 1
+
+
+def test_a_widgets_button_beside_the_tray_counts_as_part_of_the_tray_end():
+    """Review 5: on a left-aligned bar the Win11 Widgets button sits beside the tray and the normal
+    spot steps left of it; a locked widget must keep clear of it the same way when it grows (the
+    weather text gets longer) - never sit on it."""
+    def bar(w_left):
+        tb = _bottom_bar()
+        tb.widgets_extent = (w_left, 1032, 1690, 1080)
+        return tb
+    pm, state, _saved = _manager({"position_locked": True})
+    _refresh(pm, bar(1600))
+    spot = state["pos"]
+    assert spot.x() + W_WIDTH == 1600 - 8                       # the normal spot: left of the button
+    _refresh(pm, bar(1540))                                      # the button grew leftward by 60
+    assert state["pos"].x() + W_WIDTH == 1540 - 8
+    _refresh(pm, bar(1600))
+    assert state["pos"] == spot
+
+
+def test_on_a_native_side_bar_the_tray_end_includes_a_widgets_button_beside_it():
+    from netspeedtray.core import position_manager as pm_mod
+    from netspeedtray.core.position_manager import SideBarGeometry
+    geo = SideBarGeometry(bar_top=0.0, tray_top=1000.0, limit_top=0.0, apps_top=None, apps_bottom=None,
+                          end_top=940.0)
+    tb = _left_bar()
+    with patch.object(pm_mod, "side_bar_geometry", return_value=geo):
+        assert PositionManager._tray_edge_toward_widget(tb, constants.taskbar.edge.LEFT) == \
+            (940.0, constants.layout.TRAY_EDGE_MIN_GAP_PX)

@@ -1467,25 +1467,38 @@ class PositionManager(QObject):
 
     @staticmethod
     def _tray_edge_toward_widget(info: Any, edge: Any) -> Optional[Tuple[float, int]]:
-        """(the tray's edge that faces the rest of the bar, the normal placement's gap to it), logical
-        px: the tray's left on a top/bottom bar (gap TRAY_EDGE_MIN_GAP_PX, #161), its top on a side bar
-        (a native one: TRAY_EDGE_MIN_GAP_PX, side_bar_y_limits; a classic one: the default
-        tray_offset_y). None when there is no usable tray rect (a Win11 secondary bar)."""
+        """(where the tray END starts, the normal placement's gap to it), logical px - the edge a
+        locked widget keeps clear of. A top/bottom bar: the tray's left, or the Win11 Widgets button's
+        left when the button sits beside the tray (a left-aligned bar; review 5 - the normal spot steps
+        left of it, _clear_of_widgets_button), with that placement's gaps (TRAY_EDGE_MIN_GAP_PX, #161;
+        WIDGETS_BUTTON_MIN_GAP_PX). A native side bar: its tray end (``geo.end`` - the tray, or the
+        Widgets button beside it) with TRAY_EDGE_MIN_GAP_PX, as side_bar_y_limits; a classic one: the
+        tray's top with the default tray_offset_y. None when there is no usable tray rect (a Win11
+        secondary bar)."""
         try:
             dpi = info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0
             side = edge in (constants.taskbar.edge.LEFT, constants.taskbar.edge.RIGHT)
             if side:
                 geo = side_bar_geometry(info, dpi)
                 if geo is not None:
-                    return float(geo.tray_top), constants.layout.TRAY_EDGE_MIN_GAP_PX
+                    return float(geo.end), constants.layout.TRAY_EDGE_MIN_GAP_PX
             tray = taskbar_utils.valid_rect(info.get_tray_rect())
             if tray is None:
                 return None
             # As the normal placement converts it (the tray rect is the primary bar's, at the origin).
             if side:
                 return float(round(tray[1] / dpi)), constants.config.defaults.DEFAULT_TRAY_OFFSET_Y
-            return (float(round(tray[0] / dpi)),
-                    max(constants.config.defaults.DEFAULT_TRAY_OFFSET_X, constants.layout.TRAY_EDGE_MIN_GAP_PX))
+            tray_left = float(round(tray[0] / dpi))
+            best = (tray_left, max(constants.config.defaults.DEFAULT_TRAY_OFFSET_X,
+                                   constants.layout.TRAY_EDGE_MIN_GAP_PX))
+            span = widgets_button_span_x(info, dpi, 0.0)
+            if span is not None:
+                w_left, w_right = span
+                w_gap = constants.layout.WIDGETS_BUTTON_MIN_GAP_PX
+                # Beside the tray only (the same test _clear_of_widgets_button makes; 1 px of DPI slack).
+                if w_left < tray_left and w_right <= tray_left + 1 and w_left - w_gap < best[0] - best[1]:
+                    best = (float(w_left), w_gap)
+            return best
         except Exception:
             return None
 
