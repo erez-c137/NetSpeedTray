@@ -58,7 +58,7 @@ def _left_bar(tray_top=1000):
     return tb
 
 
-def _manager(config, width=W_WIDTH, height=W_HEIGHT, **kwargs):
+def _manager(config, width=W_WIDTH, height=W_HEIGHT, settle=None, **kwargs):
     """A widget whose pos() follows move(), like a real QWidget; saves land in ``saved``."""
     widget = MagicMock()
     widget.width.return_value = width
@@ -68,6 +68,8 @@ def _manager(config, width=W_WIDTH, height=W_HEIGHT, **kwargs):
     widget.pos.side_effect = lambda: state["pos"]
     widget.move.side_effect = lambda x, y: state.__setitem__("pos", QPoint(x, y))
     pm = PositionManager(WindowState(config=config, widget=widget, taskbar_info=None), **kwargs)
+    if settle is None:
+        pm._lock_settle_s = 0.0          # these tests are about the spot, not the settle wait (review 4)
     saved = []
     pm.on_lock_persist = saved.append
     return pm, state, saved
@@ -383,3 +385,41 @@ def test_a_spot_recorded_while_settings_saves_never_reverts_the_saved_settings(q
     dlg.save_button.click()
     assert disk and disk[-1]["position_locked"] is True, disk[-1].get("position_locked")
     assert disk[-1]["locked_positions"] == {"k": {"x": 1, "y": 2, "w": 3, "h": 4}}
+
+
+def test_no_spot_is_recorded_in_the_first_seconds_after_start():
+    """Review 4: sign-in / first launch after an upgrade with Lock on - the first tick's layout can be
+    an early one (a Widgets probe still out). The widget is placed normally until it settles."""
+    import time
+    pm, state, saved = _manager({"position_locked": True}, settle=True)
+    _refresh(pm, _bottom_bar(WIDER_TRAY))
+    assert saved == [] and not pm._state.config.get("locked_positions")
+    pm._lock_started_at = time.monotonic() - 10                 # settled
+    _refresh(pm, _bottom_bar(WIDER_TRAY))
+    assert len(saved) == 1
+    spot = state["pos"]
+    _refresh(pm, _bottom_bar())
+    assert state["pos"] == spot
+
+
+def test_no_spot_is_recorded_while_the_taskbar_settles_or_a_probe_is_out():
+    import time
+    from netspeedtray.utils import taskbar_utils
+    pm, state, saved = _manager({"position_locked": True}, settle=True)
+    pm._lock_started_at = time.monotonic() - 10
+    pm._layout_settle_ts = time.monotonic()                     # a dock / tray change just now
+    _refresh(pm, _bottom_bar())
+    assert saved == []
+    pm._layout_settle_ts = time.monotonic() - 10
+    pm._side_placement_provisional = True
+    _refresh(pm, _bottom_bar())
+    assert saved == []
+    pm._side_placement_provisional = False
+    with patch.object(taskbar_utils, "taskbar_layout_probe_pending", return_value=True):
+        _refresh(pm, _bottom_bar())
+    assert saved == []
+    with patch.object(taskbar_utils, "taskbar_layout_interim", return_value=True):
+        _refresh(pm, _bottom_bar())
+    assert saved == []
+    _refresh(pm, _bottom_bar())
+    assert len(saved) == 1

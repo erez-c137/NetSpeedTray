@@ -1086,6 +1086,12 @@ class PositionManager(QObject):
         self.on_lock_persist: Optional[Callable[[Dict[str, Any]], None]] = None
         self._lock_fallback_logged: Optional[str] = None   # one log line per fallback reason
         self._lock_startup_checked: bool = False
+        # A spot is recorded only from a settled layout (review 4): not in the first seconds after
+        # start, a dock or a tray change, not from a provisional side-bar placement, not while a
+        # layout probe for the bar is pending or answering from a stand-in Widgets box.
+        self._lock_settle_s: float = constants.timeouts.LOCK_RECORD_SETTLE_MS / 1000.0
+        self._lock_started_at: float = time.monotonic()
+        self._lock_wait_logged: Optional[str] = None
 
         # Timers
         self._tray_watcher_timer = QTimer(self)
@@ -1530,6 +1536,24 @@ class PositionManager(QObject):
             return ScreenPosition(normal.x, y), "ok"
         return None, "the taskbar edge is unknown"
 
+    def _lock_record_wait(self, info: Any) -> Optional[str]:
+        """Why a spot can't be recorded from this layout yet (None: it can)."""
+        now = time.monotonic()
+        if now - self._lock_started_at < self._lock_settle_s:
+            return "the app just started"
+        if self._layout_settle_ts and now - self._layout_settle_ts < self._lock_settle_s:
+            return "the taskbar is still settling"
+        if self._side_placement_provisional:
+            return "the side-bar placement is provisional"
+        try:
+            hwnd = int(getattr(info, "hwnd", 0) or 0)
+            if hwnd and (taskbar_utils.taskbar_layout_probe_pending(hwnd)
+                         or taskbar_utils.taskbar_layout_interim(hwnd)):
+                return "the taskbar layout probe has not landed"
+        except Exception:
+            pass
+        return None
+
     def _record_lock(self, info: Any, size: Tuple[int, int], pos: ScreenPosition) -> None:
         key = self._lock_key(info)
         if key is None:
@@ -1574,6 +1598,14 @@ class PositionManager(QObject):
             return False
         pos, status = self._locked_spot(info, size, normal)
         if status == "none":
+            wait = self._lock_record_wait(info)
+            if wait is not None:
+                # Placed normally until the layout settles; the spot is recorded then.
+                if self._lock_wait_logged != wait:
+                    self._logger.debug("Lock position: not recording yet - %s.", wait)
+                    self._lock_wait_logged = wait
+                return False
+            self._lock_wait_logged = None
             self._record_lock(info, size, normal)
             pos = normal
         elif pos is None:

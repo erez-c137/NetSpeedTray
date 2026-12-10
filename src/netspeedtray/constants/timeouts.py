@@ -263,6 +263,9 @@ class TimeoutConstants:
     # A Settings dialog closed while a history backup / delete is still running is destroyed only once
     # that work has reported back; polled at this interval.
     SETTINGS_DESTROY_RETRY_MS: Final[int] = 1000
+    # Lock position (#647 review 4): a spot is recorded only once the taskbar has been quiet this long
+    # (after start, a dock or a tray change) - never from an early, still-settling layout.
+    LOCK_RECORD_SETTLE_MS: Final[int] = 3000
     
     # Thread / App Lifecycle (milliseconds/seconds)
     APP_CLOSE_WAIT_MS: Final[int] = 2000
