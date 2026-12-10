@@ -262,7 +262,7 @@ class Sparkline(QWidget):
             # - so the hero trend has magnitude at a glance instead of a scaleless squiggle.
             if labels:
                 p.setClipping(False)
-                sc = su.semantic_colors()
+                sc = su.monitor_colors()
                 gpen = QPen(QColor(sc["card_stroke"])); gpen.setWidthF(1.0)
                 p.setPen(gpen)
                 p.drawLine(QPointF(pad, pad + 0.5), QPointF(pad + gw, pad + 0.5))
@@ -322,7 +322,7 @@ class StatTile(ClickableCard):
 
     def __init__(self, label: str, accent: str, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         self.setObjectName("statTile")
         self.setAccessibleName(label)
         self.setStyleSheet(
@@ -380,7 +380,7 @@ class NetworkHero(ClickableCard):
         self._i18n = i18n
         self._down_color = down_color
         self._up_color = up_color
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         self.setObjectName("netHero")
         self.setAccessibleName(self._tr("MONITOR_TAB_NETWORK", "Network"))
         self.setStyleSheet(
@@ -487,7 +487,7 @@ class UsageTile(QFrame):
     def __init__(self, i18n, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._i18n = i18n
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         self.setObjectName("usageTile")
         self.setStyleSheet(
             f"#usageTile {{ background: {c['subtle_fill']}; border: 1px solid {c['card_stroke']};"
@@ -543,6 +543,9 @@ class UsageTile(QFrame):
         from netspeedtray.utils.components import NoticeLink
 
         def surface() -> str:   # the tile's faint fill over the Monitor's window colour
+            c = su.monitor_colors()
+            if c["high_contrast"]:
+                return c["card_bg"]
             return tokens.DIALOG_SIDEBAR_BG_DARK if su.is_dark_mode() else tokens.DIALOG_SIDEBAR_BG_LIGHT
         self._cap_hint = NoticeLink("", self._tr("USAGE_SET_LIMIT_HINT", "Set a monthly limit"),
                                     self.set_cap_requested.emit, surface=surface)

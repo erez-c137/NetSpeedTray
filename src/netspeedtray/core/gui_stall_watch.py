@@ -23,6 +23,8 @@ How, without a timer or thread of its own:
   two extra thread dispatches a second, all inside the tick that is already running). Re-arming
   every tick keeps the detection exact (a dump means "stuck GUI_STALL_DUMP_TIMEOUT_SEC since the
   last tick"); every 2nd tick would halve that cost but make the threshold depend on the phase.
+  When faulthandler's dump holds no stack ("<freed thread state>": a thread being started at that
+  moment), crash_log's own sampler thread writes the GUI thread's stack instead (crash_log._StallSampler).
 - The first tick after start / resume only sets the baseline and arms: a slow startup is never
   dumped before the watch has announced itself in the crash log.
 - A gap over ``GUI_STALL_CLOCK_JUMP_SEC`` is sleep without a notice (Modern Standby), a clock jump or

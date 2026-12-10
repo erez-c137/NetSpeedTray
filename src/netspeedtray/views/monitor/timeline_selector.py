@@ -32,7 +32,7 @@ class TimelineSelector(QWidget):
         super().__init__(parent)
         self._i18n = i18n
         self._index = int(current_index)
-        c = su.semantic_colors()
+        c = su.monitor_colors()
 
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -56,7 +56,7 @@ class TimelineSelector(QWidget):
             f"QMenu {{ background: {c['card_bg']}; color: {c['text_primary']};"
             f" border: 1px solid {c['card_stroke']}; border-radius: 6px; padding: 4px; }}"
             f" QMenu::item {{ padding: 5px 28px 5px 12px; border-radius: 4px; }}"
-            f" QMenu::item:selected {{ background: {c['accent']}; color: white; }}")
+            f" QMenu::item:selected {{ background: {c['accent']}; color: {c['accent_text']}; }}")
         self._actions: Dict[int, object] = {}
         group = QActionGroup(self._menu)
         group.setExclusive(True)

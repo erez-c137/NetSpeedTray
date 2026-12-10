@@ -279,15 +279,36 @@ def test_installer_speaks_the_same_wire_protocol():
 def test_installer_never_executes_the_installed_exe():
     """Setup runs elevated and the install folder is only as safe as its ACL (a custom folder under C:\\
     inherits Authenticated Users Modify), so Setup / the uninstaller must never run {app}'s exe or a
-    path read from the registry. The only Exec allowed in [Code] is the system taskkill fallback."""
+    path read from the registry. Every way [Code] can start a process is checked: Inno's Exec /
+    ExecAsOriginalUser / ShellExec / ShellExecAsOriginalUser (only the system taskkill), imported
+    process APIs (only CreateProcessW, only for the system PowerShell that clears the app's
+    notifications at uninstall) and COM (only WMI's locator - no WScript.Shell / Shell.Application)."""
     import re
     code = _iss_code_section(_setup_iss())
     code = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("//"))
     assert "--shutdown" not in code
     assert "App Path" not in code
-    execs = re.findall(r"\bExec(?:AsOriginalUser)?\s*\(([^,]+),", code)
+    # Inno's own launchers.
+    # (Not a COM method such as WMI's .ExecQuery: those are checked with the COM rules below.)
+    execs = re.findall(r"(?<![\w.])(?:Shell)?Exec\w*\s*\(([^,]+),", code)
     assert execs, "expected the taskkill fallback Exec"
     assert all(arg.strip() == "ExpandConstant('{sys}\\taskkill.exe')" for arg in execs), execs
+    # Imported Win32 launchers: one CreateProcessW, nothing else.
+    imports = re.findall(r"external\s+'(\w+)@(\w+\.dll)", code, re.I)
+    launch = [name for name, _dll in imports
+              if re.match(r"(CreateProcess|ShellExecute|WinExec|CreateProcessAsUser|CreateProcessWithLogon)", name, re.I)]
+    assert launch == ["CreateProcessW"], launch
+    calls = [m.start() for m in re.finditer(r"(?<!function )\bWinCreateProcess\s*\(", code)]
+    assert len(calls) == 1, "one CreateProcessW call site"
+    body = code[code.rindex("procedure ", 0, calls[0]):calls[0]]
+    assert re.search(r"WinCreateProcess\s*\(\s*Exe\s*,", code[calls[0]:calls[0] + 40])
+    assigns = re.findall(r"\bExe\s*:=\s*([^;]+);", body)
+    assert assigns == ["ExpandConstant('{sys}\\WindowsPowerShell\\v1.0\\powershell.exe')"], assigns
+    # COM: only the WMI locator (the process check); nothing that can run a command.
+    progids = re.findall(r"CreateOleObject\s*\(\s*'([^']+)'", code)
+    assert set(progids) <= {"WbemScripting.SWbemLocator"}, progids
+    for forbidden in ("WScript.Shell", "Shell.Application", ".Run(", ".ShellExecute(", ".Exec("):
+        assert forbidden.lower() not in code.lower(), forbidden
 
 
 # --- review fixes ---------------------------------------------------------------------------------

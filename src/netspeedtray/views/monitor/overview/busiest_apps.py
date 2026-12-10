@@ -34,7 +34,7 @@ class BusiestAppsCard(QFrame):
     def __init__(self, i18n, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._i18n = i18n
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         self.setObjectName("busiestCard")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)   # keyboard-reachable (was mouse-only)
@@ -126,7 +126,7 @@ class BusiestAppsCard(QFrame):
                 w.setVisible(False)
             return
         self._status.setVisible(False)
-        colors = su.semantic_colors()
+        colors = su.monitor_colors()
         for i, w in enumerate(self._rows):
             if i < len(ranked):
                 w.update_row(ranked[i], max_conn, colors=colors)

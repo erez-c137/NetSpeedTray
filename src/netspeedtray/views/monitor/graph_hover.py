@@ -63,7 +63,7 @@ class GraphHoverTooltip(QObject):
         canvas = getattr(self._host.renderer, "canvas", None)
         if canvas is None:
             return
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         self._label = QLabel(canvas)
         self._label.setObjectName("graphHover")
         self._label.setVisible(False)
@@ -190,7 +190,7 @@ class GraphHoverTooltip(QObject):
         is_net = self._host._current_stat == "network"
         # Qt text: series names in the UI language even when the graph itself draws English (bn_BD).
         to_ui = getattr(getattr(self._host, "renderer", None), "ui_series_label", None)
-        parts = [f"<span style='color:{su.semantic_colors()['text_secondary']};'>{when}</span>"]
+        parts = [f"<span style='color:{su.monitor_colors()['text_secondary']};'>{when}</span>"]
         for lbl, y, color in rows:
             # The network axes are plotted in Mbps (the renderer converts bytes/sec before plotting)
             # but format_speed() takes bytes/sec - convert back, or every readout is off by 125,000x.

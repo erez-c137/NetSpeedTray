@@ -200,6 +200,14 @@ class GraphRenderer(QObject):
         # PERSIST COLORS
         self._current_text_color = style_constants.DARK_MODE_TEXT_COLOR if is_dark_mode else style_constants.LIGHT_MODE_TEXT_COLOR
         self._current_grid_color = style_constants.GRID_COLOR_DARK if is_dark_mode else style_constants.GRID_COLOR_LIGHT
+        # A contrast theme: the chart surface, its text, axes and grid in the theme's own colors, like
+        # the rest of the Monitor (styles.monitor_colors). The data lines keep their colors.
+        from netspeedtray.utils.taskbar_appearance import read_high_contrast_ui_colors
+        hc = read_high_contrast_ui_colors()
+        if hc:
+            graph_bg = hc["background"]
+            self._current_text_color = self._current_grid_color = hc["text"]
+        self._current_graph_bg = graph_bg
         
         self.figure.patch.set_facecolor(graph_bg)
         # The rendered buffer can fall a pixel short of the widget at fractional DPI scaling; fill the
@@ -592,7 +600,8 @@ class GraphRenderer(QObject):
     def _format_overview_axes(self):
         """Applies consistent styling for the 4-row Overview layout (used on rebuild and live refresh)."""
         is_dark = getattr(self, "_is_dark_mode", True)
-        graph_bg = style_constants.GRAPH_BG_DARK if is_dark else style_constants.GRAPH_BG_LIGHT
+        graph_bg = getattr(self, "_current_graph_bg", None) or (
+            style_constants.GRAPH_BG_DARK if is_dark else style_constants.GRAPH_BG_LIGHT)
         text_color = getattr(self, "_current_text_color", "white")
         grid_color = getattr(self, "_current_grid_color", "#444")
 
@@ -824,8 +833,9 @@ class GraphRenderer(QObject):
             # zone; a near-opaque themed chip keeps the legend readable over pegged traces.
             legend = ax.legend(handles=handles, loc="upper right", fontsize=8, framealpha=0.9, ncols=3)
             frame = legend.get_frame()
-            frame.set_facecolor(style_constants.GRAPH_BG_DARK if getattr(self, "_is_dark_mode", True)
-                                else style_constants.GRAPH_BG_LIGHT)
+            frame.set_facecolor(getattr(self, "_current_graph_bg", None) or (
+                style_constants.GRAPH_BG_DARK if getattr(self, "_is_dark_mode", True)
+                else style_constants.GRAPH_BG_LIGHT))
             frame.set_edgecolor(self._current_grid_color)
             for text in legend.get_texts():
                 text.set_color(self._current_text_color)

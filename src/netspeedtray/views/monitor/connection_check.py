@@ -357,10 +357,10 @@ class ConnectionCheckSheet(QDialog):
         if reg is not None:
             reg.add_sheet(self)
         self.setWindowTitle(self._tr("CHECK_CONN_TITLE", "Connection check"))
-        self.setStyleSheet(su.dialog_style())
+        self.setStyleSheet(su.monitor_dialog_style())
         self.setMinimumWidth(440)
 
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         self._c = c
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 18)
@@ -435,11 +435,11 @@ class ConnectionCheckSheet(QDialog):
         row = QHBoxLayout()
         row.setSpacing(8)
         self._copy_btn = QPushButton(self._tr("STATS_DETAIL_COPY", "Copy figures"))
-        self._copy_btn.setStyleSheet(su.button_style(accent=False))
+        self._copy_btn.setStyleSheet(su.monitor_button_style(accent=False))
         self._copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._copy_btn.clicked.connect(self._copy)
         self._run_btn = QPushButton(self._tr("CHECK_CONN_AGAIN", "Check again"))
-        self._run_btn.setStyleSheet(su.button_style(accent=True))
+        self._run_btn.setStyleSheet(su.monitor_button_style(accent=True))
         self._run_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._run_btn.clicked.connect(self._on_run_clicked)
         row.addWidget(self._copy_btn)
@@ -520,7 +520,7 @@ class ConnectionCheckSheet(QDialog):
 
     def _set_run_accent(self, accent: bool) -> None:
         """One accent button per surface: "Check again" steps down while the confirm's Turn on is up."""
-        self._run_btn.setStyleSheet(su.button_style(accent=accent))
+        self._run_btn.setStyleSheet(su.monitor_button_style(accent=accent))
 
     def _open_internet_confirm(self) -> None:
         offer = self._internet_offer
@@ -802,7 +802,7 @@ class ConnectionCheckSheet(QDialog):
 def make_check_button(i18n) -> QToolButton:
     """The "Check connection" action, styled like the Overview header's Export action - the same
     control on the network hero and in the Network tab header."""
-    c = su.semantic_colors()
+    c = su.monitor_colors()   # a Monitor-tab control (network hero, Network header)
     btn = QToolButton()
     btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
     # Fluent "Globe" - the right-click menu's and the running panel's Check connection glyph (U2).
@@ -824,7 +824,7 @@ def make_check_button(i18n) -> QToolButton:
 def make_history_button(i18n) -> QToolButton:
     """The Network tab's "Connection history" button (2.3 C5): the Check connection button's look,
     icon only (Fluent "History"), named in its tooltip and accessible name."""
-    c = su.semantic_colors()
+    c = su.monitor_colors()
     btn = QToolButton()
     btn.setObjectName("connectionHistoryButton")
     btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
@@ -847,6 +847,9 @@ def make_history_button(i18n) -> QToolButton:
 def _sheet_surface() -> str:
     """The Check connection sheet's background (dialog_style's QDialog colour) - NoticeLink measures its
     link contrast against it."""
+    c = su.monitor_colors()
+    if c["high_contrast"]:
+        return c["card_bg"]   # monitor_dialog_style's QDialog background in a contrast theme
     return tokens.DIALOG_SIDEBAR_BG_DARK if su.is_dark_mode() else tokens.DIALOG_SIDEBAR_BG_LIGHT
 
 

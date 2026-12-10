@@ -49,9 +49,10 @@ class LiveToggle(QPushButton):
             pass
 
     def _render(self, live: bool) -> None:
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         if live:
-            green = _LIVE_GREEN_DARK if su.is_dark_mode() else _LIVE_GREEN_LIGHT
+            green = (c["text_primary"] if c["high_contrast"]   # a contrast theme: its own text color
+                     else _LIVE_GREEN_DARK if su.is_dark_mode() else _LIVE_GREEN_LIGHT)
             self.setText("● " + self._tr("MONITOR_LIVE", "Live"))     # ● filled dot = broadcasting
             self.setToolTip(self._tr("MONITOR_PAUSE_TIP", "Pause live updates"))
             fg, border, weight = green, c["card_stroke"], "600"

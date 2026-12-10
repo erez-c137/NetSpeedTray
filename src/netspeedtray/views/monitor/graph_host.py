@@ -316,6 +316,9 @@ class HistoryOffNotice(QObject):
 def _graph_surface() -> str:
     """The chart background the history-off notice sits on (contrast is measured against it)."""
     from netspeedtray.constants.styles import styles as tokens
+    c = su.monitor_colors()
+    if c["high_contrast"]:
+        return c["card_bg"]   # the renderer's contrast-theme surface (renderer.apply_theme)
     return tokens.GRAPH_BG_DARK if su.is_dark_mode() else tokens.GRAPH_BG_LIGHT
 
 

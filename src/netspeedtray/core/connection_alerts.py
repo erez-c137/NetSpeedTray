@@ -443,12 +443,10 @@ def _para(text: str, i18n: Any) -> str:
 
 
 def duration_text(seconds: float, i18n: Any) -> str:
-    """"1m", "1h 5m" in the locale's units - whole minutes from a minute up ("about")."""
-    from netspeedtray.utils.helpers import format_duration_short
-    secs = max(0.0, float(seconds))
-    if secs >= 60:
-        secs = round(secs / 60.0) * 60
-    return _ltr(format_duration_short(secs, i18n), i18n)
+    """"1m", "1h 5m" in the locale's units - the Connection history's own rule (helpers.format_outage_duration),
+    so a toast and the history row never disagree about one outage."""
+    from netspeedtray.utils.helpers import format_outage_duration
+    return _ltr(format_outage_duration(seconds, i18n), i18n)
 
 
 def lost_text(state: ConnState, down_sec: float, i18n: Any) -> tuple:

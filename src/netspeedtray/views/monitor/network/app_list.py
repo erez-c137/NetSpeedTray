@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional, Sequence
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QPainter, QColor
 from PyQt6.QtWidgets import (
     QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QSizePolicy,
@@ -66,7 +66,7 @@ class _ActivityBar(QWidget):
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         h = min(self.height(), 8)
         y = (self.height() - h) / 2.0
         r = h / 2.0
@@ -74,9 +74,17 @@ class _ActivityBar(QWidget):
         try:
             p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             p.setPen(Qt.PenStyle.NoPen)
-            track = QColor(c["card_stroke"])
-            p.setBrush(track)
-            p.drawRoundedRect(0, int(y), self.width(), h, r, r)
+            if c["high_contrast"]:
+                # A contrast theme: an outlined empty track (a filled one in the text color read
+                # as a full bar), the fill in Highlight / the text color.
+                p.setPen(QColor(c["card_stroke"]))
+                p.setBrush(QColor(c["card_bg"]))
+                p.drawRoundedRect(QRectF(0.5, y + 0.5, self.width() - 1.0, h - 1.0), r, r)
+                p.setPen(Qt.PenStyle.NoPen)
+            else:
+                track = QColor(c["card_stroke"])
+                p.setBrush(track)
+                p.drawRoundedRect(0, int(y), self.width(), h, r, r)
             fill_w = int(self.width() * self._frac)
             if fill_w > 0:
                 # Solid muted fill for idle (an alpha override washed it out on the light track);
@@ -86,6 +94,14 @@ class _ActivityBar(QWidget):
                 p.drawRoundedRect(0, int(y), max(fill_w, 4), h, r, r)
         finally:
             p.end()
+
+
+def _label_sheet(c: dict, color: str) -> str:
+    """An app row label's own sheet. A contrast theme leaves its color to the row's sheet, which
+    switches it to HighlightText on the Highlight fill (a label's own color would win over it)."""
+    if c.get("high_contrast"):
+        return "background: transparent;"
+    return f"color: {color}; background: transparent;"
 
 
 class AppRow(QFrame):
@@ -103,7 +119,7 @@ class AppRow(QFrame):
         self.setObjectName("appRow")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)   # keyboard-reachable, not mouse-only
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         lay = QHBoxLayout(self)
         lay.setContentsMargins(8, 5, 8, 5)
         lay.setSpacing(12)
@@ -111,7 +127,7 @@ class AppRow(QFrame):
         self._name = QLabel("")
         self._name.setFont(su.font(tokens.TYPE_BODY))
         self._name.setFixedWidth(_NAME_W)
-        self._name.setStyleSheet(f"color: {c['text_primary']}; background: transparent;")
+        self._name.setStyleSheet(_label_sheet(c, c['text_primary']))
 
         self._bar = _ActivityBar()
 
@@ -119,7 +135,7 @@ class AppRow(QFrame):
         self._count.setFont(su.font(tokens.TYPE_BODY))
         self._count.setFixedWidth(_COUNT_W)
         self._count.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self._count.setStyleSheet(f"color: {c['text_secondary']}; background: transparent;")
+        self._count.setStyleSheet(_label_sheet(c, c['text_secondary']))
 
         lay.addWidget(self._name)
         lay.addWidget(self._bar, 1)
@@ -149,7 +165,7 @@ class AppRow(QFrame):
     def _apply_row_style(self, colors: Optional[dict] = None) -> None:
         # Selected row gets a subtle fill + a left accent stripe; hover gives a lighter fill so the
         # whole list reads as clickable. Re-resolved on each call so a theme switch is picked up.
-        c = su.semantic_colors() if colors is None else colors
+        c = su.monitor_colors() if colors is None else colors
         if self._selected:
             sheet = (
                 f"#appRow {{ background: {c['subtle_fill']}; border-radius: {tokens.RADIUS_CONTROL}px;"
@@ -160,6 +176,17 @@ class AppRow(QFrame):
                 f" border-left: 2px solid transparent; }}"
                 f" #appRow:hover {{ background: {c['subtle_fill']}; }}"
                 f" #appRow:focus {{ background: {c['subtle_fill']}; border-left: 2px solid {c['accent']}; }}")
+        if c.get("high_contrast"):
+            # A contrast theme: selected, hover and focus as a Highlight fill (the history sheet's
+            # rule); the row's labels take HighlightText through AppRow's own sheet below.
+            hi = f"background: {c['accent']}; border-left: 2px solid {c['accent_text']};"
+            sheet = (f"#appRow {{ background: transparent; border-radius: {tokens.RADIUS_CONTROL}px;"
+                     f" border-left: 2px solid transparent; }}"
+                     f" #appRow QLabel {{ color: {c['text_primary']}; }}"
+                     f" #appRow:hover, #appRow:focus {{ {hi} }}"
+                     f" #appRow:hover QLabel, #appRow:focus QLabel {{ color: {c['accent_text']}; }}")
+            if self._selected:
+                sheet += (f" #appRow {{ {hi} }} #appRow QLabel {{ color: {c['accent_text']}; }}")
         if sheet != self.styleSheet():
             self.setStyleSheet(sheet)
 
@@ -178,9 +205,9 @@ class AppRow(QFrame):
 
         # Dim idle apps so the eye lands on what's actually talking. Re-resolve colors each tick so
         # a mid-session light/dark switch is picked up (the bar already re-reads per paint).
-        c = su.semantic_colors() if colors is None else colors
+        c = su.monitor_colors() if colors is None else colors
         name_color = c["text_primary"] if active else c["text_secondary"]
-        sheet = f"color: {name_color}; background: transparent;"
+        sheet = _label_sheet(c, name_color)
         self._apply_row_style(c)
         if sheet != self._name.styleSheet():
             self._name.setStyleSheet(sheet)
@@ -217,7 +244,7 @@ class AppBarList(QWidget):
         self._row_data: Dict[str, Dict[str, Any]] = {}   # latest payload row per identity_key
         self._selected_key: Optional[str] = None
         self._scroll_pending = False   # one-shot: bring a freshly-selected row into view after relayout
-        c = su.semantic_colors()
+        c = su.monitor_colors()
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -278,7 +305,7 @@ class AppBarList(QWidget):
                                                str(r.get("display_name", "")).casefold()))
         seen = set()
         ordered: List[AppRow] = []
-        colors = su.semantic_colors() if rows else None
+        colors = su.monitor_colors() if rows else None
         for r in rows:
             key = _row_key(r)
             seen.add(key)
