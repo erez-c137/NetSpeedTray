@@ -81,14 +81,14 @@ class CardDelivery:
                  blocked: Optional[Callable[[], bool]] = None,
                  quiet_mode: Callable[[], bool] = windows_quiet_mode,
                  card_factory: Optional[Callable[..., Any]] = None,
-                 away: Callable[[], bool] = user_away,
+                 away: Optional[Callable[[], bool]] = None,
                  clock: Callable[[], float] = time.monotonic) -> None:
         self._anchor = anchor
         self._open_history = open_history
         self._blocked = blocked
         self._quiet_mode = quiet_mode
         self._card_factory = card_factory
-        self._away = away
+        self._away = away if away is not None else user_away   # looked up here: tests stub it
         self._clock = clock
         self._held: Optional[_Content] = None        # waiting for the user to come back
         self._shown: Optional[_Content] = None       # what the card on screen says
@@ -269,6 +269,8 @@ class CardDelivery:
         self._last_tick = now
         if self._card is not None and not self._alive(self._card):
             self._card = self._shown = None   # closed by the user (X, Show history) or by Windows
+        # The 24 h expiry is measured on the monotonic clock: QueryPerformanceCounter on Windows, which
+        # keeps counting through standby and hibernate - a card held over a night asleep still expires.
         for content in (self._held, self._shown):
             if content is not None and now - content.since >= alerts.TOAST_EXPIRY_SEC:
                 logger.info("Connection card dropped: older than its %d h expiry.",

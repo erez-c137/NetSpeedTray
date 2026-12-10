@@ -325,3 +325,11 @@ def _fresh_font_release_state():
     yield
     font_release.cancel_pending_release()
     font_release._state["shut_down"] = False
+
+
+@pytest.fixture(autouse=True)
+def _present_user_for_connection_cards(monkeypatch):
+    """The portable connection card holds itself while the user is away (views/widget/conn_alert_card).
+    A test that does not say otherwise runs with the user AT the screen - never this machine's real
+    idle time (an idle CI runner or an unattended agent PC would hold every card)."""
+    monkeypatch.setattr("netspeedtray.views.widget.conn_alert_card.user_away", lambda: False)

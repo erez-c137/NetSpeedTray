@@ -634,6 +634,7 @@ def test_user_away_is_locked_or_idle_never_busy(monkeypatch):
 def test_the_default_away_probe_uses_the_card_idle_limit(monkeypatch):
     from netspeedtray.utils import user_presence as up
     from netspeedtray.views.widget import conn_alert_card as cac
+    monkeypatch.undo()                                            # the autouse "user present" stub
     seen = []
     monkeypatch.setattr(up, "user_away", lambda s: seen.append(s) or True)
     assert cac.user_away() is True
@@ -658,3 +659,50 @@ def test_the_real_flyout_card_closes_on_the_delivery_countdown_and_pauses_under_
     from PyQt6 import sip
     qtbot.waitUntil(lambda: sip.isdeleted(card) or not card.isVisible())
     d.shutdown()
+
+
+def test_the_autouse_fixture_makes_the_default_probe_present(q_app, monkeypatch):
+    """A delivery built without ``away`` never reads this machine's idle time in a test."""
+    from netspeedtray.utils import user_presence as up
+    from netspeedtray.views.widget.conn_alert_card import CardDelivery
+    monkeypatch.setattr(up, "user_away", lambda s: True)          # an idle runner
+    made = []
+    d = CardDelivery(Anchor(), lambda o: None, blocked=lambda: False, quiet_mode=lambda: False,
+                     card_factory=lambda t, b, a: made.append(FakeCard(t, b, a)) or made[-1])
+    assert d.post("drop-1", "Lost", "x", 1, "a") == POST_SHOWN and made[0].visible
+    d.shutdown()
+
+
+def test_a_card_on_screen_past_the_expiry_is_closed(q_app):
+    """The on-screen half of the 24 h expiry: a card left up while the user is away."""
+    d, made, _, clock, presence = _waiting_card()
+    d.post("drop-1", "Lost", "x", 1, "a")
+    presence.away = True
+    clock.t += constants.network.alerts.TOAST_EXPIRY_SEC - 5
+    d.tick()
+    assert made[0].visible
+    _run(d, clock, 10)
+    assert made[0].closed
+
+
+def test_the_late_tick_cap_is_two_intervals(q_app):
+    """Three ticks 5 s apart count 2 s each (6 s of the countdown), not 15 s."""
+    d, made, _, clock, _p = _waiting_card()
+    d.post("drop-1", "Lost", "x", 1, "a")
+    for _ in range(3):
+        clock.t += 5
+        d.tick()
+    assert made[0].visible
+    _run(d, clock, _DISMISS_S - 6 + 1)
+    assert made[0].closed
+
+
+def test_a_card_posted_while_present_supersedes_a_held_one(q_app):
+    """The user is back but the tick has not run yet: the new post wins, the held state is gone."""
+    d, made, _, clock, presence = _waiting_card()
+    presence.away = True
+    d.post("drop-1", "Lost", "x", 1, "a")
+    presence.away = False
+    d.post("drop-1", "Back online", "y", 1, "a")
+    _run(d, clock, 3)
+    assert [c.title for c in made] == ["Back online"]
