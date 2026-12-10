@@ -13,7 +13,7 @@ in-app card fallback (views/widget/conn_alert_card.py).
 import xml.etree.ElementTree as ET
 
 import pytest
-from PyQt6.QtCore import QObject, QRect, pyqtSignal
+from PyQt6.QtCore import QObject, QPoint, QRect, pyqtSignal
 
 from netspeedtray import constants
 from netspeedtray.core import toast_notifier as TN
@@ -525,7 +525,7 @@ def test_hovering_the_card_pauses_the_countdown(q_app):
     d.post("drop-1", "Lost", "x", 1, "a")
     _run(d, clock, 10)
     made[0].hover = True
-    _run(d, clock, 120)
+    _run(d, clock, 50)                                           # under the 60 s cap
     assert made[0].visible
     made[0].hover = False                                        # resumes where it stopped (~5 s left)
     _run(d, clock, 3)
@@ -934,3 +934,48 @@ def test_connection_alerts_passes_a_lost_renderer_to_a_holding_delivery(q_app):
     title, body = rec.kw["render"](3 * 3600.0)
     assert "3h" in body and title == "Lost contact with your router"
     a.shutdown()
+
+
+def test_a_pointer_parked_where_the_card_opens_does_not_freeze_it(q_app):
+    d, made, _, clock, _p = _waiting_card()
+
+    def factory_hover(t, b, a):
+        card = FakeCard(t, b, a)
+        card.hover = True                                         # the pointer was already there
+        made.append(card)
+        return card
+    d._card_factory = factory_hover
+    d.post("drop-1", "Lost", "x", 1, "a")
+    _run(d, clock, _DISMISS_S + 1)
+    assert made[0].closed
+
+
+def test_a_parked_pointer_is_seen_by_the_cursor_before_qt_flags_it(q_app):
+    """Right after the show Qt may not have flagged the card under the mouse yet: the cursor
+    position inside its frame counts as "already there" too."""
+    from netspeedtray.views.widget.conn_alert_card import CardDelivery
+    made = []
+
+    class _Framed(FakeCard):
+        def frameGeometry(self):
+            return QRect(100, 60, 200, 40)
+    clock = _Clock()
+    d = CardDelivery(Anchor(), lambda o: None, blocked=lambda: False, quiet_mode=lambda: False,
+                     card_factory=lambda t, b, a: made.append(_Framed(t, b, a)) or made[-1],
+                     away=lambda: False, clock=clock, cursor=lambda: QPoint(150, 80))
+    d.post("drop-1", "Lost", "x", 1, "a")
+    made[0].hover = True                                          # Qt catches up on the next move
+    _run(d, clock, _DISMISS_S + 1)
+    assert made[0].closed
+
+
+def test_hover_pauses_for_at_most_a_minute(q_app):
+    d, made, _, clock, _p = _waiting_card()
+    d.post("drop-1", "Lost", "x", 1, "a")
+    _run(d, clock, 5)
+    made[0].hover = True                                          # the pointer rests on it for good
+    limit = constants.network.alerts.CARD_HOVER_PAUSE_MAX_S
+    _run(d, clock, limit + _DISMISS_S - 5 - 2)
+    assert made[0].visible
+    _run(d, clock, 3)
+    assert made[0].closed

@@ -404,6 +404,10 @@ class ConnectionAlertConstants:
     # While a card is held or on screen, its clock (return from away, the dismiss countdown, hover)
     # is re-checked this often; nothing runs while there is no card.
     CARD_TICK_MS: Final[int] = 1_000
+    # The pointer on the card pauses its countdown - only once it has come in from outside since the
+    # card appeared (a pointer parked where the card opened is not reading it), and for at most this
+    # many seconds in all (a pointer left resting on it does not keep it up for good).
+    CARD_HOVER_PAUSE_MAX_S: Final[float] = 60.0
 
 
 class ConnectionHistoryConstants:

@@ -14,7 +14,7 @@ Waiting for the user (2.3, owner 2026-12-10 - a portable user who stepped away c
     "keeps dropping" notice replaces either - as the toasts replace each other. A card held longer than
     TOAST_EXPIRY_SEC (24 h, the toasts' own expiry) is dropped silently.
   * The CARD_DISMISS_MS countdown runs only while the user is at the screen and the pointer is not on
-    the card. A card left on screen while the user went away gets the full countdown again when they
+    the card (once it has come in from outside since the card opened; CARD_HOVER_PAUSE_MAX_S at most). A card left on screen while the user went away gets the full countdown again when they
     return (its first sight of them, like a held card's).
   * The other gates: no card while a fullscreen app runs or a dialog of ours is modal (``blocked``,
     the widget's _connection_card_blocked), or while the shell says notifications should wait - D3D
@@ -49,6 +49,11 @@ def windows_quiet_mode() -> bool:
         return notification_state() in (BUSY_STATES | {QUNS_QUIET_TIME})
     except Exception:
         return False
+
+
+def _cursor_pos() -> Any:
+    from PyQt6.QtGui import QCursor
+    return QCursor.pos()
 
 
 def user_away() -> bool:
@@ -98,7 +103,8 @@ class CardDelivery:
                  card_factory: Optional[Callable[..., Any]] = None,
                  away: Optional[Callable[[], bool]] = None,
                  clock: Callable[[], float] = time.monotonic,
-                 wall: Callable[[], float] = time.time) -> None:
+                 wall: Callable[[], float] = time.time,
+                 cursor: Optional[Callable[[], Any]] = None) -> None:
         self._anchor = anchor
         self._open_history = open_history
         self._blocked = blocked
@@ -107,6 +113,9 @@ class CardDelivery:
         self._away = away if away is not None else user_away   # looked up here: tests stub it
         self._clock = clock
         self._wall = wall
+        self._cursor = cursor if cursor is not None else _cursor_pos
+        self._outside_seen = False                   # the pointer was off the card since it opened
+        self._hover_paused = 0.0                     # seconds the countdown has been paused by hover
         self._held: Optional[_Content] = None        # waiting for the user to come back
         self._shown: Optional[_Content] = None       # what the card on screen says
         self._card: Any = None
@@ -154,10 +163,17 @@ class CardDelivery:
         except Exception:
             return False
 
-    @staticmethod
-    def _hovered(card: Any) -> bool:
+    def _pointer_on(self, card: Any) -> bool:
+        """The pointer is on the card: Qt's under-mouse flag, or (right after the show, before Qt has
+        seen a mouse move) the cursor inside the card's frame."""
         try:
-            return bool(card.underMouse())
+            if card.underMouse():
+                return True
+        except Exception:
+            pass
+        try:
+            pos = self._cursor()
+            return pos is not None and card.frameGeometry().contains(pos)
         except Exception:
             return False
 
@@ -193,6 +209,9 @@ class CardDelivery:
                 self._paused_away = False
             geo = self._anchor.frameGeometry()
             card.show_at(QPoint(geo.left(), geo.top()))
+            if restart_countdown:
+                self._outside_seen = not self._pointer_on(card)
+                self._hover_paused = 0.0
             try:
                 from netspeedtray.views.widget.main import _startup_notices_yield
                 _startup_notices_yield(self._anchor, card)
@@ -336,7 +355,10 @@ class CardDelivery:
             if shown is not None and shown.render is not None:
                 self._show(shown.fresh(now))   # what it says is true at their return, too
             return
-        if self._hovered(self._card):
+        if not self._pointer_on(self._card):
+            self._outside_seen = True
+        elif self._outside_seen and self._hover_paused < alerts.CARD_HOVER_PAUSE_MAX_S:
+            self._hover_paused += elapsed   # the user moved onto it: reading, or about to click
             return
         self._remaining -= elapsed
         if self._remaining <= 0:
