@@ -1449,8 +1449,32 @@ class PositionManager(QObject):
             self._lock_fallback_logged = None
             self._persist_lock_records(None)
 
+    @staticmethod
+    def _tray_edge_toward_widget(info: Any, edge: Any) -> Optional[Tuple[float, int]]:
+        """(the tray's edge that faces the rest of the bar, the normal placement's gap to it), logical
+        px: the tray's left on a top/bottom bar (gap TRAY_EDGE_MIN_GAP_PX, #161), its top on a side bar
+        (a native one: TRAY_EDGE_MIN_GAP_PX, side_bar_y_limits; a classic one: the default
+        tray_offset_y). None when there is no usable tray rect (a Win11 secondary bar)."""
+        try:
+            dpi = info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0
+            side = edge in (constants.taskbar.edge.LEFT, constants.taskbar.edge.RIGHT)
+            if side:
+                geo = side_bar_geometry(info, dpi)
+                if geo is not None:
+                    return float(geo.tray_top), constants.layout.TRAY_EDGE_MIN_GAP_PX
+            tray = taskbar_utils.valid_rect(info.get_tray_rect())
+            if tray is None:
+                return None
+            # As the normal placement converts it (the tray rect is the primary bar's, at the origin).
+            if side:
+                return float(round(tray[1] / dpi)), constants.config.defaults.DEFAULT_TRAY_OFFSET_Y
+            return (float(round(tray[0] / dpi)),
+                    max(constants.config.defaults.DEFAULT_TRAY_OFFSET_X, constants.layout.TRAY_EDGE_MIN_GAP_PX))
+        except Exception:
+            return None
+
     def _locked_spot(self, info: Any, size: Tuple[int, int],
-                     normal: ScreenPosition) -> Tuple[Optional[ScreenPosition], str]:
+                     normal: ScreenPosition, tray_ready: bool = True) -> Tuple[Optional[ScreenPosition], str]:
         """Where the locked widget goes on ``info``: (position, "ok"), (None, "none") with no spot
         recorded for this layout, or (None, reason) when the recorded spot no longer fits on the bar.
 
@@ -1458,7 +1482,12 @@ class PositionManager(QObject):
         (``normal``), so the widget stays centered in the visible strip even when the bar's height
         changes. The tray-side edge is what stays put (right on a top/bottom bar, bottom on a side
         bar), as the normal placement does: a widget that grows (a font, a stat turned on) grows away
-        from the tray."""
+        from the tray.
+
+        It never covers the tray: a tray that grows into the spot pushes the widget aside just enough
+        to keep the normal placement's gap from the tray's edge, and when the tray shrinks
+        it is back on the recorded spot - which this never changes. Not while the tray rect is not
+        ready (a restarting taskbar reports nonsense)."""
         key = self._lock_key(info)
         if key is None:
             return None, "none"
@@ -1471,13 +1500,19 @@ class PositionManager(QObject):
             geo = info.get_screen().geometry()
         except Exception:
             return None, "the taskbar can't be read"
+        tray = self._tray_edge_toward_widget(info, edge) if tray_ready else None
+        tray_edge, gap = tray if tray is not None else (None, 0)
         if edge in (constants.taskbar.edge.BOTTOM, constants.taskbar.edge.TOP):
             x = rec["x"] + rec["w"] - width
+            if tray_edge is not None and x < tray_edge and x + width > tray_edge - gap:
+                x = math.floor(tray_edge - gap - width)     # the tray grew into the spot: step aside
             if x < geo.left() or x + width > geo.right() + 1:
                 return None, "the locked spot is off the taskbar"
             return ScreenPosition(x, normal.y), "ok"
         if edge in (constants.taskbar.edge.LEFT, constants.taskbar.edge.RIGHT):
             y = rec["y"] + rec["h"] - height
+            if tray_edge is not None and y < tray_edge and y + height > tray_edge - gap:
+                y = math.floor(tray_edge - gap - height)    # the tray grew into the spot: step aside
             if y < geo.top() or y + height > geo.bottom() + 1:
                 return None, "the locked spot is off the taskbar"
             return ScreenPosition(normal.x, y), "ok"
@@ -1514,7 +1549,8 @@ class PositionManager(QObject):
         if not tray_ready:
             # The normal spot is not trustworthy now: use a recorded spot if there is one, but never
             # record from a half-built taskbar.
-            pos, status = self._locked_spot(info, size, ScreenPosition(widget.pos().x(), widget.pos().y()))
+            pos, status = self._locked_spot(info, size, ScreenPosition(widget.pos().x(), widget.pos().y()),
+                                            tray_ready=False)
             if pos is None:
                 return False
             # The cross-bar coordinate from the widget's own position would be stale only if the bar

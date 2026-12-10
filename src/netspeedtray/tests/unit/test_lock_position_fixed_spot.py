@@ -86,13 +86,14 @@ def test_unlocked_widget_follows_the_tray_as_before():
     assert saved == [] and "locked_positions" not in pm._state.config
 
 
-def test_locked_widget_stays_put_when_the_tray_grows_or_shrinks():
+def test_locked_widget_stays_put_when_the_tray_shrinks():
+    """#647: tray icons going away no longer slide the widget toward the tray."""
     pm, state, saved = _manager({"position_locked": True})   # an old config: no locked_positions key
-    _refresh(pm, _bottom_bar())
-    spot = state["pos"]
     _refresh(pm, _bottom_bar(WIDER_TRAY))
+    spot = state["pos"]
+    _refresh(pm, _bottom_bar())
     assert state["pos"] == spot
-    _refresh(pm, _bottom_bar((1742, 1032, 1920, 1080)))     # icons gone again
+    _refresh(pm, _bottom_bar((1742, 1032, 1920, 1080)))     # more icons gone
     assert state["pos"] == spot
     # Recorded once, for this screen layout, and saved through the persist hook.
     assert len(saved) == 1
@@ -104,19 +105,19 @@ def test_locked_widget_stays_put_when_the_tray_grows_or_shrinks():
 def test_turning_the_lock_off_goes_back_to_the_tray_and_forgets_the_spot():
     config = {"position_locked": True}
     pm, state, saved = _manager(config)
-    _refresh(pm, _bottom_bar())
-    locked = state["pos"]
     _refresh(pm, _bottom_bar(WIDER_TRAY))
+    locked = state["pos"]
+    _refresh(pm, _bottom_bar())
     assert state["pos"] == locked
     config["position_locked"] = False
-    _refresh(pm, _bottom_bar(WIDER_TRAY))
-    assert state["pos"].x() == locked.x() - 48
+    _refresh(pm, _bottom_bar())
+    assert state["pos"].x() == locked.x() + 48            # back by the tray
     assert config["locked_positions"] is None and saved[-1] == {"locked_positions": None}
     # On again: the spot is where the widget is NOW, not the old one.
     config["position_locked"] = True
-    _refresh(pm, _bottom_bar(WIDER_TRAY))
-    _refresh(pm, _bottom_bar())                           # the tray shrinks back: it stays
-    assert state["pos"].x() == locked.x() - 48
+    _refresh(pm, _bottom_bar())
+    _refresh(pm, _bottom_bar((1742, 1032, 1920, 1080)))   # the tray shrinks: it stays
+    assert state["pos"].x() == locked.x() + 48
 
 
 def test_a_spot_off_the_taskbar_falls_back_to_the_tray_and_is_kept(caplog):
@@ -152,31 +153,30 @@ def test_a_new_screen_layout_records_its_own_spot():
     _refresh(pm, _bottom_bar(tray=(2254, 1032, 2560, 1080), screen_w=2560))
     assert set(pm._state.config["locked_positions"]) == {"DISPLAY1|bottom|1920x1080|1.00",
                                                          "DISPLAY1|bottom|2560x1080|1.00"}
-    _refresh(pm, _bottom_bar(WIDER_TRAY))                         # back on the first layout
+    _refresh(pm, _bottom_bar((1742, 1032, 1920, 1080)))           # back on the first layout
     assert state["pos"] == QPoint(*[pm._state.config["locked_positions"]["DISPLAY1|bottom|1920x1080|1.00"][k]
                                     for k in ("x", "y")])
 
 
 def test_a_locked_widget_on_a_side_bar_stays_put():
     pm, state, _saved = _manager({"position_locked": True}, width=62, height=60)
-    _refresh(pm, _left_bar(1000))
+    _refresh(pm, _left_bar(950))
     spot = state["pos"]
-    _refresh(pm, _left_bar(950))                                 # the tray grew upward
+    _refresh(pm, _left_bar(1000))                                # the tray shrank downward
     assert state["pos"] == spot
     unlocked, ustate, _ = _manager({}, width=62, height=60)
-    _refresh(unlocked, _left_bar(1000))
     _refresh(unlocked, _left_bar(950))
-    assert ustate["pos"].y() == spot.y() - 50                    # what the lock prevents
+    _refresh(unlocked, _left_bar(1000))
+    assert ustate["pos"].y() == spot.y() + 50                    # what the lock prevents
 
 
 def test_the_app_button_yield_sees_one_spot_so_it_hides_instead_of_moving():
     """The yield's two default spots (left of a Widgets button / by the tray) are both the locked spot,
     so it has no second spot to retreat to: covered, it hides the widget where it is."""
     pm, state, _saved = _manager({"position_locked": True})
-    tb = _bottom_bar()
-    _refresh(pm, tb)
+    _refresh(pm, _bottom_bar(WIDER_TRAY))
     spot = float(state["pos"].x())
-    wide = _bottom_bar(WIDER_TRAY)
+    wide = _bottom_bar()                                         # the tray shrank: the spot stays
     assert pm._would_be_x(wide, None, widgets_step=True) == spot
     assert pm._would_be_x(wide, None, widgets_step=False) == spot
     pm._state.config["position_locked"] = False
@@ -213,7 +213,7 @@ def test_reset_position_relocks_at_the_default_spot():
     pm.ensure_topmost = MagicMock()
     with patch("netspeedtray.core.position_manager.get_taskbar_info", return_value=_bottom_bar(WIDER_TRAY)):
         pm.reset_to_default()
-    assert state["pos"].x() == locked.x() - 48          # the default spot by today's wider tray
+    assert state["pos"].x() == 1646 - 8 - W_WIDTH          # the default spot by today's wider tray
     rec = config["locked_positions"]["DISPLAY1|bottom|1920x1080|1.00"]
     assert (rec["x"], rec["y"]) == (state["pos"].x(), state["pos"].y())
 
@@ -224,3 +224,57 @@ def test_the_new_key_is_in_the_defaults_the_schema_and_reset_alls_keep_list():
     assert defaults.DEFAULT_CONFIG["locked_positions"] is None
     assert defaults.VALIDATION_SCHEMA["locked_positions"]["default"] is None
     assert "locked_positions" in SettingsDialog.RESET_ALL_KEEPS
+
+
+# --- a locked widget never covers the tray (coordinator, #647 follow-up) ------------------------------
+
+KEY = "DISPLAY1|bottom|1920x1080|1.00"
+
+
+def test_a_tray_that_grows_into_the_spot_pushes_it_aside_by_the_overlap_plus_the_gap():
+    pm, state, saved = _manager({"position_locked": True})
+    _refresh(pm, _bottom_bar())
+    spot = state["pos"]
+    assert spot.x() + W_WIDTH == 1694 - 8                        # the default spot: the normal 8 px gap
+    _refresh(pm, _bottom_bar(WIDER_TRAY))                         # the tray's left edge: 1694 -> 1646
+    overlap = (spot.x() + W_WIDTH) - (1646 - 8)
+    assert overlap == 48 and state["pos"] == QPoint(spot.x() - overlap, spot.y())
+    assert state["pos"].x() + W_WIDTH == 1646 - 8                 # exactly the normal gap, never on the tray
+    rec = pm._state.config["locked_positions"][KEY]
+    assert (rec["x"], rec["y"]) == (spot.x(), spot.y()) and len(saved) == 1   # the saved spot is untouched
+
+
+def test_when_the_tray_shrinks_again_the_widget_returns_to_the_saved_spot():
+    pm, state, saved = _manager({"position_locked": True})
+    _refresh(pm, _bottom_bar())
+    spot = state["pos"]
+    _refresh(pm, _bottom_bar(WIDER_TRAY))
+    assert state["pos"] != spot
+    _refresh(pm, _bottom_bar())
+    assert state["pos"] == spot and len(saved) == 1
+
+
+def test_a_spot_far_from_the_tray_never_moves_when_the_tray_grows_by_less_than_the_distance():
+    config = {"position_locked": True, "locked_positions": {KEY: {"x": 1000, "y": 1032, "w": W_WIDTH, "h": W_HEIGHT}}}
+    pm, state, saved = _manager(config)
+    _refresh(pm, _bottom_bar())
+    spot = state["pos"]
+    assert spot.x() == 1000
+    # The widget's right edge is at 1190: the tray may grow to 1190 + 8 without touching it.
+    for tray_left in (1646, 1400, 1198):
+        _refresh(pm, _bottom_bar((tray_left, 1032, 1920, 1080)))
+        assert state["pos"] == spot
+    _refresh(pm, _bottom_bar((1197, 1032, 1920, 1080)))          # one px more: one px aside
+    assert state["pos"].x() == 999 and saved == []
+
+
+def test_on_a_side_bar_a_growing_tray_pushes_it_up_and_a_shrinking_one_lets_it_back():
+    pm, state, _saved = _manager({"position_locked": True}, width=62, height=60)
+    _refresh(pm, _left_bar(1000))
+    spot = state["pos"]
+    gap = constants.config.defaults.DEFAULT_TRAY_OFFSET_Y      # a classic side bar's normal gap
+    assert spot.y() + 60 == 1000 - gap
+    _refresh(pm, _left_bar(950))                                 # the tray grew upward by 50
+    assert state["pos"] == QPoint(spot.x(), 950 - gap - 60)
+    _refresh(pm, _left_bar(1000))
+    assert state["pos"] == spot
