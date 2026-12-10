@@ -630,47 +630,83 @@ end;
 // So before the AUMID / protocol keys go, the uninstaller clears the AUMID's notification history
 // (ToastNotificationManager.History.Clear). Through the SYSTEM PowerShell, never {app}'s exe: the
 // uninstaller is elevated and a custom install folder can be writable by standard users (see
-// test_installer_never_executes_the_installed_exe). Best effort: never holds the uninstall more than
-// {#ClearToastsTimeoutSec} s and never fails it (PowerShell blocked by policy = toasts stay until they
-// expire, a day after they were shown). It reaches the Action Center of the account running the
-// uninstaller (normally the user's own elevated token); an uninstall run as SYSTEM cannot reach a user's.
-function ClearToastsRunning(): Boolean;
-var
-  Locator, Service, Procs: Variant;
-begin
-  Result := False;
-  try
-    Locator := CreateOleObject('WbemScripting.SWbemLocator');
-    Service := Locator.ConnectServer('.', 'root\CIMV2');
-    Procs := Service.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name = ''powershell.exe'' AND CommandLine LIKE ''%ToastNotificationManager%History.Clear%''');
-    Result := Procs.Count > 0;
-  except
-    Log('Clear notifications: process check failed: ' + GetExceptionMessage);
+// test_installer_never_executes_the_installed_exe). Best effort and HARD-bounded: CreateProcessW plus a
+// wait on the process handle of at most {#ClearToastsTimeoutSec} s (no WMI, no Exec wait without a
+// timeout), window messages pumped meanwhile so the progress window never reads "Not responding";
+// never fails the uninstall. PowerShell blocked by policy = toasts stay until they expire, a day after
+// they were shown. It reaches the Action Center of the account running the uninstaller: normally the
+// user's own elevated token; an over-the-shoulder elevation clears the ADMIN account's, and an
+// uninstall run as SYSTEM nobody's.
+type
+  TClearStartupInfo = record
+    cb, lpReserved, lpDesktop, lpTitle, dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars,
+    dwFillAttribute, dwFlags, wShowWindowAndReserved2, lpReserved2, hStdInput, hStdOutput,
+    hStdError: Longword;   // STARTUPINFOW on a 32-bit Setup: 17 DWORD-sized fields, 68 bytes
   end;
-end;
+  TClearProcessInfo = record
+    hProcess, hThread, dwProcessId, dwThreadId: Longword;
+  end;
+  TClearMsg = record
+    hwnd, message, wParam, lParam, time, ptX, ptY: Longword;
+  end;
+
+function WinCreateProcess(lpApplicationName: string; lpCommandLine: string;
+  lpProcessAttributes, lpThreadAttributes: Longword; bInheritHandles: Integer;
+  dwCreationFlags: Longword; lpEnvironment, lpCurrentDirectory: Longword;
+  var lpStartupInfo: TClearStartupInfo; var lpProcessInformation: TClearProcessInfo): Integer;
+  external 'CreateProcessW@kernel32.dll stdcall';
+function WinGetExitCodeProcess(hProcess: THandle; var lpExitCode: Longword): Integer;
+  external 'GetExitCodeProcess@kernel32.dll stdcall';
+function WinPeekMessage(var lpMsg: TClearMsg; hWnd: Longword; wMsgFilterMin, wMsgFilterMax, wRemoveMsg: Longword): Integer;
+  external 'PeekMessageW@user32.dll stdcall';
+function WinTranslateMessage(var lpMsg: TClearMsg): Integer;
+  external 'TranslateMessage@user32.dll stdcall';
+function WinDispatchMessage(var lpMsg: TClearMsg): Longint;
+  external 'DispatchMessageW@user32.dll stdcall';
 
 procedure ClearNotifications();
 var
-  ResultCode: Integer;
-  Started: Longword;
+  Exe, CmdLine: string;
+  Si: TClearStartupInfo;
+  Pi: TClearProcessInfo;
+  Msg: TClearMsg;
+  Started, ExitCode: Longword;
+  Finished: Boolean;
 begin
   try
-    // ewNoWait plus a bounded poll: Exec's own wait has no timeout.
-    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-                '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]; [Windows.UI.Notifications.ToastNotificationManager]::History.Clear(''{#MyAppAUMID}'')"',
-                '', SW_HIDE, ewNoWait, ResultCode) then
+    Exe := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+    CmdLine := '"' + Exe + '" -NoProfile -NonInteractive -Command "$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]; [Windows.UI.Notifications.ToastNotificationManager]::History.Clear(''{#MyAppAUMID}'')"';
+    Si.cb := 68;
+    Si.dwFlags := $00000001;            // STARTF_USESHOWWINDOW
+    Si.wShowWindowAndReserved2 := 0;    // SW_HIDE
+    if WinCreateProcess(Exe, CmdLine, 0, 0, 0, $08000000 {CREATE_NO_WINDOW}, 0, 0, Si, Pi) = 0 then
     begin
-      Log('Clear notifications: could not start PowerShell (' + SysErrorMessage(ResultCode) + ').');
+      Log('Clear notifications: could not start PowerShell (' + SysErrorMessage(DLLGetLastError()) + ').');
       Exit;
     end;
     Started := WinGetTickCount();
-    while ClearToastsRunning() and (WinGetTickCount() - Started < {#ClearToastsTimeoutSec} * 1000) do
-      Sleep(200);
-    // Still running: left alone (it holds none of {app}'s files); the uninstall goes on.
-    if ClearToastsRunning() then
-      Log('Clear notifications: PowerShell still running after {#ClearToastsTimeoutSec} s; going on without it.')
+    Finished := False;
+    repeat
+      if WinWaitForSingleObject(Pi.hProcess, 50) = 0 {WAIT_OBJECT_0} then
+        Finished := True
+      else
+        while WinPeekMessage(Msg, 0, 0, 0, 1 {PM_REMOVE}) <> 0 do
+        begin
+          WinTranslateMessage(Msg);
+          WinDispatchMessage(Msg);
+        end;
+    until Finished or (WinGetTickCount() - Started >= {#ClearToastsTimeoutSec} * 1000);
+    if Finished then
+    begin
+      ExitCode := 0;
+      WinGetExitCodeProcess(Pi.hProcess, ExitCode);
+      Log('Clear notifications: PowerShell done after ' + IntToStr(WinGetTickCount() - Started) + ' ms, exit code ' + IntToStr(ExitCode) + '.');
+    end
     else
-      Log('Clear notifications: done after ' + IntToStr(WinGetTickCount() - Started) + ' ms.');
+      // Left running (it holds none of {app}'s files); the uninstall goes on.
+      Log('Clear notifications: timed out after {#ClearToastsTimeoutSec} s; going on without it.');
+    CloseHandle(Pi.hThread);
+    CloseHandle(Pi.hProcess);
   except
     Log('Clear notifications failed: ' + GetExceptionMessage);
   end;
