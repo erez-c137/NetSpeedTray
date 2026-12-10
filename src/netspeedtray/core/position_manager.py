@@ -1504,14 +1504,16 @@ class PositionManager(QObject):
         tray_edge, gap = tray if tray is not None else (None, 0)
         if edge in (constants.taskbar.edge.BOTTOM, constants.taskbar.edge.TOP):
             x = rec["x"] + rec["w"] - width
-            if tray_edge is not None and x < tray_edge and x + width > tray_edge - gap:
+            # The tray's whole span counts: a tray that grew past the widget's own left edge still
+            # covers it (it runs from tray_edge to the bar's end).
+            if tray_edge is not None and x + width > tray_edge - gap:
                 x = math.floor(tray_edge - gap - width)     # the tray grew into the spot: step aside
             if x < geo.left() or x + width > geo.right() + 1:
                 return None, "the locked spot is off the taskbar"
             return ScreenPosition(x, normal.y), "ok"
         if edge in (constants.taskbar.edge.LEFT, constants.taskbar.edge.RIGHT):
             y = rec["y"] + rec["h"] - height
-            if tray_edge is not None and y < tray_edge and y + height > tray_edge - gap:
+            if tray_edge is not None and y + height > tray_edge - gap:
                 y = math.floor(tray_edge - gap - height)    # the tray grew into the spot: step aside
             if y < geo.top() or y + height > geo.bottom() + 1:
                 return None, "the locked spot is off the taskbar"

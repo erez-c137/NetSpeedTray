@@ -123,7 +123,7 @@ def test_turning_the_lock_off_goes_back_to_the_tray_and_forgets_the_spot():
 def test_a_spot_off_the_taskbar_falls_back_to_the_tray_and_is_kept(caplog):
     key = "DISPLAY1|bottom|1920x1080|1.00"
     config = {"position_locked": True,
-              "locked_positions": {key: {"x": 1850, "y": 1032, "w": 190, "h": 48}}}   # right edge past 1920
+              "locked_positions": {key: {"x": -100, "y": 1032, "w": 190, "h": 48}}}   # left of the screen
     pm, state, saved = _manager(config)
     with caplog.at_level("WARNING"):
         _refresh(pm, _bottom_bar())
@@ -278,3 +278,25 @@ def test_on_a_side_bar_a_growing_tray_pushes_it_up_and_a_shrinking_one_lets_it_b
     assert state["pos"] == QPoint(spot.x(), 950 - gap - 60)
     _refresh(pm, _left_bar(1000))
     assert state["pos"] == spot
+
+
+# --- review fixes (#647 follow-up) ---------------------------------------------------------------------
+
+def test_a_tray_that_grows_far_past_the_widget_never_lets_it_land_on_the_tray():
+    """Review 1: the step-aside only ran while the widget's left edge was still left of the tray, so a
+    tray that grew past it put the widget back ON the tray. Any reach into the gap steps it aside."""
+    pm, state, _saved = _manager({"position_locked": True}, width=60)
+    _refresh(pm, _bottom_bar())
+    assert (state["pos"].x(), state["pos"].x() + 60) == (1626, 1686)
+    for tray_left in (1626, 1600, 1500, 1200):
+        _refresh(pm, _bottom_bar((tray_left, 1032, 1920, 1080)))
+        assert state["pos"].x() + 60 == tray_left - 8, tray_left
+
+
+def test_on_a_side_bar_a_tray_that_grows_far_past_the_widget_still_pushes_it():
+    pm, state, _saved = _manager({"position_locked": True}, width=62, height=60)
+    _refresh(pm, _left_bar(1000))
+    gap = constants.config.defaults.DEFAULT_TRAY_OFFSET_Y
+    for tray_top in (937, 900, 700):
+        _refresh(pm, _left_bar(tray_top))
+        assert state["pos"].y() + 60 == tray_top - gap, tray_top
