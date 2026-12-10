@@ -1408,20 +1408,51 @@ class PositionManager(QObject):
 
     @staticmethod
     def _lock_key(info: Any) -> Optional[str]:
-        """The screen layout a recorded spot belongs to: monitor, taskbar edge, logical size and scale.
-        A spot is only ever reused on the layout it was taken on, in the units the placement uses
-        (logical px at that scale); a new layout (the bar moved to another edge, a new resolution or
-        scale) records its own spot instead of reusing coordinates that mean something else there.
-        None when it can't be told."""
+        """The screen layout a recorded spot belongs to: ``edge|WxH|scale|display``. A spot is only
+        reused on the layout it was taken on, in the units the placement uses (logical px at that
+        scale); a new layout (the bar on another edge, a new resolution or scale) records its own.
+        The display is a stable pseudonym of the monitor's name (never the raw name in the config) and
+        matters only as a tiebreak (_lock_lookup): Windows renumbers displays after a dock or a driver
+        change (review 6). None when it can't be told."""
         try:
             screen = info.get_screen()
             geo = screen.geometry()
             edge = info.get_edge_position()
             dpi = info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0
-            return (f"{screen.name()}|{getattr(edge, 'value', edge)}|{geo.width()}x{geo.height()}"
-                    f"|{float(dpi):.2f}")
+            return (f"{getattr(edge, 'value', edge)}|{geo.width()}x{geo.height()}|{float(dpi):.2f}"
+                    f"|{stable_pseudonym(screen.name(), 'DISPLAY')}")
         except Exception:
             return None
+
+    def _lock_lookup(self, info: Any) -> Tuple[Optional[str], Optional[Dict[str, int]]]:
+        """(the saved key, its spot) for ``info``'s layout: the exact key, else the one spot saved for
+        the same edge, size and scale on a display whose name changed (renumbered). (None, None) when
+        there is none - or several such spots and no way to tell which."""
+        key = self._lock_key(info)
+        if key is None:
+            return None, None
+        records = self._lock_records()
+        if key in records:
+            return key, records[key]
+        layout = key.rsplit("|", 1)[0] + "|"
+        same = [k for k in records if k.startswith(layout)]
+        if len(same) == 1:
+            return same[0], records[same[0]]
+        return None, None
+
+    def _touch_lock(self, info: Any) -> None:
+        """The spot for ``info`` was used: make it the most recent (eviction drops the least recently
+        USED layout, never the home one first - review 6), under the display's current key."""
+        found, rec = self._lock_lookup(info)
+        key = self._lock_key(info)
+        if found is None or rec is None or key is None:
+            return
+        records = self._lock_records()
+        if found == key and list(records)[-1] == key:
+            return
+        records.pop(found, None)
+        records[key] = rec
+        self._persist_lock_records(records)
 
     def _lock_records(self) -> Dict[str, Dict[str, int]]:
         """The saved ``locked_positions``, as a fresh dict (malformed entries dropped)."""
@@ -1517,10 +1548,7 @@ class PositionManager(QObject):
         to keep the normal placement's gap from the tray's edge, and when the tray shrinks
         it is back on the recorded spot - which this never changes. Not while the tray rect is not
         ready (a restarting taskbar reports nonsense)."""
-        key = self._lock_key(info)
-        if key is None:
-            return None, "none"
-        rec = self._lock_records().get(key)
+        _key, rec = self._lock_lookup(info)
         if rec is None:
             return None, "none"
         width, height = size
@@ -1629,6 +1657,8 @@ class PositionManager(QObject):
             pos = normal
         else:
             self._lock_fallback_logged = None
+        if status != "none":
+            self._touch_lock(info)
         self._apply_geometry(pos.x, pos.y)
         return True
 
@@ -2192,7 +2222,8 @@ class PositionManager(QObject):
         self._last_applied_geometry = None
         # A locked widget is locked at the default spot from now on (#647): drop this layout's spot,
         # and the update below records the default one.
-        key = self._lock_key(self._state.taskbar_info) if self._state.taskbar_info is not None else None
+        key = (self._lock_lookup(self._state.taskbar_info)[0]
+               if self._state.taskbar_info is not None else None)
         records = self._lock_records()
         if key is not None and key in records:
             records.pop(key)

@@ -58,6 +58,11 @@ def _left_bar(tray_top=1000):
     return tb
 
 
+def _key(tb=None):
+    """The saved key for a bar's layout (edge|size|scale|display pseudonym)."""
+    return PositionManager._lock_key(tb if tb is not None else _bottom_bar())
+
+
 def _manager(config, width=W_WIDTH, height=W_HEIGHT, settle=None, **kwargs):
     """A widget whose pos() follows move(), like a real QWidget; saves land in ``saved``."""
     widget = MagicMock()
@@ -100,7 +105,7 @@ def test_locked_widget_stays_put_when_the_tray_shrinks():
     # Recorded once, for this screen layout, and saved through the persist hook.
     assert len(saved) == 1
     (records,) = saved[0].values()
-    assert records == {"DISPLAY1|bottom|1920x1080|1.00": {"x": spot.x(), "y": spot.y(),
+    assert records == {_key(): {"x": spot.x(), "y": spot.y(),
                                                           "w": W_WIDTH, "h": W_HEIGHT}}
 
 
@@ -124,7 +129,7 @@ def test_turning_the_lock_off_goes_back_to_the_tray_and_forgets_the_spot():
 
 
 def test_a_spot_off_the_taskbar_falls_back_to_the_tray_and_is_kept(caplog):
-    key = "DISPLAY1|bottom|1920x1080|1.00"
+    key = _key()
     config = {"position_locked": True,
               "locked_positions": {key: {"x": -100, "y": 1032, "w": 190, "h": 48}}}   # left of the screen
     pm, state, saved = _manager(config)
@@ -154,10 +159,10 @@ def test_a_new_screen_layout_records_its_own_spot():
     pm, state, saved = _manager({"position_locked": True})
     _refresh(pm, _bottom_bar())
     _refresh(pm, _bottom_bar(tray=(2254, 1032, 2560, 1080), screen_w=2560))
-    assert set(pm._state.config["locked_positions"]) == {"DISPLAY1|bottom|1920x1080|1.00",
-                                                         "DISPLAY1|bottom|2560x1080|1.00"}
+    assert set(pm._state.config["locked_positions"]) == {_key(),
+                                                         _key(_bottom_bar(screen_w=2560))}
     _refresh(pm, _bottom_bar((1742, 1032, 1920, 1080)))           # back on the first layout
-    assert state["pos"] == QPoint(*[pm._state.config["locked_positions"]["DISPLAY1|bottom|1920x1080|1.00"][k]
+    assert state["pos"] == QPoint(*[pm._state.config["locked_positions"][_key()][k]
                                     for k in ("x", "y")])
 
 
@@ -217,7 +222,7 @@ def test_reset_position_relocks_at_the_default_spot():
     with patch("netspeedtray.core.position_manager.get_taskbar_info", return_value=_bottom_bar(WIDER_TRAY)):
         pm.reset_to_default()
     assert state["pos"].x() == 1646 - 8 - W_WIDTH          # the default spot by today's wider tray
-    rec = config["locked_positions"]["DISPLAY1|bottom|1920x1080|1.00"]
+    rec = config["locked_positions"][_key()]
     assert (rec["x"], rec["y"]) == (state["pos"].x(), state["pos"].y())
 
 
@@ -231,7 +236,7 @@ def test_the_new_key_is_in_the_defaults_the_schema_and_reset_alls_keep_list():
 
 # --- a locked widget never covers the tray (coordinator, #647 follow-up) ------------------------------
 
-KEY = "DISPLAY1|bottom|1920x1080|1.00"
+KEY = _key()
 
 
 def test_a_tray_that_grows_into_the_spot_pushes_it_aside_by_the_overlap_plus_the_gap():
@@ -336,7 +341,7 @@ def test_lock_off_saved_from_settings_drops_the_spots_but_a_preview_does_not():
 
 def test_saved_off_at_startup_drops_leftover_spots():
     config = {"position_locked": False,
-              "locked_positions": {"DISPLAY1|bottom|1920x1080|1.00": {"x": 1, "y": 2, "w": 3, "h": 4}}}
+              "locked_positions": {_key(): {"x": 1, "y": 2, "w": 3, "h": 4}}}
     pm, _state, saved = _manager(config)
     _refresh(pm, _bottom_bar())
     assert config["locked_positions"] is None and saved == [{"locked_positions": None}]
@@ -452,3 +457,33 @@ def test_on_a_native_side_bar_the_tray_end_includes_a_widgets_button_beside_it()
     with patch.object(pm_mod, "side_bar_geometry", return_value=geo):
         assert PositionManager._tray_edge_toward_widget(tb, constants.taskbar.edge.LEFT) == \
             (940.0, constants.layout.TRAY_EDGE_MIN_GAP_PX)
+
+
+def test_the_saved_key_never_holds_the_raw_display_name():
+    assert "DISPLAY1" not in _key() and _key().startswith("bottom|1920x1080|1.00|")
+
+
+def test_a_renumbered_display_keeps_its_spot():
+    """Review 6: Windows renumbers displays after a dock or a driver change - the spot saved for the
+    same edge, size and scale is found by the layout, the name being only a tiebreak."""
+    pm, state, saved = _manager({"position_locked": True})
+    _refresh(pm, _bottom_bar(WIDER_TRAY))
+    spot = state["pos"]
+    renamed = _bottom_bar()
+    renamed.get_screen.return_value.name.return_value = "DISPLAY7"
+    _refresh(pm, renamed)
+    assert state["pos"] == spot
+    assert list(pm._state.config["locked_positions"]) == [_key(renamed)]   # re-keyed, not duplicated
+
+
+def test_eviction_drops_the_least_recently_used_layout_not_the_home_one():
+    pm, state, saved = _manager({"position_locked": True})
+    _refresh(pm, _bottom_bar(WIDER_TRAY))                         # home, locked with a wide tray
+    home = state["pos"]
+    for w in range(2000, 2000 + PositionManager._LOCK_MAX_RECORDS * 10, 10):
+        _refresh(pm, _bottom_bar(tray=(w - 300, 1032, w, 1080), screen_w=w))   # RDP sizes
+        _refresh(pm, _bottom_bar())                               # back home in between (narrower tray)
+        assert state["pos"] == home, w                            # the home spot, never re-recorded
+    keys = list(pm._state.config["locked_positions"])
+    assert len(keys) == PositionManager._LOCK_MAX_RECORDS and _key() in keys
+    assert _key(_bottom_bar(screen_w=2000)) not in keys           # the oldest unused one went

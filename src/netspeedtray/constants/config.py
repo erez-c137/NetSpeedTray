@@ -365,8 +365,8 @@ class ConfigConstants:
         "free_move": DEFAULT_FREE_MOVE,
         "position_locked": DEFAULT_POSITION_LOCKED,   # #616: dragging never moves the widget
         # 2.3 (#647): where a locked widget stays, per screen layout (PositionManager._lock_key):
-        # {layout: {"x", "y", "w", "h"}} in logical px. None = nothing recorded (recorded when the lock
-        # is on, dropped when it is turned off).
+        # {"edge|WxH|scale|display pseudonym": {"x", "y", "w", "h"}} in logical px, least recently used
+        # first. None = nothing recorded (recorded when the lock is on, dropped when off is saved).
         "locked_positions": None,
         "free_float": DEFAULT_FREE_FLOAT,
         "double_click_action": DEFAULT_DOUBLE_CLICK_ACTION,
