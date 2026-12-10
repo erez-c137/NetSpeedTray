@@ -487,3 +487,31 @@ def test_eviction_drops_the_least_recently_used_layout_not_the_home_one():
     keys = list(pm._state.config["locked_positions"])
     assert len(keys) == PositionManager._LOCK_MAX_RECORDS and _key() in keys
     assert _key(_bottom_bar(screen_w=2000)) not in keys           # the oldest unused one went
+
+
+def test_on_a_native_side_bar_app_buttons_that_reach_the_spot_move_it_clear_until_they_leave():
+    """Review 7: a native side bar has no hide-when-covered (the #24 yield is top/bottom only); its
+    automatic placement moves the widget away from the apps (here: into the top gap). A locked widget
+    the app buttons reach takes that placement until they leave, then returns to its spot."""
+    from netspeedtray.core import position_manager as pm_mod
+    from netspeedtray.core.position_manager import SideBarGeometry
+
+    def geo(apps_bottom):
+        return SideBarGeometry(bar_top=0.0, tray_top=1000.0, limit_top=0.0, apps_top=200.0,
+                               apps_bottom=apps_bottom)
+    tb = _left_bar()
+    config = {"position_locked": True, "locked_positions": {_key(tb): {"x": 0, "y": 932, "w": 62, "h": 60}}}
+    pm, state, _saved = _manager(config, width=62, height=60)
+    unlocked, ustate, _ = _manager({}, width=62, height=60)
+    reached = geo(960.0)
+    decide = patch.object(PositionManager, "_side_placement_for",          # the automatic decision
+                          lambda self, info, h: pm_mod.choose_side_placement(reached, h))
+    with patch.object(pm_mod, "side_bar_geometry", return_value=reached), decide:   # apps reach the spot
+        _refresh(pm, tb)
+        _refresh(unlocked, tb)
+        assert ustate["pos"].y() < 200                              # the automatic placement: the top gap
+        assert state["pos"] == ustate["pos"]
+        assert config["locked_positions"]                           # the spot is kept
+    with patch.object(pm_mod, "side_bar_geometry", return_value=geo(500.0)):   # they left
+        _refresh(pm, tb)
+        assert state["pos"].y() == 932

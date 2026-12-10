@@ -195,6 +195,10 @@ class PositionAwareProtocol(Protocol):
 
 
 # Data Classes
+# Lock position's fallback reason when a native side bar's app buttons reach the locked spot.
+_LOCK_APPS_REACH = "the app buttons reach the locked spot"
+
+
 @dataclass(frozen=True, slots=True)
 class ScreenPosition:
     """Represents an immutable screen position using logical pixel coordinates."""
@@ -1574,6 +1578,12 @@ class PositionManager(QObject):
                 y = math.floor(tray_edge - gap - height)    # the tray grew into the spot: step aside
             if y < geo.top() or y + height > geo.bottom() + 1:
                 return None, "the locked spot is off the taskbar"
+            # A native side bar has no "hide while app buttons cover it" (the #24 yield is top/bottom
+            # only): there the automatic placement moves the widget away from the apps (Phase B). A
+            # locked widget the app buttons reach therefore takes that placement until they leave,
+            # then returns to its spot - never sits on them (review 7).
+            if tray_ready and self._side_apps_reach(info, y, height):
+                return None, _LOCK_APPS_REACH
             return ScreenPosition(normal.x, y), "ok"
         return None, "the taskbar edge is unknown"
 
@@ -1594,6 +1604,19 @@ class PositionManager(QObject):
         except Exception:
             pass
         return None
+
+    @staticmethod
+    def _side_apps_reach(info: Any, y: int, height: int) -> bool:
+        """The native side bar's app-button group reaches the span [y, y + height) (with the #161 gap)."""
+        try:
+            dpi = info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0
+            geo = side_bar_geometry(info, dpi)
+        except Exception:
+            return False
+        if geo is None or geo.apps_top is None or geo.apps_bottom is None:
+            return False
+        gap = constants.layout.TRAY_EDGE_MIN_GAP_PX
+        return y < geo.apps_bottom + gap and y + height > geo.apps_top
 
     def _record_lock(self, info: Any, size: Tuple[int, int], pos: ScreenPosition) -> None:
         key = self._lock_key(info)
@@ -1651,8 +1674,11 @@ class PositionManager(QObject):
             pos = normal
         elif pos is None:
             if self._lock_fallback_logged != status:
-                self._logger.warning("Lock position: %s - placing the widget by the tray until it fits.",
-                                     status)
+                if status == _LOCK_APPS_REACH:   # routine as apps come and go: not a warning
+                    self._logger.info("Lock position: %s - placed clear of them until they leave.", status)
+                else:
+                    self._logger.warning("Lock position: %s - placing the widget by the tray until it fits.",
+                                         status)
                 self._lock_fallback_logged = status
             pos = normal
         else:
