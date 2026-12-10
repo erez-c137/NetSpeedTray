@@ -43,7 +43,7 @@ from netspeedtray.constants.styles import styles as tokens
 from netspeedtray.core import connection_history as CH
 from netspeedtray.utils import styles as su
 from netspeedtray.utils.components import Win11Segmented
-from netspeedtray.utils.helpers import clock_label, drop_time_label, format_duration_short, tr as _tr
+from netspeedtray.utils.helpers import clock_label, drop_time_label, format_outage_duration, tr as _tr
 from netspeedtray.views.monitor.graph_host import bind_reader_thread, stop_reader_thread
 
 _LRE, _PDF, _RLM = "‪", "‬", "‏"
@@ -122,7 +122,8 @@ def hops_text(hops, i18n) -> str:
 
 
 def _duration(seconds: float, i18n) -> str:
-    return _ltr(format_duration_short(max(1.0, float(seconds)), i18n), i18n)
+    """The notifications' own rule (helpers.format_outage_duration): one outage, one length."""
+    return _ltr(format_outage_duration(seconds, i18n), i18n)
 
 
 def row_text(e: CH.Entry, i18n, now: datetime) -> str:

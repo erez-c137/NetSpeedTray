@@ -585,6 +585,22 @@ def format_duration_short(secs: float, i18n) -> str:
     return f"{secs}{s_u}"
 
 
+def format_outage_duration(secs: float, i18n) -> str:
+    """How long a connection outage lasted: the ONE rule for the "Back online" / "lost" notifications
+    (core/connection_alerts.py) and the Connection history rows, summary and Copy
+    (views/monitor/connection_history_sheet.py), so one outage never reads "about 3m" on a toast and
+    "2m" in the history.
+
+    Whole seconds below a minute (at least 1s), then whole minutes rounded half up ("1h 5m" from an
+    hour). Nearest, not truncated: the notification says "about", and the history row also prints
+    minute-resolution start/end clocks - a nearest-minute length matches their difference about 3 times
+    in 4, a truncated one only half the time (163 s from 2:19:20 is "2:19 - 2:22 · 3m", not "2m")."""
+    secs = max(0.0, float(secs))
+    if secs >= 59.5:
+        return format_duration_short(math.floor(secs / 60.0 + 0.5) * 60, i18n)
+    return format_duration_short(max(1, math.floor(secs + 0.5)), i18n)
+
+
 def format_decimal(value: float, i18n, places: int = 1) -> str:
     """Format a number with the locale's decimal separator (de/fr/ru/… use ',' not '.').
 
