@@ -722,3 +722,19 @@ def test_a_silent_rewrite_does_not_restart_the_expiry(q_app, held):
     _run(d, clock, 2)
     assert all(c.closed for c in made)                           # nothing left on screen
     assert not any(c.visible for c in made)
+
+
+def test_a_refused_post_leaves_another_card_on_screen(q_app):
+    gate = {"no": False}
+    from netspeedtray.views.widget.conn_alert_card import CardDelivery
+    made = []
+    clock = _Clock()
+    d = CardDelivery(Anchor(), lambda o: None, blocked=lambda: gate["no"], quiet_mode=lambda: False,
+                     card_factory=lambda t, b, a: made.append(FakeCard(t, b, a)) or made[-1],
+                     away=lambda: False, clock=clock)
+    d.post("drop-1", "Back online", "x", 1, "a")
+    gate["no"] = True                                             # e.g. a modal dialog of ours opens
+    assert d.post("repeat", "Keeps dropping", "y", None, "a") == POST_FAILED
+    assert made[0].visible and len(made) == 1
+    assert d.post("drop-1", "Lost", "z", 1, "a") == POST_FAILED   # the same tag: the stale one goes
+    assert made[0].closed

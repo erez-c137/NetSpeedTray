@@ -212,13 +212,17 @@ class CardDelivery:
             logger.info("Connection card held: nobody at the screen (shown on the next input).")
             self._sync_timer()
             return POST_SHOWN
-        self._held = None
         if self._gate_says_no():
             logger.info("Connection card not shown: a fullscreen app, a presentation or Do not "
                         "disturb (dropped, not queued).")
-            self._close_card()
+            # Only what this post replaces goes (the same tag); another card stays as it is.
+            if self._held is not None and self._held.tag == tag:
+                self._held = None
+            if self._shown is not None and self._shown.tag == tag:
+                self._close_card()
             self._sync_timer()
             return POST_FAILED
+        self._held = None
         shown = self._show(content)
         self._sync_timer()
         return POST_SHOWN if shown else POST_FAILED
