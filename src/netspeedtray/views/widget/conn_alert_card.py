@@ -20,8 +20,9 @@ Waiting for the user (2.3, owner 2026-12-10 - a portable user who stepped away c
     the widget's _connection_card_blocked), or while the shell says notifications should wait - D3D
     fullscreen, presentation mode, quiet time (``quiet_mode``, SHQueryUserNotificationState only: the
     card path never calls the toast API, so Do not disturb / Focus, which only that API reports, is
-    not seen). A card those gates refuse - when posted, or when a held one comes due - is
-    DROPPED, never queued: the drop is still in the history.
+    not seen). A card those gates refuse when it is posted is DROPPED, never queued: the drop is still
+    in the history. A HELD card the user returns to under them keeps waiting until they clear (the
+    promise to wait for the user), up to its expiry.
 """
 from __future__ import annotations
 
@@ -291,12 +292,10 @@ class CardDelivery:
                 self._paused_away = True
             return
         if self._held is not None:
-            held, self._held = self._held, None
             if self._gate_says_no():
-                logger.info("Held connection card not shown: a fullscreen app, a presentation or Do "
-                            "not disturb (dropped, not queued).")
-                self._close_card()
-            elif self._show(held):
+                return   # back, but into a fullscreen app / a modal: it keeps waiting (up to the expiry)
+            held, self._held = self._held, None
+            if self._show(held):
                 logger.info("Held connection card shown: the user is back.")
             return
         if self._paused_away:

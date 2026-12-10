@@ -544,8 +544,8 @@ def test_a_late_tick_does_not_eat_the_countdown(q_app):
 
 
 @pytest.mark.parametrize("blocked,quiet", [(True, False), (False, True)])
-def test_a_held_card_refused_on_return_is_dropped_not_queued(q_app, blocked, quiet):
-    """Fullscreen / presentation / modal / Do not disturb keep their rule: dropped, not queued."""
+def test_a_held_card_refused_on_return_keeps_waiting(q_app, blocked, quiet):
+    """Back into a fullscreen app / a presentation / a modal: the held card waits until that ends."""
     gate = {"blocked": False, "quiet": False}
     from netspeedtray.views.widget.conn_alert_card import CardDelivery
     made = []
@@ -557,9 +557,27 @@ def test_a_held_card_refused_on_return_is_dropped_not_queued(q_app, blocked, qui
     d.post("drop-1", "Lost", "x", 1, "a")
     gate["blocked"], gate["quiet"] = blocked, quiet
     presence.away = False
-    _run(d, clock, 1)
+    _run(d, clock, 600)                                          # ten minutes in fullscreen
+    assert made == []
     gate["blocked"] = gate["quiet"] = False
-    _run(d, clock, 5)
+    _run(d, clock, 1)
+    assert len(made) == 1 and made[0].visible
+
+
+def test_a_held_card_refused_until_the_expiry_is_dropped(q_app):
+    from netspeedtray.views.widget.conn_alert_card import CardDelivery
+    made = []
+    clock, presence, gate = _Clock(), _Presence(True), {"no": False}
+    d = CardDelivery(Anchor(), lambda o: None, blocked=lambda: gate["no"], quiet_mode=lambda: False,
+                     card_factory=lambda t, b, a: made.append(FakeCard(t, b, a)) or made[-1],
+                     away=presence, clock=clock)
+    d.post("drop-1", "Lost", "x", 1, "a")
+    presence.away, gate["no"] = False, True
+    _run(d, clock, 1)
+    clock.t += constants.network.alerts.TOAST_EXPIRY_SEC
+    d.tick()
+    gate["no"] = False
+    _run(d, clock, 2)
     assert made == []
 
 
