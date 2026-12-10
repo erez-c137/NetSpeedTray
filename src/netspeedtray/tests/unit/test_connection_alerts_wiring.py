@@ -433,7 +433,7 @@ def test_portable_or_unregistered_copies_never_use_the_toast_api(monkeypatch, q_
     from netspeedtray.core import toast_notifier as TN
     monkeypatch.setattr(helpers, "is_portable_install", lambda: portable)
     monkeypatch.setattr(TN, "identity_registered", lambda: registered)
-    widget = types.SimpleNamespace(_update_offer_blocked=lambda: False,
+    widget = types.SimpleNamespace(_connection_card_blocked=lambda: False,
                                    open_connection_history=lambda oid: None)
     delivery = M._connection_alert_delivery(widget)
     assert delivery.native is native

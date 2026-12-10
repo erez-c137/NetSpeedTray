@@ -104,7 +104,7 @@ def _connection_alert_delivery(widget: Any) -> Any:
         return delivery
     from netspeedtray.views.widget.conn_alert_card import CardDelivery
     return CardDelivery(widget, lambda oid: widget.open_connection_history(oid),
-                        blocked=widget._update_offer_blocked)
+                        blocked=widget._connection_card_blocked)
 
 
 def _remembered_source(config: Dict[str, Any], device: str) -> Optional[bool]:
@@ -3983,6 +3983,24 @@ class NetworkSpeedWidget(QWidget):
             return True   # the widget's own fullscreen decision (#503) can lag the poll's on exit
         from netspeedtray.utils.user_presence import notice_would_go_unseen
         if notice_would_go_unseen(constants.app.UPDATE_OFFER_MAX_IDLE_S):
+            return True
+        from PyQt6.QtCore import QThread
+        return (QApplication.activeModalWidget() is not None
+                or QThread.currentThread().loopLevel() > 1)
+
+    def _connection_card_blocked(self) -> bool:
+        """The portable connection card's "not now": a fullscreen app or presentation (the widget's
+        check, its latch, the shell's busy states), a modal dialog of ours or a nested event loop.
+        NOT idle / locked: an away user's card is held by the card itself (conn_alert_card.user_away),
+        never refused - the update offer's gate would drop it."""
+        handler = getattr(self, "system_event_handler", None)
+        if handler is not None and handler.is_fullscreen_active():
+            return True
+        latch = getattr(self, "_fs_latch", None)
+        if isinstance(latch, FullscreenLatch) and latch.covered:
+            return True
+        from netspeedtray.utils.user_presence import shell_busy
+        if shell_busy():
             return True
         from PyQt6.QtCore import QThread
         return (QApplication.activeModalWidget() is not None

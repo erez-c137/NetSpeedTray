@@ -26,6 +26,9 @@ QUNS_APP = 7                      # an immersive (Store) app is in front
 
 BLOCKING_STATES = frozenset({QUNS_NOT_PRESENT, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN,
                              QUNS_PRESENTATION_MODE, QUNS_APP})
+# Someone IS there, but busy (fullscreen, presentation, an immersive app): BLOCKING_STATES without
+# "not present" - which is user_away's, never a refusal.
+BUSY_STATES = BLOCKING_STATES - {QUNS_NOT_PRESENT}
 
 
 class _LASTINPUTINFO(ctypes.Structure):
@@ -77,3 +80,8 @@ def user_away(max_idle_s: float) -> bool:
         return True
     idle = idle_seconds()
     return idle is not None and idle >= max_idle_s
+
+
+def shell_busy() -> bool:
+    """True while the shell says someone is there but busy (BUSY_STATES). Fails open (False)."""
+    return notification_state() in BUSY_STATES
