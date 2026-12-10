@@ -391,12 +391,23 @@ class ConnectionAlertConstants:
     TOAST_EXPIRY_SEC: Final[float] = 24 * 3600.0
     # The toast group every connection notification shares (Tag = one outage, Group = this).
     TOAST_GROUP: Final[str] = "connection"
-    # The in-app card (portable builds, or no toast identity) closes itself after this long; a card
-    # that could not be shown (nobody at the screen, a fullscreen app, Do not disturb) is dropped,
-    # never queued - the drop is still in the history.
+    # The in-app card (portable builds, or no toast identity) closes itself after this long - counted
+    # only while the user is at the screen (not CARD_MAX_IDLE_S idle, not locked) and the pointer is
+    # not on the card. A card that cannot be shown because of a fullscreen app, a presentation, a
+    # modal dialog of ours or Do not disturb is dropped, never queued - the drop is still in the history.
     CARD_DISMISS_MS: Final[int] = 15_000
-    # The card waits on the same "is anyone there" rule as the update offer (seconds of no input).
+    # The user is away after this many seconds of no input (or while the session is locked) - the
+    # update offer's rule. A card posted while the user is away is HELD (only the latest one: a
+    # "back" replaces the "lost") and shown on the first input after they return; one held longer
+    # than TOAST_EXPIRY_SEC is dropped silently, as Windows drops an expired toast (2.3, owner 12-10).
     CARD_MAX_IDLE_S: Final[int] = 120
+    # While a card is held or on screen, its clock (return from away, the dismiss countdown, hover)
+    # is re-checked this often; nothing runs while there is no card.
+    CARD_TICK_MS: Final[int] = 1_000
+    # The pointer on the card pauses its countdown - only once it has come in from outside since the
+    # card appeared (a pointer parked where the card opened is not reading it), and for at most this
+    # many seconds in all (a pointer left resting on it does not keep it up for good).
+    CARD_HOVER_PAUSE_MAX_S: Final[float] = 60.0
 
 
 class ConnectionHistoryConstants:

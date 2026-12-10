@@ -736,3 +736,47 @@ def test_cleanup_stops_the_update_timers(q_app, monkeypatch):
     assert not periodic.isActive() and not resume.isActive() and not retry.isActive()
     assert fake._pending_update_offer is None
     fake.update_checker.stop.assert_called_once()
+
+
+# --- the portable connection card's own gate (2.3 review of 777040e2) ----------------------------------
+
+def test_card_gate_never_refuses_an_idle_or_locked_user(monkeypatch):
+    """Idle / locked is "away": the card holds itself for the user. The update offer's gate says no
+    there, and reused it would drop the card instead (and race the card's own 120 s check)."""
+    for state, idle in ((user_presence.QUNS_NOT_PRESENT, 1.0),
+                        (user_presence.QUNS_ACCEPTS_NOTIFICATIONS, 10_000.0)):
+        assert W._connection_card_blocked(_unblocked_env(monkeypatch, state=state, idle=idle)) is False
+
+
+def test_card_gate_refuses_a_modal_a_nested_loop_and_the_widget_fullscreen(monkeypatch):
+    from PyQt6.QtCore import QThread
+    from PyQt6.QtWidgets import QApplication
+    from netspeedtray.core.fullscreen_gate import FullscreenLatch
+    fake = _unblocked_env(monkeypatch)
+    assert W._connection_card_blocked(fake) is False
+    fake.system_event_handler.is_fullscreen_active.return_value = True
+    assert W._connection_card_blocked(fake) is True
+    fake = _unblocked_env(monkeypatch)
+    fake._fs_latch = FullscreenLatch()
+    fake._fs_latch.covered = True
+    assert W._connection_card_blocked(fake) is True
+    fake = _unblocked_env(monkeypatch)
+    monkeypatch.setattr(QApplication, "activeModalWidget", staticmethod(lambda: object()))
+    assert W._connection_card_blocked(fake) is True
+    fake = _unblocked_env(monkeypatch)
+    thread = MagicMock()
+    thread.loopLevel.return_value = 2
+    monkeypatch.setattr(QThread, "currentThread", staticmethod(lambda: thread))
+    assert W._connection_card_blocked(fake) is True
+
+
+def test_the_portable_delivery_uses_the_card_gate(monkeypatch, q_app):
+    from netspeedtray.utils import helpers
+    monkeypatch.setattr(helpers, "is_portable_install", lambda: True)
+    widget = types.SimpleNamespace(_update_offer_blocked=lambda: True,
+                                   _connection_card_blocked=lambda: False,
+                                   open_connection_history=lambda oid: None)
+    from netspeedtray.views.widget import main as M
+    delivery = M._connection_alert_delivery(widget)
+    assert delivery._blocked() is False
+    delivery.shutdown()

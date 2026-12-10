@@ -10,6 +10,8 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtWidgets import QApplication
 
 from netspeedtray import constants
 from netspeedtray.constants.i18n import I18nStrings
@@ -433,7 +435,7 @@ def test_portable_or_unregistered_copies_never_use_the_toast_api(monkeypatch, q_
     from netspeedtray.core import toast_notifier as TN
     monkeypatch.setattr(helpers, "is_portable_install", lambda: portable)
     monkeypatch.setattr(TN, "identity_registered", lambda: registered)
-    widget = types.SimpleNamespace(_update_offer_blocked=lambda: False,
+    widget = types.SimpleNamespace(_connection_card_blocked=lambda: False,
                                    open_connection_history=lambda oid: None)
     delivery = M._connection_alert_delivery(widget)
     assert delivery.native is native
@@ -476,3 +478,115 @@ def test_config_defaults_and_schema():
     schema = d.VALIDATION_SCHEMA
     assert schema["connection_alerts_enabled"] == {"type": bool, "default": True}
     assert schema["connection_alert_open"] == {"type": str, "default": ""}
+
+
+# --- end to end: the portable card on the real policy (2.3 review of 777040e2) ---------------------------
+
+class _E2ECard(QObject):
+    action_clicked = pyqtSignal()
+
+    def __init__(self, title, body, action):
+        super().__init__()
+        self.title, self.body, self.action = title, body, action
+        self.visible = False
+
+    def show_at(self, point):
+        self.visible = True
+
+    def isVisible(self):
+        return self.visible
+
+    def underMouse(self):
+        return False
+
+    def close(self):
+        self.visible = False
+
+
+class _E2EAnchor:
+    def frameGeometry(self):
+        from PyQt6.QtCore import QRect
+        return QRect(100, 100, 80, 30)
+
+
+class CardRig:
+    """The real ConnectionState, ConnectionAlerts (AlertPolicy) and CardDelivery on one clock; only the
+    card window and the user's presence are fakes."""
+
+    def __init__(self):
+        from netspeedtray.views.widget.conn_alert_card import CardDelivery
+        self.clock = Clock()
+        self.away = False
+        self.cards = []
+        self.opened = []
+        self.delivery = CardDelivery(
+            _E2EAnchor(), self.opened.append, blocked=lambda: False, quiet_mode=lambda: False,
+            card_factory=lambda t, b, a: self.cards.append(_E2ECard(t, b, a)) or self.cards[-1],
+            away=lambda: self.away, clock=self.clock, wall=self.clock, cursor=lambda: None)
+        self.sent = []                                  # what the policy handed the delivery
+        real_post = self.delivery.post
+
+        def spy(tag, title, body, outage_id, action_text, popup=True, **kw):
+            self.sent.append((tag, title, popup, outage_id))
+            return real_post(tag, title, body, outage_id, action_text, popup=popup, **kw)
+        self.delivery.post = spy
+        self.config = {"connection_alerts_enabled": True, "latency_enabled": True}
+        self.cs = CS.ConnectionState(enabled=True, public_enabled=False, host="1.1.1.1",
+                                     clock=self.clock, mono=self.clock)
+        self.alerts = CA.ConnectionAlerts(self.cs, lambda: self.config, I18nStrings("en_US"),
+                                          self.delivery, clock=self.clock, policy=lambda: False)
+
+    def feed(self, sample, secs, every=3.0):
+        end = self.clock.t + secs
+        while self.clock.t < end:
+            self.cs.on_sample(sample)
+            self.alerts._on_tick()
+            self.delivery.tick()                        # the card's own 1 s timer, coarser here
+            self.clock.t += every
+
+    def visible(self):
+        return [c for c in self.cards if c.visible]
+
+
+@pytest.fixture
+def card_rig(q_app):
+    r = CardRig()
+    yield r
+    r.alerts.shutdown()
+
+
+def test_e2e_away_lost_then_back_shows_back_when_the_user_returns(card_rig):
+    r = card_rig
+    r.feed(good(), 120)
+    r.away = True                                         # the user steps away
+    r.feed(lost(), 75 + 600)                              # a drop, notified (held), lasting ~11 min
+    assert [s[1] for s in r.sent] == ["Lost contact with your router"]
+    assert r.cards == []                                  # nothing on screen while away
+    r.feed(good(), 30)                                    # back: the policy still sends its "back"
+    assert [s[1] for s in r.sent] == ["Lost contact with your router", "Back online"]
+    assert r.sent[1][2] is True and r.cards == []
+    r.feed(good(), 3600)                                  # an hour later, still away
+    assert r.cards == []
+    r.away = False                                        # the first input
+    r.feed(good(), 3)
+    shown = r.visible()
+    assert len(r.cards) == 1 and len(shown) == 1          # only the latest state, never the "lost"
+    assert shown[0].title == "Back online" and shown[0].action == "Show history"
+    assert re.fullmatch(r"Your connection was down for about 1[01]m\.", shown[0].body), shown[0].body
+    shown[0].action_clicked.emit()
+    QApplication.processEvents()
+    assert r.opened == [r.sent[1][3]] and r.sent[1][3] == r.sent[0][3]   # the outage's history row
+
+
+def test_e2e_still_down_when_the_user_returns_says_the_true_duration(card_rig):
+    r = card_rig
+    r.feed(good(), 120)
+    r.away = True
+    r.feed(lost(), 75)                                    # notified at ~1m, held
+    r.feed(lost(), 3 * 3600)                              # still down three hours later
+    assert r.cards == []
+    r.away = False
+    r.feed(lost(), 3)
+    shown = r.visible()
+    assert len(shown) == 1 and shown[0].title == "Lost contact with your router"
+    assert shown[0].body.startswith("No reply for about 3h"), shown[0].body

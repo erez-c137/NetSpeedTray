@@ -93,7 +93,10 @@ def _feed_connection_state(widget: Any, sample: Any, now: float, runs: Any, ws: 
 def _connection_alert_delivery(widget: Any) -> Any:
     """C1a: native Windows toasts when this installation's toast identity is registered (the
     installer's HKLM AppUserModelId key) and this is not the portable build; else the in-app card. A
-    portable / unregistered copy must never call the toast API: Windows would drop the toast unseen."""
+    portable / unregistered copy never POSTS a toast or creates a notifier (Windows would drop the
+    toast unseen), and no winrt object may outlive QApplication (the frozen-exe exit crash). The one
+    WinRT call the card makes is a read-only Do not disturb query that keeps nothing
+    (core/toast_notifier.windows_notification_mode)."""
     from netspeedtray.utils.helpers import is_portable_install
     from netspeedtray.core.toast_notifier import ToastDelivery, identity_registered
     if not is_portable_install() and identity_registered():
@@ -104,7 +107,7 @@ def _connection_alert_delivery(widget: Any) -> Any:
         return delivery
     from netspeedtray.views.widget.conn_alert_card import CardDelivery
     return CardDelivery(widget, lambda oid: widget.open_connection_history(oid),
-                        blocked=widget._update_offer_blocked)
+                        blocked=widget._connection_card_blocked)
 
 
 def _remembered_source(config: Dict[str, Any], device: str) -> Optional[bool]:
@@ -3983,6 +3986,22 @@ class NetworkSpeedWidget(QWidget):
             return True   # the widget's own fullscreen decision (#503) can lag the poll's on exit
         from netspeedtray.utils.user_presence import notice_would_go_unseen
         if notice_would_go_unseen(constants.app.UPDATE_OFFER_MAX_IDLE_S):
+            return True
+        from PyQt6.QtCore import QThread
+        return (QApplication.activeModalWidget() is not None
+                or QThread.currentThread().loopLevel() > 1)
+
+    def _connection_card_blocked(self) -> bool:
+        """The portable connection card's app-side "not now": a fullscreen app (the widget's check and
+        its latch), a modal dialog of ours or a nested event loop. The shell's own states (D3D
+        fullscreen, presentation, quiet time) are the card's quiet probe (conn_alert_card.windows_quiet_mode).
+        NOT idle / locked: an away user's card is held by the card itself (conn_alert_card.user_away),
+        never refused - the update offer's gate would drop it."""
+        handler = getattr(self, "system_event_handler", None)
+        if handler is not None and handler.is_fullscreen_active():
+            return True
+        latch = getattr(self, "_fs_latch", None)
+        if isinstance(latch, FullscreenLatch) and latch.covered:
             return True
         from PyQt6.QtCore import QThread
         return (QApplication.activeModalWidget() is not None

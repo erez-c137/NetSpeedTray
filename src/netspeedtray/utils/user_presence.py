@@ -26,6 +26,9 @@ QUNS_APP = 7                      # an immersive (Store) app is in front
 
 BLOCKING_STATES = frozenset({QUNS_NOT_PRESENT, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN,
                              QUNS_PRESENTATION_MODE, QUNS_APP})
+# Someone IS there, but busy (fullscreen, presentation, an immersive app): BLOCKING_STATES without
+# "not present" - which is user_away's, never a refusal.
+BUSY_STATES = BLOCKING_STATES - {QUNS_NOT_PRESENT}
 
 
 class _LASTINPUTINFO(ctypes.Structure):
@@ -62,6 +65,18 @@ def notice_would_go_unseen(max_idle_s: float) -> bool:
     """True while an unrequested notice should wait: the shell says not now (locked, screen saver,
     fullscreen, presentation, immersive app) or nobody has touched input for ``max_idle_s``."""
     if notification_state() in BLOCKING_STATES:
+        return True
+    idle = idle_seconds()
+    return idle is not None and idle >= max_idle_s
+
+
+def user_away(max_idle_s: float) -> bool:
+    """True while nobody is at the screen: the session is locked / a screen saver runs (the shell's
+    QUNS_NOT_PRESENT) or there has been no input for ``max_idle_s``. Narrower than
+    notice_would_go_unseen - a fullscreen app or a presentation means someone IS there, busy. The
+    portable connection card waits through this (views/widget/conn_alert_card) and is shown on the
+    first input after it ends. Fails open (False)."""
+    if notification_state() == QUNS_NOT_PRESENT:
         return True
     idle = idle_seconds()
     return idle is not None and idle >= max_idle_s
