@@ -135,6 +135,13 @@ class ConfigController:
 
             # Apply the changes to the system
             self.apply_all_settings()
+            if save_to_disk:
+                # Lock position saved off drops its recorded spots - never on a preview (#647 review 2).
+                pm = getattr(self.widget, "position_manager", None)
+                saved = getattr(pm, "lock_setting_saved", None)
+                if callable(saved):
+                    saved(bool(self.widget.config.get("position_locked",
+                                                      constants.config.defaults.DEFAULT_POSITION_LOCKED)))
 
             self.logger.debug("Settings successfully handled and applied.")
 

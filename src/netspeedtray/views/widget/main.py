@@ -3611,6 +3611,9 @@ class NetworkSpeedWidget(QWidget):
         built-later page loads the updated snapshot)."""
         locked = bool(locked)
         self.save_config_keys({"position_locked": locked})
+        pm = getattr(self, "position_manager", None)
+        if pm is not None and hasattr(pm, "lock_setting_saved"):
+            pm.lock_setting_saved(locked)   # saved off: its spots go (#647)
         dialog = getattr(self, "settings_dialog", None)
         if dialog is None:
             return

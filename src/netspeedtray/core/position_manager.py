@@ -1085,6 +1085,7 @@ class PositionManager(QObject):
         self._position_lock_enabled: bool = not self._app_yield_copy
         self.on_lock_persist: Optional[Callable[[Dict[str, Any]], None]] = None
         self._lock_fallback_logged: Optional[str] = None   # one log line per fallback reason
+        self._lock_startup_checked: bool = False
 
         # Timers
         self._tray_watcher_timer = QTimer(self)
@@ -1437,17 +1438,26 @@ class PositionManager(QObject):
             except Exception as e:
                 self._logger.error("Could not save the locked position: %s", e, exc_info=True)
 
-    def _forget_lock_records_if_unlocked(self) -> None:
-        """Lock turned off: drop every recorded spot, so turning it on again records where the widget
-        is THEN, not where it was the last time."""
-        if not self._position_lock_enabled:
-            return
-        if bool(self._state.config.get("position_locked", constants.config.defaults.DEFAULT_POSITION_LOCKED)):
+    def lock_setting_saved(self, locked: bool) -> None:
+        """``position_locked`` was SAVED (the right-click menu's item, Settings' Save): saved off, drop
+        every recorded spot, so turning it on again records where the widget is THEN. Never from the
+        live config alone - Settings' preview of "off" must not lose the spot a Cancel brings back
+        (review 2: the preview wiped it, and Cancel re-recorded it at the tray, #647 again)."""
+        if not self._position_lock_enabled or locked:
             return
         if self._state.config.get("locked_positions"):
             self._logger.info("Lock position is off: the widget follows the tray again.")
             self._lock_fallback_logged = None
             self._persist_lock_records(None)
+
+    def _forget_lock_records_if_saved_unlocked(self) -> None:
+        """Once, on the first placement: the config as loaded is the saved state - spots left over with
+        the lock saved off (an older run that ended mid-preview) go."""
+        if self._lock_startup_checked:
+            return
+        self._lock_startup_checked = True
+        self.lock_setting_saved(bool(self._state.config.get(
+            "position_locked", constants.config.defaults.DEFAULT_POSITION_LOCKED)))
 
     @staticmethod
     def _tray_edge_toward_widget(info: Any, edge: Any) -> Optional[Tuple[float, int]]:
@@ -1538,7 +1548,7 @@ class PositionManager(QObject):
         False (the caller places it normally) when the lock is off or doesn't apply. A recorded spot
         that no longer fits on the bar falls back to the normal placement, logged once, and is kept:
         it applies again once the bar is back."""
-        self._forget_lock_records_if_unlocked()
+        self._forget_lock_records_if_saved_unlocked()
         if not self._lock_on():
             return False
         info = self._state.taskbar_info

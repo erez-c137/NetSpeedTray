@@ -110,6 +110,7 @@ def test_turning_the_lock_off_goes_back_to_the_tray_and_forgets_the_spot():
     _refresh(pm, _bottom_bar())
     assert state["pos"] == locked
     config["position_locked"] = False
+    pm.lock_setting_saved(False)                          # the menu / Settings' Save
     _refresh(pm, _bottom_bar())
     assert state["pos"].x() == locked.x() + 48            # back by the tray
     assert config["locked_positions"] is None and saved[-1] == {"locked_positions": None}
@@ -300,3 +301,40 @@ def test_on_a_side_bar_a_tray_that_grows_far_past_the_widget_still_pushes_it():
     for tray_top in (937, 900, 700):
         _refresh(pm, _left_bar(tray_top))
         assert state["pos"].y() + 60 == tray_top - gap, tray_top
+
+
+def test_settings_preview_of_lock_off_then_cancel_keeps_the_same_spot():
+    """Review 2: the live preview of "off" wiped the spots (and saved that); Cancel then re-recorded
+    the spot at the tray - #647 again. Only a SAVED off drops them now."""
+    config = {"position_locked": True}
+    pm, state, saved = _manager(config)
+    _refresh(pm, _bottom_bar(WIDER_TRAY))
+    spot = state["pos"]
+    records = dict(config["locked_positions"])
+    config["position_locked"] = False                     # Settings' preview: off
+    _refresh(pm, _bottom_bar())
+    assert state["pos"].x() == spot.x() + 48              # previews the unlocked placement
+    assert config["locked_positions"] == records and len(saved) == 1   # nothing dropped or saved
+    config["position_locked"] = True                      # Cancel / Don't save - or the switch on again
+    _refresh(pm, _bottom_bar())
+    assert state["pos"] == spot and config["locked_positions"] == records
+
+
+def test_lock_off_saved_from_settings_drops_the_spots_but_a_preview_does_not():
+    import types
+    from netspeedtray.core.config_controller import ConfigController
+    widget = types.SimpleNamespace(config={"position_locked": True}, position_manager=MagicMock())
+    cc = ConfigController(widget, MagicMock())
+    cc.apply_all_settings = MagicMock()
+    cc.handle_settings_changed({"position_locked": False}, save_to_disk=False)
+    widget.position_manager.lock_setting_saved.assert_not_called()
+    cc.handle_settings_changed({"position_locked": False}, save_to_disk=True)
+    widget.position_manager.lock_setting_saved.assert_called_once_with(False)
+
+
+def test_saved_off_at_startup_drops_leftover_spots():
+    config = {"position_locked": False,
+              "locked_positions": {"DISPLAY1|bottom|1920x1080|1.00": {"x": 1, "y": 2, "w": 3, "h": 4}}}
+    pm, _state, saved = _manager(config)
+    _refresh(pm, _bottom_bar())
+    assert config["locked_positions"] is None and saved == [{"locked_positions": None}]
