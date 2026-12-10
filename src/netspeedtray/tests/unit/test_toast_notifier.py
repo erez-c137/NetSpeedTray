@@ -866,3 +866,71 @@ def test_connection_alerts_passes_the_until_time_only_to_a_holding_delivery(q_ap
         a.repeated(4, 1_800_003_600.0)
         assert rec.kw == expect
         a.shutdown()
+
+
+def test_a_held_lost_card_says_how_long_it_has_really_been_down(q_app):
+    """Held overnight, "hasn't answered for about 1m" at 08:00 would be false."""
+    d, made, _, clock, presence = _waiting_card()
+    presence.away = True
+    d.post("drop-1", "Lost", "down 60 s", 1, "a", render=lambda later: ("Lost", f"down {60 + later:.0f} s"))
+    _run(d, clock, 100)
+    presence.away = False
+    _run(d, clock, 1)
+    assert made[0].body == "down 161 s"
+
+
+def test_a_silent_rewrite_renders_from_its_own_post_time(q_app):
+    d, made, _, clock, presence = _waiting_card()
+    presence.away = True
+    d.post("drop-1", "Lost", "router 60", 1, "a", render=lambda later: ("Lost", f"router {60 + later:.0f}"))
+    _run(d, clock, 100)
+    d.post("drop-1", "Lost", "internet 160", 1, "a", popup=False,
+           render=lambda later: ("Lost", f"internet {160 + later:.0f}"))
+    _run(d, clock, 40)
+    presence.away = False
+    _run(d, clock, 1)
+    assert made[0].body == "internet 201"
+
+
+def test_a_card_on_screen_is_refreshed_when_the_user_returns(q_app):
+    d, made, _, clock, presence = _waiting_card()
+    d.post("drop-1", "Lost", "down 60 s", 1, "a", render=lambda later: ("Lost", f"down {60 + later:.0f} s"))
+    _run(d, clock, 2)
+    presence.away = True
+    _run(d, clock, 600)
+    presence.away = False
+    _run(d, clock, 1)
+    assert made[-1].visible and made[-1].body == "down 663 s"
+
+
+def test_connection_alerts_passes_a_lost_renderer_to_a_holding_delivery(q_app):
+    from netspeedtray.core import connection_alerts as CA
+    from netspeedtray.core.connection_state import ConnKind, ConnState
+    from netspeedtray.constants.i18n import I18nStrings
+    from PyQt6.QtCore import QObject as _QO, pyqtSignal as _sig
+
+    class _State(_QO):
+        changed = _sig(object)
+        disrupted = _sig(str)
+        state = None
+
+    class _Rec:
+        holds_cards, native = True, False
+
+        def post(self, tag, title, body, outage_id, action_text, popup=True, **kw):
+            self.body, self.kw = body, kw
+            return POST_SHOWN
+
+        def remove(self, tag):
+            pass
+
+        def shutdown(self):
+            pass
+    rec = _Rec()
+    a = CA.ConnectionAlerts(_State(), lambda: {}, I18nStrings("en_US"), rec, policy=lambda: False)
+    st = ConnState(kind=ConnKind.ROUTER_LOST)
+    a.lost("drop-1", 1, st, 60.0, True)
+    assert "1m" in rec.body
+    title, body = rec.kw["render"](3 * 3600.0)
+    assert "3h" in body and title == "Lost contact with your router"
+    a.shutdown()

@@ -637,7 +637,9 @@ class ConnectionAlerts(QObject, AlertSink):
 
     def lost(self, tag: str, outage_id: int, state: ConnState, down_sec: float, popup: bool) -> bool:
         title, body = lost_text(state, down_sec, self._i18n)
-        shown = self._post(tag, title, body, outage_id, popup)
+        i18n = self._i18n
+        shown = self._post(tag, title, body, outage_id, popup,
+                           render=lambda later: lost_text(state, down_sec + later, i18n))
         logger.info("Connection notification %s (%s, %s): %s", tag, state.kind,
                     "banner" if popup else "silent update", "shown" if shown else "not shown")
         return shown

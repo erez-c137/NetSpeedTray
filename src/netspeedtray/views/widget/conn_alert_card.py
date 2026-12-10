@@ -28,8 +28,8 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from dataclasses import dataclass, replace
+from typing import Any, Callable, Optional, Tuple
 
 from PyQt6.QtCore import QPoint, QTimer
 
@@ -70,6 +70,20 @@ class _Content:
     since: float          # monotonic: when this state was posted (a silent rewrite keeps it)
     expires_at: Optional[float] = None   # WALL time after which it says something false ("no more
                                          # alerts until 09:40"), or None
+    render: Optional[Callable[[float], Tuple[str, str]]] = None   # (title, body) N s after ``posted``
+    posted: float = 0.0   # monotonic: when THIS text was posted (a rewrite resets it, not ``since``)
+
+    def fresh(self, now: float) -> "_Content":
+        """The same state, its text rendered for now: a "lost" held overnight says how long it has
+        really been down, not the minute it had been when it was posted."""
+        if self.render is None:
+            return self
+        try:
+            title, body = self.render(max(0.0, now - self.posted))
+        except Exception as e:
+            logger.debug("Connection card text not refreshed: %s", e)
+            return self
+        return replace(self, title=title, body=body, render=self.render, posted=now)
 
 
 class CardDelivery:
@@ -193,16 +207,18 @@ class CardDelivery:
     # --- ToastDelivery's interface ---------------------------------------------------------------------
 
     def post(self, tag: str, title: str, body: str, outage_id: Optional[int], action_text: str,
-             popup: bool = True, *, expires_at: Optional[float] = None) -> str:
+             popup: bool = True, *, expires_at: Optional[float] = None,
+             render: Optional[Callable[[float], Tuple[str, str]]] = None) -> str:
         """Show the card (one at a time: the previous one is replaced), or hold it while the user is
         away. ``popup`` False (a silent update) only rewrites the card on screen or the held one - it
         never opens one. ``expires_at`` (wall time): past it the card is dropped unseen - the rate
-        limit's "no more alerts until HH:MM" (ConnectionAlerts passes it to deliveries that
-        ``holds_cards``; ToastDelivery has no such argument)."""
+        limit's "no more alerts until HH:MM". ``render(seconds_since_post)``: the (title, body) to
+        show later - a held "lost" says how long it has really been down. ConnectionAlerts passes both
+        to deliveries that ``holds_cards``; ToastDelivery has no such arguments."""
         if self._closed:
             return POST_FAILED
         now = self._clock()
-        content = _Content(tag, title, body, outage_id, action_text, now, expires_at)
+        content = _Content(tag, title, body, outage_id, action_text, now, expires_at, render, now)
         if not popup:
             # A rewrite of the same state keeps its age: the 24 h expiry counts from the banner.
             if self._held is not None and self._held.tag == tag:
@@ -309,13 +325,16 @@ class CardDelivery:
             if self._gate_says_no():
                 return   # back, but into a fullscreen app / a modal: it keeps waiting (up to the expiry)
             held, self._held = self._held, None
-            if self._show(held):
+            if self._show(held.fresh(now)):
                 logger.info("Held connection card shown: the user is back.")
             return
         if self._paused_away:
             # Back after walking away from a card on screen: a full countdown from their return.
             self._paused_away = False
             self._remaining = alerts.CARD_DISMISS_MS / 1000.0
+            shown = self._shown
+            if shown is not None and shown.render is not None:
+                self._show(shown.fresh(now))   # what it says is true at their return, too
             return
         if self._hovered(self._card):
             return
