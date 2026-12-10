@@ -194,9 +194,12 @@ class CardDelivery:
         now = self._clock()
         content = _Content(tag, title, body, outage_id, action_text, now)
         if not popup:
+            # A rewrite of the same state keeps its age: the 24 h expiry counts from the banner.
             if self._held is not None and self._held.tag == tag:
+                content.since = self._held.since
                 self._held = content
             elif self._shown is not None and self._shown.tag == tag and self._alive(self._card):
+                content.since = self._shown.since
                 # Rewritten in place: same countdown (a silent update is no new banner).
                 if not self._show(content, restart_countdown=False):
                     return POST_FAILED

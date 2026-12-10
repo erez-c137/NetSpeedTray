@@ -706,3 +706,19 @@ def test_a_card_posted_while_present_supersedes_a_held_one(q_app):
     d.post("drop-1", "Back online", "y", 1, "a")
     _run(d, clock, 3)
     assert [c.title for c in made] == ["Back online"]
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_a_silent_rewrite_does_not_restart_the_expiry(q_app, held):
+    d, made, _, clock, presence = _waiting_card()
+    presence.away = held
+    d.post("drop-1", "Lost", "router", 1, "a")
+    presence.away = True                                          # the on-screen one waits too
+    clock.t += constants.network.alerts.TOAST_EXPIRY_SEC - 10
+    d.tick()
+    d.post("drop-1", "Lost", "internet", 1, "a", popup=False)     # an escalation, 24 h in
+    _run(d, clock, 20)
+    presence.away = False
+    _run(d, clock, 2)
+    assert all(c.closed for c in made)                           # nothing left on screen
+    assert not any(c.visible for c in made)
