@@ -279,7 +279,8 @@ def test_installer_speaks_the_same_wire_protocol():
 def test_installer_never_executes_the_installed_exe():
     """Setup runs elevated and the install folder is only as safe as its ACL (a custom folder under C:\\
     inherits Authenticated Users Modify), so Setup / the uninstaller must never run {app}'s exe or a
-    path read from the registry. The only Exec allowed in [Code] is the system taskkill fallback."""
+    path read from the registry. The only Execs allowed in [Code] run system binaries: the taskkill
+    fallback and the system PowerShell that clears the app's notifications at uninstall."""
     import re
     code = _iss_code_section(_setup_iss())
     code = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("//"))
@@ -287,7 +288,9 @@ def test_installer_never_executes_the_installed_exe():
     assert "App Path" not in code
     execs = re.findall(r"\bExec(?:AsOriginalUser)?\s*\(([^,]+),", code)
     assert execs, "expected the taskkill fallback Exec"
-    assert all(arg.strip() == "ExpandConstant('{sys}\\taskkill.exe')" for arg in execs), execs
+    allowed = {"ExpandConstant('{sys}\\taskkill.exe')",
+               "ExpandConstant('{sys}\\WindowsPowerShell\\v1.0\\powershell.exe')"}
+    assert all(arg.strip() in allowed for arg in execs), execs
 
 
 # --- review fixes ---------------------------------------------------------------------------------

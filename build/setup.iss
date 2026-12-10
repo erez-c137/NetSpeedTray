@@ -26,6 +26,8 @@
 #define MyAppAUMID "NetSpeedTray.NetSpeedTray"
 ; constants.app.URI_SCHEME: a toast click runs "{app}\NetSpeedTray.exe" "netspeedtray:history?outage=N".
 #define MyAppUriScheme "netspeedtray"
+; Seconds the uninstaller waits for the notification-history clear (ClearNotifications); a normal run takes < 1 s.
+#define ClearToastsTimeoutSec "15"
 
 ; --- DYNAMIC VERSIONING ---
 ; If AppVersion is NOT defined (e.g., manual compile without build.bat), use a default.
@@ -621,6 +623,64 @@ begin
   begin
     Log('All NetSpeedTray processes closed');
   end;
+end;
+
+// 2.3 C1a: NetSpeedTray's toasts outlive the app in the Action Center, and a click on one after an
+// uninstall opens Windows' "Get an app to open this 'netspeedtray' link" dialog (VM 2026-12-10, F2).
+// So before the AUMID / protocol keys go, the uninstaller clears the AUMID's notification history
+// (ToastNotificationManager.History.Clear). Through the SYSTEM PowerShell, never {app}'s exe: the
+// uninstaller is elevated and a custom install folder can be writable by standard users (see
+// test_installer_never_executes_the_installed_exe). Best effort: never holds the uninstall more than
+// {#ClearToastsTimeoutSec} s and never fails it (PowerShell blocked by policy = toasts stay until they
+// expire, a day after they were shown). It reaches the Action Center of the account running the
+// uninstaller (normally the user's own elevated token); an uninstall run as SYSTEM cannot reach a user's.
+function ClearToastsRunning(): Boolean;
+var
+  Locator, Service, Procs: Variant;
+begin
+  Result := False;
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('.', 'root\CIMV2');
+    Procs := Service.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name = ''powershell.exe'' AND CommandLine LIKE ''%ToastNotificationManager%History.Clear%''');
+    Result := Procs.Count > 0;
+  except
+    Log('Clear notifications: process check failed: ' + GetExceptionMessage);
+  end;
+end;
+
+procedure ClearNotifications();
+var
+  ResultCode: Integer;
+  Started: Longword;
+begin
+  try
+    // ewNoWait plus a bounded poll: Exec's own wait has no timeout.
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+                '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]; [Windows.UI.Notifications.ToastNotificationManager]::History.Clear(''{#MyAppAUMID}'')"',
+                '', SW_HIDE, ewNoWait, ResultCode) then
+    begin
+      Log('Clear notifications: could not start PowerShell (' + SysErrorMessage(ResultCode) + ').');
+      Exit;
+    end;
+    Started := WinGetTickCount();
+    while ClearToastsRunning() and (WinGetTickCount() - Started < {#ClearToastsTimeoutSec} * 1000) do
+      Sleep(200);
+    // Still running: left alone (it holds none of {app}'s files); the uninstall goes on.
+    if ClearToastsRunning() then
+      Log('Clear notifications: PowerShell still running after {#ClearToastsTimeoutSec} s; going on without it.')
+    else
+      Log('Clear notifications: done after ' + IntToStr(WinGetTickCount() - Started) + ' ms.');
+  except
+    Log('Clear notifications failed: ' + GetExceptionMessage);
+  end;
+end;
+
+// usUninstall: after InitializeUninstall closed the app, before any file or registry key is removed.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    ClearNotifications();
 end;
 
 // 2.2.2 D8: Setup was started by the Microsoft Store (its installerParameters carry /STORE). Inno

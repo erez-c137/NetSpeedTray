@@ -255,7 +255,11 @@ of start, a wake from sleep or a network switch, or more than 3 times an hour.
   `HKLM\Software\Classes\AppUserModelId\NetSpeedTray.NetSpeedTray` (display name and icon) and the
   `netspeedtray:` URL protocol under `HKLM\Software\Classes\netspeedtray`, which a click on a toast
   uses to open the connection history (only `netspeedtray:open` / `netspeedtray:history` with an
-  outage number are accepted). Uninstall removes both keys. Windows' own rules apply: Do not disturb,
+  outage number are accepted). Uninstall removes both keys, and first clears NetSpeedTray's
+  notifications from the Action Center (through Windows PowerShell, bounded to 15 s and never fatal;
+  that reaches the account running the uninstaller only, so an uninstall run as SYSTEM, or with
+  PowerShell blocked, leaves old notifications until they expire, a day after they were shown).
+  Windows' own rules apply: Do not disturb,
   Focus, fullscreen and per-app notification settings, and its notification history / lock-screen
   settings.
 - **The portable build** never uses the toast API (it has no registered identity); it shows a small card
