@@ -75,6 +75,182 @@ ALSO
 
 ---
 
+## [2.2.3] - December 14, 2026
+
+"Right readings": the GPU number comes from the card maker's own driver library, so it matches
+NVIDIA's, AMD's and Intel's tools, CPU temperature and Intel power show on non-English Windows,
+connection history stops counting a wake from sleep as a drop, testers can get betas from inside the
+app, and clicking the widget no longer takes the keyboard from a game.
+
+> **Upgrading:** a few readings will change, all on purpose.
+>
+> - **GPU usage can jump, mostly on NVIDIA.** It now comes from the maker's library (NVIDIA, AMD,
+>   discrete Intel Arc), so it matches the NVIDIA app, nvidia-smi, Adrenalin or Intel Graphics
+>   Software - and no longer matches Task Manager. With hardware-accelerated GPU scheduling on, Task
+>   Manager's counter can read far too low (16 % against NVIDIA's 100 % in [#638]); your GPU history
+>   shows that step on the day you update. Intel integrated graphics read as before.
+> - **nvidia-smi starts far less often.** Where NVIDIA's library can read the card, temperature and
+>   power come from it inside the app instead of starting `nvidia-smi.exe` every few seconds. A card
+>   the library can't match keeps the old nvidia-smi path. On hybrid laptops the NVIDIA GPU is still
+>   only asked while it's already awake, so it can sleep as before.
+> - **Connection history counts drops more honestly.** Waking from sleep no longer records the Wi-Fi
+>   reconnect as an internet drop, a router that never answers ping is "not checked" instead of
+>   "down", and a real outage that removes the network (a pulled cable, a Wi-Fi drop) is recorded
+>   instead of reading healthy. Drops from 2.2.3 on are counted exactly; older history keeps its
+>   estimate.
+> - **Clicking the widget never makes it the active window.** The app in front keeps the keyboard; the
+>   windows the widget opens still come to the front. ([#648])
+> - **Going back to 2.2.2?** Reinstall it over this version. Your settings carry over; at most one "Not
+>   now" on an update offer is forgotten.
+
+### Added
+
+- **Get beta versions.** A new switch in Settings → General, off by default. When it's on, the update
+  check also looks at alphas, betas and release candidates and offers the newest; a stable release
+  still outranks its own prereleases, so a tester moves on to the final. Turning it on checks right
+  away. Turning it off never downgrades: you keep your build until a newer stable release is out. The
+  update dialog marks a prerelease "Beta" and links its release page. IT can force the switch off with
+  the `DisableBetaUpdates` policy (see [DEPLOYING.md](DEPLOYING.md)). ([#652])
+
+  *Under the hood: with the switch off the check reads `/releases/latest` exactly as before; with it on,
+  the first page of `/releases`. Tags whose stage the version ordering can't place (`2.3.0b1`,
+  `0.0.1-test`) are never offered. "Skip this version" and "Not now" never hide a newer stable release
+  behind a skipped beta.*
+- **AMD and Intel Arc GPU temperature and power without LibreHardwareMonitor,** where the driver
+  provides them (AMD: Overdrive 8 or later; Intel: discrete Arc). LibreHardwareMonitor still comes
+  first when it's running. On a laptop where the AMD or Arc GPU has no display of its own beside
+  another GPU, its library isn't used yet - nobody has measured whether it wakes a sleeping GPU - so
+  those keep LibreHardwareMonitor and Windows' counter. ([#638], [#652])
+- **A note when a GPU reading may be low.** If a discrete NVIDIA or AMD card's usage has to fall back to
+  Windows' counter while hardware-accelerated GPU scheduling is on, the hover card says so under that
+  GPU. Never for integrated graphics, and never for a hybrid laptop's sleeping NVIDIA GPU, whose 0 % is
+  right. ([#638], [#652])
+- **A memory icon for RAM and VRAM** when the indicator style is icons. CPU and GPU had icons and memory
+  had an empty cell; now a small memory-module icon fills it, drawn like the others and in its row's
+  color. Under a CPU/GPU row it uses space that was already there, so the widget keeps its width;
+  next to the percent it replaces the word "RAM"/"VRAM" when **Show RAM/VRAM labels** is on. A RAM-only
+  or VRAM-only row and the side-taskbar compact rows keep the word - there it's the only thing that
+  says what the row is. ([#662], thanks [@gov1113]; [#668])
+
+### Changed
+
+- **GPU usage, temperature and power come from the GPU maker** - NVIDIA's NVML, AMD's ADL, Intel's Level
+  Zero for discrete Arc - then LibreHardwareMonitor's load (NVIDIA cards the library can't read), then
+  Windows' counter. Each library runs on its own thread with a deadline, so a slow driver can't freeze
+  the widget, and is loaded only when the PC has that maker's GPU and GPU monitoring is on. ([#638],
+  thanks [@bungyblue]; [#652])
+
+  *Under the hood: with HAGS on, PDH's "GPU Engine" counter under-reads badly on NVIDIA (16 % vs 100 %
+  under FurMark), so it's now the last fallback. On hybrid laptops NVML is opened only while the 2.2.1
+  Optimus gate says the dGPU is awake, and shut when it sleeps. Intel integrated GPUs stay on PDH (within
+  ~1 point of Level Zero, and Level Zero costs ~10 MiB). An AMD APU counts as integrated by ADL's ASIC
+  family or its name, not only by a < 512 MiB carve-out, and reports GFX power only - ASIC power can be
+  the whole SoC there.*
+- **The CPU and GPU icons are crisp.** The widget paints antialiased, which blurred their 1 px lines
+  into soft two-pixel smudges; all three icons now draw sharp at every scale. ([#668])
+- **The LibreHardwareMonitor note on the Hardware page** now says NVIDIA, recent AMD and Intel Arc GPU
+  temperatures work without it - it used to name only NVIDIA. ([#656], [#665])
+- **The Router and Internet tooltips** now say only drops recorded before 2.2.3 are estimated. ([#652])
+
+### Fixed
+
+- **Clicking the widget took the keyboard from the app in front.** A click made the widget the active
+  window for a moment, so a game lost its keyboard. The widget never takes focus now - a click, a
+  double-click, a drag or a tap. The right-click menu still works with the keyboard, the windows it
+  opens (Settings, the Monitor, Usage history, Check connection, the update dialogs) still come to the
+  front, and a pinned hover card still closes when you click somewhere else. ([#648], thanks
+  [@hamedkeder94100]; [#667])
+
+  *Under the hood: `WindowDoesNotAcceptFocus` (native `WS_EX_NOACTIVATE`), set before the native window
+  exists. Answering `WM_MOUSEACTIVATE` with `MA_NOACTIVATE` alone was not enough - the app in front
+  lost the foreground and nothing got it. Windows opened from a click are brought forward with
+  `SetForegroundWindow` (`utils/foreground.py`); a pinned card closes on an outside click by polling the
+  mouse buttons every 50 ms, only while pinned - no global hook. A touch or pen drag that loses its
+  capture now ends as a drop, since the old `WindowDeactivate` route no longer fires.*
+- **CPU temperature and Intel power were empty on non-English Windows.** The thermal-zone and Intel
+  energy-meter counters have translated names, so adding them by their English path failed. Every
+  performance counter is now added by its English name, which works in any display language. ([#652])
+
+  *Under the hood: `AddEnglishCounter` first, `AddCounter` as the fallback, in one helper
+  (`utils/pdh_counters.py`) used at every PDH site. `EnumObjectItems` has no English twin, so instances
+  are found through an English wildcard counter. Reproduced on a German-UI VM; GPU Engine and GPU Adapter
+  Memory are not translated, so GPU % and VRAM were never affected.*
+- **The widget showed over a fullscreen video when you used its controls.** In fullscreen VLC, clicking
+  the timeline brought the widget up over the video until the controls hid. A window now counts as
+  covering the taskbar when a window it belongs to (same app, same monitor) is fullscreen, so any
+  player that puts its controls in a window of their own is covered, not just VLC. Switching apps, a
+  fullscreen window on another monitor and a dialog over a merely maximized window work as before.
+  ([#659], thanks [@bungyblue]; [#669])
+- **A lone spike ran off the top of the Detailed graph.** The automatic scale leaves one short burst out
+  on purpose, so it doesn't flatten the rest of the graph, but the burst itself now stops at the top
+  edge. ([#649], thanks [@hamedkeder94100]; [#666])
+- **The Overview's network graph keeps its scale labels clear.** The line's first point showed beside the
+  "0", so it read ".0", and in Hebrew both labels were drawn on the right edge over the newest data. The
+  labels stay on the left in every language now, with a little space before the line. ([#655])
+- **Waking from sleep no longer counts as an internet drop.** For 20 seconds after a wake, a check that
+  loses replies while the Wi-Fi reconnects isn't recorded; a real outage that outlasts the wake is
+  still recorded. ([#652])
+- **A router outage no longer reads as "healthy" in history.** A cycle that sent nothing writes nothing,
+  and a route that vanishes while the router had been answering is recorded as a drop - so a pulled
+  cable or a dropped Wi-Fi counts once, as does a router reboot. ([#652])
+- **Routers and networks that block ping aren't counted as down** in history and summaries - the same
+  "has it answered since the network changed?" rule the live display already used. ([#652])
+- **Short drops stay countable in older history.** Each check now records how many checks in a row were
+  lost, so a 6-second drop is still counted after it rolls up into minutes and hours; history from
+  before 2.2.3 keeps its estimate. ([#652])
+- **A hand-edited settings file can't stop the app from starting.** A list or object where the speed
+  unit belongs now falls back to the default, and absurdly nested JSON is set aside as `.corrupt` like
+  any other unreadable file. ([#652])
+
+### Localization
+
+- 8 new or changed strings (Get beta versions, the GPU note, the tooltip sentence, the
+  LibreHardwareMonitor note) in all 17 languages. Hungarian is reviewed by a native speaker (thanks
+  [@cscsanaki]; [#679]), and so are the Bengali beta-channel strings and GPU note (thanks
+  [@Askeleid]; [#664]). The rest are machine-drafted, and corrections in [#680] are very welcome.
+  Bengali writes the version number in its own digits.
+
+### Developer notes
+
+- New dependencies: `nvidia-ml-py` 13.615.71 (BSD-3-Clause) and `pyzes` 0.1.4 (MIT), both pure Python,
+  imported only when that maker's GPU is present; AMD is a small ctypes layer over the driver's
+  `atiadlxx.dll` (ADL SDK headers, MIT). The app now loads `nvml.dll`, `atiadlxx.dll` and `ze_loader.dll`
+  by absolute path from the driver's own folders. All three are in THIRD-PARTY-NOTICES.txt, and the spec
+  fails the build if a provider module is missing.
+- New metrics `latency_gw_lost_run` / `latency_anchor_lost_run` - no schema change ([DATABASE.md](DATABASE.md)).
+- `WinEventHook` now stops with its QObject, never emits through a deleted one, and never hooks thread
+  id 0 (a dead window); an autouse test guard fails any test that leaves a hook running. This was the
+  native crash in the full suite - tests passed a fake taskbar HWND, so hooks leaked. No effect on the
+  real app is known. ([#646], [#652])
+- fonttools 4.68.0 -> 4.69.1, by hand (Dependabot [#637] dropped the win32 pins).
+- Tests: RELEASE-DAY passed, 46 skipped - the full suite on the release commit (2.2.2: 9,974).
+
+[#637]: https://github.com/erez-c137/NetSpeedTray/pull/637
+[#638]: https://github.com/erez-c137/NetSpeedTray/discussions/638
+[#646]: https://github.com/erez-c137/NetSpeedTray/pull/646
+[#648]: https://github.com/erez-c137/NetSpeedTray/issues/648
+[#649]: https://github.com/erez-c137/NetSpeedTray/issues/649
+[#652]: https://github.com/erez-c137/NetSpeedTray/pull/652
+[#655]: https://github.com/erez-c137/NetSpeedTray/pull/655
+[#656]: https://github.com/erez-c137/NetSpeedTray/pull/656
+[#659]: https://github.com/erez-c137/NetSpeedTray/issues/659
+[#662]: https://github.com/erez-c137/NetSpeedTray/discussions/662
+[#664]: https://github.com/erez-c137/NetSpeedTray/pull/664
+[#665]: https://github.com/erez-c137/NetSpeedTray/pull/665
+[#666]: https://github.com/erez-c137/NetSpeedTray/pull/666
+[#667]: https://github.com/erez-c137/NetSpeedTray/pull/667
+[#668]: https://github.com/erez-c137/NetSpeedTray/pull/668
+[#669]: https://github.com/erez-c137/NetSpeedTray/pull/669
+[#679]: https://github.com/erez-c137/NetSpeedTray/pull/679
+[#680]: https://github.com/erez-c137/NetSpeedTray/issues/680
+[@Askeleid]: https://github.com/Askeleid
+[@bungyblue]: https://github.com/bungyblue
+[@cscsanaki]: https://github.com/cscsanaki
+[@gov1113]: https://github.com/gov1113
+[@hamedkeder94100]: https://github.com/hamedkeder94100
+
+---
+
 ## [2.2.3-alpha.2] - December 8, 2026
 
 *A test build. Install it by hand from the release page, or let the app offer it if you turned on
