@@ -452,6 +452,90 @@ def test_a_stall_while_a_thread_starts_still_dumps_the_gui_stack(tmp_path):
     assert "written=True" in text
 
 
+# ------------------------------------------- the sampler writes only for an empty faulthandler block
+
+@pytest.fixture
+def sampler_log(tmp_path, monkeypatch):
+    """A real crash log file, the stall sampler's grace cut to 0.15 s; yields (fh, size, sample, text)."""
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setattr(crash_log, "_SAMPLER_GRACE_S", 0.15)
+    (tmp_path / "NetSpeedTray").mkdir()
+    fh = open(crash_log.crash_log_path(), "a", encoding="utf-8", buffering=1)
+    fh.write("2026-12-10 10:00:00 start pid 1\n")
+    fh.flush()
+    monkeypatch.setattr(crash_log, "_file", fh)
+    size = os.fstat(fh.fileno()).st_size
+    s = crash_log._StallSampler()
+    s._gen = 7
+
+    def sample(ident=None):
+        s._sample(7, threading.get_ident() if ident is None else ident, size, 0.0, 3.0)
+
+    def text():
+        fh.flush()
+        return Path(crash_log.crash_log_path()).read_text(encoding="utf-8")
+
+    try:
+        yield fh, size, sample, text
+    finally:
+        fh.close()
+
+
+def test_the_sampler_writes_nothing_when_faulthandler_never_fired(sampler_log):
+    """No "Timeout (" header after the grace and one more: the watchdog did not fire (or was
+    cancelled) - the sampler must not invent a stall dump."""
+    fh, size, sample, text = sampler_log
+    sample()
+    assert "own sampler" not in text() and "Timeout (" not in text()
+
+
+def test_the_sampler_waits_one_more_grace_for_a_late_faulthandler_block(sampler_log):
+    """faulthandler writes during the extra grace period: an empty block (header only) gets the
+    sampler's stack after it."""
+    fh, size, sample, text = sampler_log
+    late = threading.Timer(0.05, crash_log._write, ["Timeout (0:00:03)!\n<freed thread state>\n"])
+    late.start()
+    sample()
+    late.join()
+    out = text()
+    assert out.index("<freed thread state>") < out.index("own sampler"), out
+
+
+def test_another_threads_stack_is_not_the_gui_stack(sampler_log):
+    """faulthandler's block holds a stack - but another thread's, not the armed GUI thread's (the walk
+    stopped before reaching it): the sampler still writes the GUI stack."""
+    fh, size, sample, text = sampler_log
+    other = threading.get_ident() ^ 0x5A5A
+    fh.write("Timeout (0:00:03)!\nThread 0x%08x (most recent call first):\n  File \"x.py\", line 1 in f\n\n"
+             "<freed thread state>\n" % other)
+    sample()
+    assert "own sampler" in text(), text()
+
+
+def test_the_gui_threads_own_block_means_faulthandler_has_it(sampler_log):
+    fh, size, sample, text = sampler_log
+    fh.write("Timeout (0:00:03)!\nThread 0x%08x (most recent call first):\n  File \"x.py\", line 1 in f\n\n"
+             % threading.get_ident())
+    sample()
+    assert "own sampler" not in text(), text()
+
+
+def test_the_sampler_flushes_the_crash_log_under_its_lock(sampler_log):
+    """The sampler thread flushes the crash log's TextIO while the GUI thread may be writing to it:
+    the flush takes crash_log._lock, like every _write."""
+    fh, size, sample, text = sampler_log
+    fh.write("Timeout (0:00:03)!\nThread 0x%08x (most recent call first):\n  File \"x.py\", line 1 in f\n\n"
+             % threading.get_ident())
+    gui = threading.get_ident()
+    t = threading.Thread(target=sample, kwargs={"ident": gui}, daemon=True)
+    with crash_log._lock:
+        t.start()
+        t.join(0.3)
+        assert t.is_alive(), "the sampler flushed the crash log without crash_log._lock"
+    t.join(5)
+    assert not t.is_alive()
+
+
 # --------------------------------------------------------------------- cost: no timer, no thread
 
 def test_the_watch_owns_no_timer_and_no_thread():

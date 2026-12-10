@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import faulthandler
 import os
+import re
 import sys
 import threading
 import time
@@ -41,10 +42,13 @@ _stall_armed_size: Optional[int] = None
 _STALL_DUMP_MARK = b"Timeout ("
 _lock = threading.Lock()
 
-# The stall sampler (see _StallSampler): how long after faulthandler's own deadline it looks, and
-# whether faulthandler's block holds a stack at all.
+# The stall sampler (see _StallSampler): how long after faulthandler's own deadline it looks (and
+# waits once more when faulthandler has not written yet), and what it finds in the crash log since the
+# arm: no "Timeout (" header, a header with the GUI thread's stack, or a header without it.
 _SAMPLER_GRACE_S = 0.5
-_STACK_MARK = b'File "'
+_DUMP_ABSENT = "absent"
+_DUMP_GUI_STACK = "gui_stack"
+_DUMP_NO_GUI_STACK = "no_gui_stack"
 
 
 def crash_log_dir() -> str:
@@ -139,9 +143,11 @@ class _StallSampler:
 
     So one daemon thread of our own, started on the first arm, waits for the same deadline (plus
     _SAMPLER_GRACE_S). Re-arms only move the deadline (no wake-up per tick: it wakes about once per
-    timeout); cancel clears it. Past the deadline with no re-arm, if the crash log has no
-    faulthandler stack since the arm, it writes the armed (GUI) thread's stack from
-    ``sys._current_frames()`` under the same "Timeout (" header. It needs the GIL, so a stall that
+    timeout); cancel clears it. Past the deadline with no re-arm it reads the crash log since the arm.
+    Only when faulthandler's "Timeout (" header is there WITHOUT the armed (GUI) thread's own
+    "Thread 0x..." block does it write that thread's stack from ``sys._current_frames()``, under the
+    same header. No header yet: it waits one more grace period and looks again (faulthandler may just
+    be late); still none - the watchdog never fired - and it writes nothing. It needs the GIL, so a stall that
     holds the GIL in C code is still faulthandler's alone; one that waits (a lock, I/O, a Qt call,
     Thread.start) is covered. Never raises."""
 
@@ -195,7 +201,19 @@ class _StallSampler:
 
     def _sample(self, gen: int, ident: Optional[int], size: Optional[int], armed_at: float,
                 timeout: float) -> None:
-        if ident is None or _file is None or _faulthandler_stack_since(size):
+        if ident is None or _file is None:
+            return
+        state = _faulthandler_dump_state(size, ident)
+        if state == _DUMP_ABSENT:
+            # faulthandler's watchdog may be late to write: one more grace period, then look again.
+            with self._cond:
+                if gen != self._gen:
+                    return
+                self._cond.wait(_SAMPLER_GRACE_S)   # a re-arm (the stall ended) wakes this early
+                if gen != self._gen:
+                    return
+            state = _faulthandler_dump_state(size, ident)
+        if state != _DUMP_NO_GUI_STACK:   # faulthandler has the GUI stack, or it never fired
             return
         frame = sys._current_frames().get(ident)
         if frame is None:
@@ -212,20 +230,29 @@ class _StallSampler:
                % (datetime.timedelta(seconds=timeout), ident, late, stack))
 
 
-def _faulthandler_stack_since(size: Optional[int]) -> bool:
-    """Has faulthandler written a dump WITH a stack ('File "') since the crash log was ``size`` long?"""
+def _faulthandler_dump_state(size: Optional[int], ident: int) -> str:
+    """What faulthandler has written since the crash log was ``size`` long: _DUMP_ABSENT (no "Timeout ("
+    header), _DUMP_GUI_STACK (the header, then the thread ``ident``'s own "Thread 0x..." / "Current
+    thread 0x..." block with at least one frame) or _DUMP_NO_GUI_STACK (the header without that block -
+    e.g. the walk stopped at "<freed thread state>" before reaching it). Unknown size: _DUMP_ABSENT."""
     fh = _file
     if fh is None or size is None:
-        return False
+        return _DUMP_ABSENT
     try:
-        fh.flush()
+        with _lock:   # the same lock as _write: a TextIO buffer is not safe to flush from two threads
+            fh.flush()
         with open(crash_log_path(), "rb") as rf:
             rf.seek(size)
             new = rf.read(256 * 1024)
         at = new.find(_STALL_DUMP_MARK)
-        return at >= 0 and _STACK_MARK in new[at:]
+        if at < 0:
+            return _DUMP_ABSENT
+        # CPython writes the id as "0x" + zero-padded lowercase hex (traceback.c write_thread_id).
+        block = re.compile(rb"(?:Current thread|Thread) 0x0*%x \(most recent call first\):\r?\n  File \""
+                           % ident)
+        return _DUMP_GUI_STACK if block.search(new, at) else _DUMP_NO_GUI_STACK
     except Exception:
-        return False
+        return _DUMP_ABSENT
 
 
 _sampler = _StallSampler()
