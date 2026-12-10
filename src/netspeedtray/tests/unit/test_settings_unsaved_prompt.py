@@ -303,3 +303,18 @@ def test_every_locale_has_the_prompt_strings_with_distinct_access_keys():
             keys.append(m.group(1).lower())
         assert len(set(keys)) == 3, f"{path.name}: access keys clash: {keys}"
         assert data["SETTINGS_UNSAVED_TITLE"] and data["SETTINGS_UNSAVED_TEXT"]
+
+
+def test_a_port_typed_but_not_yet_committed_still_counts(make, answer, monkeypatch):
+    """Review 8: the LHM / metrics ports apply on Enter or focus-out (keyboard tracking off), so a
+    typed number was not the spin box's value yet when Esc / X asked - and Settings closed silently."""
+    dlg, main = make()
+    page = dlg._ensure_page("hardware")
+    spin = page.lhm_port
+    assert not spin.keyboardTracking()
+    monkeypatch.setattr(QApplication, "focusWidget", staticmethod(lambda: spin.lineEdit()))
+    spin.lineEdit().setText(str(spin.value() + 1))             # typed, Enter not pressed
+    assert spin.value() != spin.value() + 1 and not dlg.has_unsaved_changes()
+    answer.choice = UnsavedChangesPrompt.CANCEL
+    _x(dlg)
+    assert answer.asked == 1 and dlg.isVisible()

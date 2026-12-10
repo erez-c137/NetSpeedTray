@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QSize
 from PyQt6.QtGui import QColor, QFont, QIcon, QCloseEvent, QKeySequence, QShortcut, QShowEvent
 from PyQt6.QtWidgets import (
-    QApplication, QCheckBox, QColorDialog, QDialog, QFileDialog,
+    QAbstractSpinBox, QApplication, QCheckBox, QColorDialog, QDialog, QFileDialog,
     QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea,
     QStackedWidget, QVBoxLayout, QWidget
 )
@@ -1438,6 +1438,7 @@ class SettingsDialog(QDialog):
         changes nothing)."""
         if self._close_prompt_open:
             return
+        self._commit_typed_spin_value()
         if not self.has_unsaved_changes():
             self.reject()
             return
@@ -1462,6 +1463,19 @@ class SettingsDialog(QDialog):
             self._save_and_close()
         elif choice == "discard":
             self.reject()
+
+    def _commit_typed_spin_value(self) -> None:
+        """A number typed into a spin box that applies on Enter / focus-out (keyboard tracking off: the
+        LHM and metrics ports) is not its value yet: commit it, so the question sees it (review 8)."""
+        widget = QApplication.focusWidget()
+        while widget is not None and widget is not self:
+            if isinstance(widget, QAbstractSpinBox):
+                try:
+                    widget.interpretText()
+                except Exception as e:
+                    self.logger.debug("Typed spin box value not committed: %s", e)
+                return
+            widget = widget.parentWidget()
 
     def _quitting(self) -> bool:
         """The app (or the Windows session) is going away: never block it with a question."""
