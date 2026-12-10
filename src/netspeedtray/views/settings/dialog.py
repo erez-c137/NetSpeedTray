@@ -129,6 +129,7 @@ class SettingsDialog(QDialog):
         self._page_baselines: Dict[str, Dict[str, Any]] = {}
         self._baselines_frozen = False
         self._close_prompt_open = False
+        self._saving = False   # Save is applying (is_saving)
         
         # Timer for throttling live setting updates
         self._update_timer = QTimer(self)
@@ -1333,7 +1334,12 @@ class SettingsDialog(QDialog):
                                   else i18n_cls.detect_system_language())
             language_changed = effective_language != self.i18n.language
 
-            # Apply settings to the main widget/application
+            # Apply settings to the main widget/application. From here on the live config IS what is
+            # saved: a key the app saves meanwhile (Lock position's spot, recorded as the apply places
+            # the widget) must go to the file on top of it - never on top of this dialog's baseline,
+            # which reverted the settings just saved (#647 review 3). is_saving() tells the widget.
+            self._update_timer.stop()
+            self._saving = True
             if hasattr(self.parent_widget, 'handle_settings_changed'):
                 self.parent_widget.handle_settings_changed(self._for_widget(final_settings), save_to_disk=True)
             self._refresh_metrics_status()
@@ -1365,11 +1371,16 @@ class SettingsDialog(QDialog):
             self.accept()
             self.logger.info("Settings saved and dialog closed.")
         except Exception as e:
+            self._saving = False
             self.logger.error(f"Failed to save settings: {e}", exc_info=True)
             QMessageBox.critical(
                 self, self.i18n.ERROR_TITLE,
                 f"{self.i18n.SETTINGS_ERROR_MESSAGE}\n\n{str(e)}"
             )
+
+    def is_saving(self) -> bool:
+        """Save is under way: the live config is the saved one (widget.save_config_keys)."""
+        return bool(getattr(self, "_saving", False))
 
     def _cancel_and_close(self) -> None:
         """The footer's Cancel: reverts settings, then persists the window position, then closes. It
@@ -1492,6 +1503,7 @@ class SettingsDialog(QDialog):
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self._closing_via_save = False
+        self._saving = False
         # Native Win11 chrome (dark title bar + rounded corners), applied at
         # show-time so the native handle exists. Fail-safe: a silent no-op on
         # Windows 10 / older builds. Mica stays off until the dialog surface is

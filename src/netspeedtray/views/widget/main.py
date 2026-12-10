@@ -3576,6 +3576,11 @@ class NetworkSpeedWidget(QWidget):
                 alive = False
             try:
                 open_now = alive and bool(dialog.isVisible())
+                # Saving: the live config is what Save just wrote - its baseline would revert it
+                # (#647 review 3: Lock's spot recorded during the Save's apply).
+                saving = getattr(dialog, "is_saving", None)
+                if open_now and callable(saving) and saving() is True:
+                    open_now = False
             except Exception:
                 open_now = False
         baseline = getattr(dialog, "original_config", None) if open_now else None

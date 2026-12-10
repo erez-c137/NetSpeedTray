@@ -338,3 +338,48 @@ def test_saved_off_at_startup_drops_leftover_spots():
     pm, _state, saved = _manager(config)
     _refresh(pm, _bottom_bar())
     assert config["locked_positions"] is None and saved == [{"locked_positions": None}]
+
+
+def test_a_spot_recorded_while_settings_saves_never_reverts_the_saved_settings(qtbot):
+    """Review 3: Save writes the settings, then applies them; that apply places the widget, which can
+    record (or drop) a lock spot, saved through save_config_keys. With Settings still on screen that
+    wrote the dialog's BASELINE plus the spot - the settings just saved went back on disk."""
+    import types
+    from netspeedtray.constants.i18n import I18nStrings
+    from netspeedtray.views.settings.dialog import SettingsDialog
+    from netspeedtray.views.widget.main import NetworkSpeedWidget as NSW
+    from PyQt6.QtCore import Qt
+
+    defaults = dict(constants.config.defaults.DEFAULT_CONFIG)
+    disk = []
+    manager = MagicMock()
+    manager.save.side_effect = lambda cfg: disk.append(dict(cfg))
+    fake = types.SimpleNamespace(config=dict(defaults), logger=MagicMock())
+
+    def update_config(updates, save_to_disk=True, apply_and_repaint=True):
+        fake.config.update(updates)
+        if save_to_disk:
+            manager.save(dict(fake.config))
+    fake.config_controller = types.SimpleNamespace(update_config=update_config, config_manager=manager)
+    fake.save_config_keys = types.MethodType(NSW.save_config_keys, fake)
+
+    def handle_settings_changed(updated, save_to_disk=True):
+        fake.config.update(updated)
+        if save_to_disk:
+            manager.save(dict(fake.config))
+        # apply_all_settings -> update_position: Lock just turned on records its spot.
+        if fake.config.get("position_locked"):
+            fake.save_config_keys({"locked_positions": {"k": {"x": 1, "y": 2, "w": 3, "h": 4}}})
+    fake.handle_settings_changed = handle_settings_changed
+    fake.toggle_startup = lambda on: None
+
+    dlg = SettingsDialog(main_widget=fake, config=dict(defaults), version="2.3.0", i18n=I18nStrings("en_US"),
+                         available_interfaces=["Ethernet"], is_startup_enabled=False)
+    dlg.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    qtbot.addWidget(dlg)
+    fake.settings_dialog = dlg
+    dlg.show()
+    dlg.widget_page.position_locked.setChecked(True)      # Lock on + Save inside the 250 ms throttle
+    dlg.save_button.click()
+    assert disk and disk[-1]["position_locked"] is True, disk[-1].get("position_locked")
+    assert disk[-1]["locked_positions"] == {"k": {"x": 1, "y": 2, "w": 3, "h": 4}}
