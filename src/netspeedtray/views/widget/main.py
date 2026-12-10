@@ -752,6 +752,9 @@ class NetworkSpeedWidget(QWidget):
             self.position_manager.on_app_yield_changed = lambda: self._on_app_yield_changed()
             self.position_manager.on_app_yield_first = lambda: self._maybe_show_app_overlap_notice()
             self.position_manager.on_app_yield_persist = lambda updates: self.update_config(updates)
+            # Lock position's recorded spot (#647): save_config_keys, so an open Settings dialog's preview
+            # edits never reach the file with it, and neither its Save nor its Cancel undoes it.
+            self.position_manager.on_lock_persist = lambda updates: self.save_config_keys(updates)
             # Note: InputHandler is initialized in _init_ui_components() after tray_manager is created
             
             self.logger.debug("Managers initialized successfully.")
@@ -3573,6 +3576,11 @@ class NetworkSpeedWidget(QWidget):
                 alive = False
             try:
                 open_now = alive and bool(dialog.isVisible())
+                # Saving: the live config is what Save just wrote - its baseline would revert it
+                # (#647 review 3: Lock's spot recorded during the Save's apply).
+                saving = getattr(dialog, "is_saving", None)
+                if open_now and callable(saving) and saving() is True:
+                    open_now = False
             except Exception:
                 open_now = False
         baseline = getattr(dialog, "original_config", None) if open_now else None
@@ -3608,6 +3616,9 @@ class NetworkSpeedWidget(QWidget):
         built-later page loads the updated snapshot)."""
         locked = bool(locked)
         self.save_config_keys({"position_locked": locked})
+        pm = getattr(self, "position_manager", None)
+        if pm is not None and hasattr(pm, "lock_setting_saved"):
+            pm.lock_setting_saved(locked)   # saved off: its spots go (#647)
         dialog = getattr(self, "settings_dialog", None)
         if dialog is None:
             return

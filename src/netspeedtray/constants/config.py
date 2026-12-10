@@ -364,6 +364,10 @@ class ConfigConstants:
         "text_alignment": DEFAULT_TEXT_ALIGNMENT,
         "free_move": DEFAULT_FREE_MOVE,
         "position_locked": DEFAULT_POSITION_LOCKED,   # #616: dragging never moves the widget
+        # 2.3 (#647): where a locked widget stays, per screen layout (PositionManager._lock_key):
+        # {"edge|WxH|scale|display pseudonym": {"x", "y", "w", "h"}} in logical px, least recently used
+        # first. None = nothing recorded (recorded when the lock is on, dropped when off is saved).
+        "locked_positions": None,
         "free_float": DEFAULT_FREE_FLOAT,
         "double_click_action": DEFAULT_DOUBLE_CLICK_ACTION,
         "middle_click_action": DEFAULT_MIDDLE_CLICK_ACTION,
@@ -597,6 +601,7 @@ class ConfigConstants:
         "arrow_down_symbol": {"type": str, "default": ""},
         "free_move": {"type": bool, "default": DEFAULT_FREE_MOVE},
         "position_locked": {"type": bool, "default": DEFAULT_POSITION_LOCKED},
+        "locked_positions": {"type": (dict, type(None)), "default": None},
         "free_float": {"type": bool, "default": DEFAULT_FREE_FLOAT},
         "double_click_action": {"type": str, "default": DEFAULT_DOUBLE_CLICK_ACTION, "choices": CLICK_ACTION_CHOICES},
         "middle_click_action": {"type": str, "default": DEFAULT_MIDDLE_CLICK_ACTION, "choices": CLICK_ACTION_CHOICES},
