@@ -13,9 +13,11 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QSplitter
+from PyQt6.QtWidgets import QWidget, QHBoxLayout, QPushButton, QVBoxLayout, QSplitter
 
 from netspeedtray import constants
+from netspeedtray.utils import styles as su
+from netspeedtray.utils.helpers import tr
 from netspeedtray.views.monitor.network.header import NetworkHeader
 from netspeedtray.views.monitor.network.app_list import AppBarList
 from netspeedtray.views.monitor.network.app_feed import AppActivityFeed
@@ -33,6 +35,7 @@ class NetworkTab(QWidget):
         self._main_widget = main_widget
         self._config = config
         self._i18n = i18n
+        self._transfer_dialog = None
 
         # The header band owns the top of the tab (origin + fixed height shared with the other tabs);
         # all body content lives under it with the common side inset. Keeping the band flush at the top
@@ -60,6 +63,16 @@ class NetworkTab(QWidget):
         body = QVBoxLayout()
         body.setContentsMargins(_m, 4, _m, _m)
         body.setSpacing(8)
+
+        actions = QHBoxLayout()
+        actions.addStretch()
+        measure = QPushButton(tr(i18n, "TRANSFER_MEASURE_TITLE", "Measure transfer"))
+        measure.setObjectName("measureTransferButton")
+        measure.setStyleSheet(su.button_style())
+        measure.setCursor(Qt.CursorShape.PointingHandCursor)
+        measure.clicked.connect(self._open_transfer_measurement)
+        actions.addWidget(measure)
+        body.addLayout(actions)
 
         # Graph (top) + per-app list (bottom), user-resizable.
         splitter = QSplitter(Qt.Orientation.Vertical)
@@ -122,6 +135,23 @@ class NetworkTab(QWidget):
         from netspeedtray.views.monitor.connection_check import open_connection_check
         open_connection_check(self._main_widget, self._config, self._i18n, parent=self.window())
 
+    def _open_transfer_measurement(self) -> None:
+        from netspeedtray.views.monitor.network.transfer import TransferDialog
+
+        controller = getattr(self._main_widget, "controller", None)
+        if controller is None:
+            return
+        if self._transfer_dialog is None:
+            self._transfer_dialog = TransferDialog(controller, self._host.interface_filter,
+                                                   self._config, self._i18n, parent=self.window())
+            self._transfer_dialog.finished.connect(self._on_transfer_closed)
+        self._transfer_dialog.show()
+        self._transfer_dialog.raise_()
+        self._transfer_dialog.activateWindow()
+
+    def _on_transfer_closed(self) -> None:
+        self._transfer_dialog = None
+
     def _on_totals(self, up_bytes: float, down_bytes: float, period_key: str,
                    reconstructed: bool = False) -> None:
         # Update the numbers (+ the window label) only. The pills are the period's source of truth -
@@ -171,6 +201,8 @@ class NetworkTab(QWidget):
         # The GraphHost is owned + torn down by the MonitorWindow; here we stop our loops, fully
         # tear down the per-app feed thread, and drop cross-object signals so a late emit can't poke
         # a deleted header and a stray pill click can't reach a closing host.
+        if self._transfer_dialog is not None:
+            self._transfer_dialog.close()
         try:
             self._host.network_totals_ready.disconnect(self._on_totals)
         except Exception:
