@@ -140,7 +140,9 @@ def test_many_hardware_runs_share_one_line_and_lone_samples_keep_markers(rendere
     values = line.get_ydata()
     plotted_steps = np.diff(line.get_xdata())
     assert np.nanmax(plotted_steps) <= 3 / 24
-    assert np.count_nonzero(np.isfinite(values)) < len(stamps) / 2
+    # Every recording run keeps a drawn point, even runs narrower than a thinning bucket.
+    run_starts = measured_xy(line)[0][[run.start for run in renderer._gap_segments(stamps)]]
+    assert np.isin(run_starts, line.get_xdata()).all()
     assert line.get_marker() == "o"
     assert line.get_markevery()[-1] == len(values) - 1
     assert len(measured_xy(line)[0]) == len(stamps)

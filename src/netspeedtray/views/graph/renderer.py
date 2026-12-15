@@ -690,26 +690,24 @@ class GraphRenderer(QObject):
 
     @staticmethod
     def _hardware_plot_indices(ts, values, segments) -> np.ndarray:
-        """Keep extrema across the whole window and the endpoints of runs wider than a bucket.
+        """Keep each run's endpoints plus its min and max in every time bucket it crosses.
 
-        The budget applies across gaps. Short runs in the same time bucket share its two
-        extrema, while separate runs still have a break in the plotted line.
+        Thinning per (bucket x run) keeps every recording run on the chart: a bucket-wide
+        min/max would drop runs narrower than a bucket, and line their lows up into a false
+        baseline on fragmented history. About 2 x (buckets + runs) points, still one line.
         """
         buckets = constants.graph.MAX_DATA_POINTS // 2
         edges = np.linspace(ts[0], ts[-1], buckets + 1)
-        starts = np.searchsorted(ts, edges)
-        starts[-1] = len(ts)
-        kept = {0, len(ts) - 1}
-        for a, b in zip(starts, starts[1:]):
-            if a < b:
-                part = values[a:b]
-                lo, hi = int(part.argmin()), int(part.argmax())
-                kept.update((a + lo, b - 1 if lo == hi else a + hi))
-        width = (edges[-1] - edges[0]) / buckets
+        kept = set()
         for segment in segments:
-            a, b = segment.start, segment.stop - 1
-            if ts[b] - ts[a] >= width:
-                kept.update((a, b))
+            a0, b0 = segment.start, segment.stop
+            cuts = np.searchsorted(ts[a0:b0], edges[1:-1]) + a0
+            bounds = np.unique(np.concatenate(([a0], cuts, [b0])))
+            kept.update((a0, b0 - 1))
+            for a, b in zip(bounds, bounds[1:]):
+                if a < b:
+                    part = values[a:b]
+                    kept.update((a + int(part.argmin()), a + int(part.argmax())))
         return np.asarray(sorted(kept))
 
     @staticmethod

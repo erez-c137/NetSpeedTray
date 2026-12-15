@@ -118,7 +118,8 @@ def test_dense_hardware_trace_keeps_extremes_and_full_hover_samples(renderer):
     line, = ax.get_lines()
     xs, ys = line.get_xdata(), line.get_ydata()
     gap, = np.flatnonzero(np.isnan(ys))
-    assert len(xs) - 1 <= constants.graph.MAX_DATA_POINTS + 4
+    # Two points per (bucket x run) piece, plus each of the two runs' endpoints.
+    assert len(xs) - 1 <= constants.graph.MAX_DATA_POINTS + 4 * 2
     measured_x, measured_y = measured_xy(line)
     np.testing.assert_array_equal(measured_y, values)
     for part, start, end in ((slice(0, gap), 0, split), (slice(gap + 1, None), split, count)):
