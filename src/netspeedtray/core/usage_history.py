@@ -26,6 +26,8 @@ KIND_HOUR, KIND_DAY, KIND_MONTH, KIND_PERIOD, KIND_YEAR = "hour", "day", "month"
 #: Fixed English machine headers (as utils/stats_exporter.py): a spreadsheet formula or a script keeps
 #: working whatever the UI language. Bytes, so the rows sum exactly - never Mbps or GB.
 CSV_FIELDS = ("date", "download_bytes", "upload_bytes", "total_bytes", "estimated")
+#: The hours of one day: the first column is a local date-time, so it is named for what it is.
+CSV_HOUR_FIELDS = ("hour_start",) + CSV_FIELDS[1:]
 
 
 @dataclass(frozen=True)
@@ -43,8 +45,10 @@ class UsageRow:
 
     @property
     def key(self) -> str:
-        """The CSV ``date`` column: ``YYYY-MM-DD`` (day), ``YYYY-MM`` (month), ``YYYY`` (year), and
-        an ISO 8601 interval ``YYYY-MM-DD/YYYY-MM-DD`` for a billing period."""
+        """The CSV's first column: ``YYYY-MM-DD`` (day), ``YYYY-MM`` (month), ``YYYY`` (year), and
+        an ISO 8601 interval ``YYYY-MM-DD/YYYY-MM-DD`` for a billing period - all under ``date``; for
+        an hour, its local start with the UTC offset (``YYYY-MM-DDTHH:MM:SS+HH:MM``) under
+        ``hour_start``."""
         if self.kind == KIND_HOUR:
             # The offset distinguishes the two occurrences of a repeated local hour.
             return self.start.isoformat()
@@ -161,10 +165,11 @@ def clamp_current_period(rows: List[UsageRow], days: Sequence[UsageRow], today: 
 
 def write_csv(path, rows: Sequence[UsageRow]) -> None:
     """``date,download_bytes,upload_bytes,total_bytes,estimated`` - whole bytes, oldest first, UTF-8,
-    ``estimated`` as ``true`` / ``false``."""
+    ``estimated`` as ``true`` / ``false``. Hour rows: ``hour_start`` in place of ``date``."""
+    hours = any(r.kind == KIND_HOUR for r in rows)
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(CSV_FIELDS)
+        w.writerow(CSV_HOUR_FIELDS if hours else CSV_FIELDS)
         for r in sorted(rows, key=lambda x: x.start):
             down, up = int(round(r.down_bytes)), int(round(r.up_bytes))
             w.writerow((r.key, down, up, down + up, "true" if r.estimated else "false"))

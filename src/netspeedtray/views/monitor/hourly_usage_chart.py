@@ -3,6 +3,7 @@ from PyQt6.QtCore import QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter
 from PyQt6.QtWidgets import QWidget
 
+from netspeedtray.constants.graph import graph as G
 from netspeedtray.constants.styles import styles as tokens
 from netspeedtray.utils import styles as su
 
@@ -16,7 +17,7 @@ class HourlyUsageChart(QWidget):
         self._hours = []
         self._selected = None
         self._maximum = 1
-        self.setMinimumHeight(112)
+        self.setMinimumHeight(G.HOURLY_CHART_MIN_HEIGHT)
         self.setFont(su.font(tokens.TYPE_CAPTION))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -33,7 +34,8 @@ class HourlyUsageChart(QWidget):
             self.update()
 
     def _plot(self) -> QRectF:
-        return QRectF(self.rect()).adjusted(8, 6, -8, -22)
+        left, top, right, bottom = G.HOURLY_CHART_MARGINS
+        return QRectF(self.rect()).adjusted(left, top, -right, -bottom)
 
     def paintEvent(self, event) -> None:
         if not self._hours:
@@ -51,12 +53,17 @@ class HourlyUsageChart(QWidget):
             if timestamp == self._selected:
                 painter.fillRect(QRectF(x, plot.top(), step, plot.height()), stroke)
             if volume is not None:
-                height = max(2.0, (plot.height() - 2) * volume / self._maximum)
-                bar = QRectF(x + 2, plot.bottom() - height, max(1, step - 4), height)
+                height = max(G.HOURLY_CHART_MIN_BAR_HEIGHT,
+                             (plot.height() - G.HOURLY_CHART_TOP_HEADROOM) * volume / self._maximum)
+                gap = G.HOURLY_CHART_BAR_GAP
+                bar = QRectF(x + gap, plot.bottom() - height, max(G.HOURLY_CHART_MIN_BAR_WIDTH, step - 2 * gap),
+                             height)
                 painter.fillRect(bar, accent)
             # Show clock labels at intervals so a 25-hour day still fits a narrow sheet.
-            if index % 6 == 0 and index + 2 < len(self._hours):
-                label_rect = QRectF(x, plot.bottom() + 4, min(6 * step, plot.right() - x), 18)
+            every = G.HOURLY_CHART_LABEL_EVERY
+            if index % every == 0 and index + G.HOURLY_CHART_LABEL_TAIL_SLOTS < len(self._hours):
+                label_rect = QRectF(x, plot.bottom() + G.HOURLY_CHART_LABEL_GAP,
+                                    min(every * step, plot.right() - x), G.HOURLY_CHART_LABEL_HEIGHT)
                 painter.setPen(QColor(self._colors["text_secondary"]))
                 painter.drawText(label_rect, Qt.AlignmentFlag.AlignLeft, label)
         painter.end()

@@ -276,8 +276,10 @@ class HistoryReader(ABC):
         window. None when this backend cannot answer (v7: the table waits for the upgrade)."""
         return None
 
-    def hourly_volume(self, day: date, scope: Optional["MeteredScope"]) -> Optional[List[HourVolume]]:
-        """Recorded usage for one local day. None when this backend cannot answer."""
+    def hourly_volume(self, day: date, scope: Optional["MeteredScope"],
+                      end_time: Optional[datetime] = None) -> Optional[List[HourVolume]]:
+        """Recorded usage for one local day, up to ``end_time`` (default: now). None when this
+        backend cannot answer."""
         return None
 
     def interface_names(self) -> Optional[List[str]]:
@@ -1827,9 +1829,15 @@ class V8HistoryReader(_ReaderBase):
 
     def daily_volume(self, start_time: Optional[datetime], end_time: datetime,
                      scope: Optional[MeteredScope]) -> Optional[List[DayVolume]]:
-        """Group the same rows as metered_volume by local day, in a single snapshot."""
+        """``_volume_run``'s three per-tier queries (``_grouped_volume_queries``: same watermark bounds,
+        same ``_tier_bytes``, same scope filter) grouped by LOCAL day number (``_local_bin_sql``:
+        DST-correct, one 'localtime' per row) and merged across tiers in Python. A row lands wholly in
+        the day its own ``ts`` falls in, exactly as ``metered_volume`` over that day's window counts it,
+        so a day's figure here IS that call's; an hour bucket straddling local midnight (a +5:30 zone)
+        is never split or doubled. One read transaction (``_snapshot_call``), so a roll-up committing
+        mid-read cannot move a slice between tiers under it. None on a failed read."""
         if scope is not None and scope.names is not None and not scope.names:
-            return []
+            return []                                    # nothing selected / no eligible adapter
         st = int(start_time.timestamp()) if start_time else 0
         et = int(end_time.timestamp())
 
@@ -1848,13 +1856,17 @@ class V8HistoryReader(_ReaderBase):
 
         return self._snapshot_call(run, lambda: None)
 
-    def hourly_volume(self, day: date, scope: Optional[MeteredScope]) -> Optional[List[HourVolume]]:
+    def hourly_volume(self, day: date, scope: Optional[MeteredScope],
+                      end_time: Optional[datetime] = None) -> Optional[List[HourVolume]]:
         """Group recorded bytes into elapsed hours from local midnight. On DST days this preserves
         both occurrences of a repeated time and skips nonexistent times. Assign each stored row
         by its timestamp (like daily_volume), even for hour rollups that straddle a boundary.
+        ``end_time``: the end the day rows were read up to, so today's hours add up to today's row
+        (default: now).
         """
         start_ts, end_ts = local_day_bounds(day)
-        end_ts = min(end_ts - 1, self._now_ts())
+        limit = int(end_time.timestamp()) if end_time is not None else self._now_ts()
+        end_ts = min(end_ts - 1, limit)
         if end_ts < start_ts or (scope is not None and scope.names is not None and not scope.names):
             return []
 

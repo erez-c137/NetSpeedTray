@@ -1289,15 +1289,17 @@ class WidgetState(QObject):
         scope = WidgetState.metered_scope(self.config, names)
         return self.history_reader.daily_volume(start_time, end_time or datetime.now(), scope)
 
-    def get_metered_hourly_volume(self, day: date) -> Optional[List[HourVolume]]:
-        """The selected day's recorded traffic, using the same adapter scope as the day table."""
+    def get_metered_hourly_volume(self, day: date,
+                                  end_time: Optional[datetime] = None) -> Optional[List[HourVolume]]:
+        """The selected day's recorded traffic, using the same adapter scope as the day table, up to
+        ``end_time`` - the day table's own read end, so today's hours add up to today's row."""
         if not getattr(self, "db_worker", None):
             return None
         try:
             names = self.history_reader.interface_names()
         except Exception:
             names = None
-        return self.history_reader.hourly_volume(day, WidgetState.metered_scope(self.config, names))
+        return self.history_reader.hourly_volume(day, WidgetState.metered_scope(self.config, names), end_time)
 
     def get_aggregated_speed_history(self) -> List[AggregatedSpeedData]:
         """

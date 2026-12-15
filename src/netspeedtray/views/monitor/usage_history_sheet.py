@@ -27,6 +27,7 @@ from collections import Counter
 import logging
 import os
 from datetime import date, datetime, timezone
+from functools import partial
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PyQt6 import sip
@@ -50,12 +51,12 @@ _ESTIMATED_MARK = "~"
 _PENDING_UPGRADE = "pending_upgrade"     # loader result: a 2.1 file waiting for its upgrade
 
 
-def _load(ws):
-    """The reader-thread read: day volumes, None (unreadable) or _PENDING_UPGRADE."""
+def _load(ws, end_time: datetime):
+    """The reader-thread read: day volumes up to ``end_time``, None (unreadable) or _PENDING_UPGRADE."""
     available = getattr(ws, "usage_history_available", None)
     if available is not None and not available():
         return _PENDING_UPGRADE
-    return ws.get_metered_daily_volume(None, datetime.now())
+    return ws.get_metered_daily_volume(None, end_time)
 
 
 class _Loader(QObject):
@@ -117,6 +118,7 @@ class UsageHistorySheet(QDialog):
         self._locale = QLocale(str(getattr(i18n, "language", "en_US") or "en_US"))
         self._reset_day = U.billing_reset_day(config)
         self._days: Optional[List[U.UsageRow]] = None     # None until loaded (or unreadable)
+        self._days_end: Optional[datetime] = None         # the end the day rows were read up to
         self._view = VIEW_DAYS
         self._hour_day: Optional[date] = None
         self._hours: List[U.UsageRow] = []
@@ -170,8 +172,9 @@ class UsageHistorySheet(QDialog):
 
         self._table = self._build_table(c)
         self._table.setVisible(False)
-        self._table.cellClicked.connect(self._open_hourly)
+        # Double-click or Enter opens a day's hours (a single click only selects it), as does the button.
         self._table.cellActivated.connect(self._open_hourly)
+        self._table.itemSelectionChanged.connect(self._update_hours_btn)
         root.addWidget(self._table, 1)
 
         self._chart = HourlyUsageChart(c, self)
@@ -198,7 +201,7 @@ class UsageHistorySheet(QDialog):
             "With a data cap set, today and the current period never show more than the data-cap count."))
         self._hour_cap_note = self._caption(c)
         self._hour_cap_note.setText(self._tr(
-            "USAGE_HISTORY_HOUR_CAP_NOTE", "Hourly figures show recorded traffic before the data-cap adjustment."))
+            "USAGE_HISTORY_HOUR_CAP_NOTE", "Hours show all recorded traffic. Your data-cap count can differ."))
         for w in (self._period_note, self._estimated_note, self._footnote, self._cap_note, self._hour_cap_note):
             w.setVisible(False)
             root.addWidget(w)
@@ -206,8 +209,8 @@ class UsageHistorySheet(QDialog):
         foot = QHBoxLayout()
         self._hours_btn = QPushButton(self._tr("USAGE_HISTORY_HOURLY", "Usage by hour"))
         self._hours_btn.setStyleSheet(su.button_style())
-        self._hours_btn.setEnabled(False)
-        self._hours_btn.clicked.connect(lambda: self._open_hourly(max(0, self._table.currentRow()), 0))
+        self._hours_btn.setEnabled(False)               # until a day is selected
+        self._hours_btn.clicked.connect(self._open_selected_day)
         foot.addWidget(self._hours_btn)
         foot.addStretch(1)
         self._export_btn = QPushButton(self._tr("USAGE_HISTORY_EXPORT", "Export CSV…"))
@@ -289,9 +292,14 @@ class UsageHistorySheet(QDialog):
         self._load_seq += 1
         self._reading_day = day
         self._thread_ident = None
-        ws = self._ws
+        if day is None:
+            # A day's hours are later read up to this same end, so today's hours add up to today's row.
+            self._days_end = datetime.now()
+            fn = partial(_load, self._ws, self._days_end)
+        else:
+            fn = partial(self._ws.get_metered_hourly_volume, day, self._days_end)
         self._thread = QThread()
-        self._loader = _Loader(lambda: _load(ws) if day is None else ws.get_metered_hourly_volume(day))
+        self._loader = _Loader(fn)
         self._loader.moveToThread(self._thread)
         self._loader.loaded.connect(self._on_loaded)
         self._load_requested.connect(self._loader.run)
@@ -370,11 +378,12 @@ class UsageHistorySheet(QDialog):
         self._status.setVisible(empty)
         self._table.setVisible(not empty)
         self._export_btn.setEnabled(not empty)
-        self._hours_btn.setEnabled(not empty and self._view == VIEW_DAYS)
         self._footnote.setVisible(True)
         self._cap_note.setVisible(bool(self._ceiling))
         t = self._table
+        t.clearSelection()                              # a row picked in another view is not a day
         self._fill_table(t, rows, self.row_label)
+        self._update_hours_btn()
         self._estimated_note.setVisible(any(r.estimated for r in rows))
         show_period = self._view == VIEW_MONTHS and bool(self._reset_day)
         if show_period:
@@ -408,6 +417,16 @@ class UsageHistorySheet(QDialog):
         t.resizeRowsToContents()
 
     # ------------------------------------------------------------------ hourly drill-down
+    def _update_hours_btn(self) -> None:
+        """The "Usage by hour" button opens the selected day: enabled only on Days with a day selected."""
+        self._hours_btn.setEnabled(self._view == VIEW_DAYS
+                                   and bool(self._table.selectionModel().selectedRows()))
+
+    def _open_selected_day(self) -> None:
+        selected = self._table.selectionModel().selectedRows()
+        if selected:
+            self._open_hourly(selected[0].row(), 0)
+
     def _open_hourly(self, row: int, _column: int) -> None:
         if self._view != VIEW_DAYS or self._hour_day is not None:
             return
@@ -418,7 +437,7 @@ class UsageHistorySheet(QDialog):
         self._hours = []
         self._table.hide()
         self._seg.hide()
-        self._hour_date.setText(self._short_date(self._hour_day))
+        self._hour_date.setText(self._day_label(self._hour_day))
         self._hour_date.show()
         self._back_btn.show()
         self._back_btn.setFocus()
@@ -446,6 +465,7 @@ class UsageHistorySheet(QDialog):
         self._estimated_note.setVisible(any(r.estimated for r in self._days or ()))
         self._cap_note.setVisible(bool(self._ceiling))
         self._hours_btn.show()
+        self._update_hours_btn()
         self._export_btn.setEnabled(True)
 
     def _render_hours(self, hours) -> None:
@@ -466,8 +486,15 @@ class UsageHistorySheet(QDialog):
         clocks = {stamp: self._locale.toString(QTime(dt.hour, dt.minute), QLocale.FormatType.ShortFormat)
                   for stamp, dt in starts.items()}
         duplicates = Counter(clocks.values())
-        labels = {stamp: f"{clock} ({starts[stamp]:%z})" if duplicates[clock] > 1 else clock
-                  for stamp, clock in clocks.items()}
+        rtl = getattr(self._i18n, "is_rtl", False)
+        labels = {}
+        for stamp, clock in clocks.items():
+            if duplicates[clock] > 1:
+                # The offset tells the two occurrences of a repeated hour apart. RTL (he_IL): one
+                # left-to-right unit (LRE ... PDF, as _size), or it shows as "(0400-) 1:00".
+                clock = f"{clock} ({starts[stamp]:%z})"
+                clock = f"\u202a{clock}\u202c" if rtl else clock
+            labels[stamp] = clock
         volumes = {int(row.start.timestamp()): row.total_bytes for row in self._hours}
         self._chart.set_hours([(stamp, clocks[stamp], volumes.get(stamp)) for stamp in stamps])
         self._fill_table(self._hour_table, self._hours, lambda row: labels[int(row.start.timestamp())])
@@ -508,11 +535,15 @@ class UsageHistorySheet(QDialog):
             fmt = fmt.replace("yy", "yyyy")
         return self._locale.toString(QDate(d.year, d.month, d.day), fmt)
 
+    def _day_label(self, d: date) -> str:
+        """The short weekday and the short date, as a day row and the hourly view's header show it."""
+        qd = QDate(d.year, d.month, d.day)
+        dow = self._locale.dayName(qd.dayOfWeek(), QLocale.FormatType.ShortFormat)
+        return f"{dow} {self._short_date(d)}"
+
     def row_label(self, r: U.UsageRow) -> str:
         if r.kind == U.KIND_DAY:
-            qd = QDate(r.start.year, r.start.month, r.start.day)
-            dow = self._locale.dayName(qd.dayOfWeek(), QLocale.FormatType.ShortFormat)
-            return f"{dow} {self._short_date(r.start)}"
+            return self._day_label(r.start)
         if r.kind == U.KIND_MONTH:
             month = self._locale.standaloneMonthName(r.start.month, QLocale.FormatType.LongFormat)
             tmpl = self._tr("USAGE_HISTORY_MONTH_FORMAT", "{month} {year}")
@@ -583,6 +614,14 @@ class UsageHistorySheet(QDialog):
         self._closed = True
         self._load_seq += 1
         self._stop_loader(interrupt_first=True)
+
+    def keyPressEvent(self, event) -> None:  # Qt override
+        # Esc in a day's hours goes back to the days; on the days it closes the sheet (QDialog's own).
+        if event.key() == Qt.Key.Key_Escape and self._hour_day is not None:
+            self._back_to_days()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def done(self, r: int) -> None:  # Qt override
         self._close_loader()

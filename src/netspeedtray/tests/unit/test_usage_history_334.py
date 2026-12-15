@@ -28,7 +28,7 @@ import pytest
 from netspeedtray.core import usage_history as U
 from netspeedtray.core.db import history_backup as B
 from netspeedtray.core.db import schema_v8 as S8
-from netspeedtray.core.db.history_reader import DayVolume, MeteredScope, V7HistoryReader
+from netspeedtray.core.db.history_reader import DayVolume, MeteredScope, V7HistoryReader, local_day_bounds
 from netspeedtray.tests.unit import v8_twin_fixture as F
 
 NOW = F.fixed_now()
@@ -82,6 +82,23 @@ def test_hour_buckets_preserve_daily_totals_across_tiers_and_scopes(twin, scope)
         assert sum(hour.down_bytes for hour in hours) == pytest.approx(day.down_bytes)
         assert any(hour.reconstructed for hour in hours) == day.reconstructed
         assert all(datetime.fromtimestamp(hour.start_ts).date() == day.day for hour in hours)
+
+
+def test_hours_stop_where_the_day_rows_stopped(twin):
+    """The sheet reads the day rows once and a day's hours later: read up to the day rows' end, the
+    hours still add up to that day's row when more rows were recorded after it."""
+    _h, reader = twin
+    now_ts = int(NOW.timestamp())
+    day = (NOW - timedelta(hours=10)).date()
+    start, stop = local_day_bounds(day)
+    # Mid-way through the part of that day inside the 20 h of raw rows: rows on both sides of it.
+    lo, hi = max(start, now_ts - 20 * 3600), min(stop, now_ts)
+    end = datetime.fromtimestamp((lo + hi) // 2)
+    row = [d for d in reader.daily_volume(None, end, None) if d.day == day][0]
+    hours = reader.hourly_volume(day, None, end)
+    assert sum(h.up_bytes for h in hours) == pytest.approx(row.up_bytes)
+    assert sum(h.down_bytes for h in hours) == pytest.approx(row.down_bytes)
+    assert sum(h.down_bytes for h in reader.hourly_volume(day, None)) > row.down_bytes   # rows after it
 
 
 def test_days_sum_to_the_window_and_strays_count_nowhere(twin):
