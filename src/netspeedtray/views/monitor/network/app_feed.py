@@ -82,9 +82,10 @@ class AppActivityFeed(QObject):
         if thread is None:
             return
         if worker is not None:
-            try:
-                worker.data_ready.disconnect(self.payload_ready)
-                self._request_sample.disconnect(worker.sample)
-            except (TypeError, RuntimeError):
-                pass
-        retire_qt_thread(thread, worker)
+            for signal, slot in ((worker.data_ready, self.payload_ready),
+                                 (self._request_sample, worker.sample)):
+                try:
+                    signal.disconnect(slot)
+                except (TypeError, RuntimeError):
+                    pass
+        retire_qt_thread(thread, worker, "app feed")

@@ -49,7 +49,7 @@ def outlived(thread, what: str) -> bool:
     return True
 
 
-def retire_qt_thread(thread, worker) -> None:
+def retire_qt_thread(thread, worker, what: str) -> None:
     """Stop a window's read-only worker without waiting on the GUI thread.
 
     The caller has stopped scheduling work and connected finished to worker.deleteLater.
@@ -67,6 +67,7 @@ def retire_qt_thread(thread, worker) -> None:
     thread.destroyed.connect(forget_thread)
     thread.finished.connect(thread.deleteLater)
     if _is_running(thread):
+        logger.debug("%s thread still running at close; releasing without blocking", what)
         thread.quit()
     else:
         thread.deleteLater()

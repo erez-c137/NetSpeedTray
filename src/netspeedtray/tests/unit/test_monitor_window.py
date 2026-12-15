@@ -81,7 +81,8 @@ def test_monitor_forces_hardware_collection_while_open(q_app):
 
 
 @pytest.mark.parametrize("kind", ["hardware", "network"])
-def test_closing_process_feed_leaves_an_inflight_poll_to_finish(kind, qtbot, monkeypatch, mocker):
+def test_closing_process_feed_leaves_an_inflight_poll_to_finish(kind, qtbot, monkeypatch, mocker,
+                                                                caplog):
     from PyQt6 import sip
     from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
 
@@ -122,7 +123,9 @@ def test_closing_process_feed_leaves_an_inflight_poll_to_finish(kind, qtbot, mon
     wait = mocker.spy(thread, "wait")
     try:
         qtbot.waitUntil(entered.is_set)
-        feed.teardown()
+        with caplog.at_level("DEBUG", logger="NetSpeedTray.ThreadReaper"):
+            feed.teardown()
+        assert "still running at close; releasing without blocking" in caplog.text
         wait.assert_not_called()
         assert feed._thread is None and thread.isRunning()
         assert thread_reaper.any_running()
