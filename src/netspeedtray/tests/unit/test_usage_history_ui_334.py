@@ -3,18 +3,25 @@
 WidgetState wiring (same adapters as the card's Today), and Settings > Advanced > Back up history.
 """
 import csv
+import json
+import os
 import sqlite3
+import subprocess
+import sys
+import textwrap
+import threading
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
 from netspeedtray.constants.i18n import I18nStrings
 from netspeedtray.core.db import schema_v8 as S8
-from netspeedtray.core.db.history_reader import DayVolume, V8HistoryReader
+from netspeedtray.core.db.history_reader import DayVolume, HourVolume, V8HistoryReader, local_day_bounds
 from netspeedtray.core.widget_state import WidgetState
 from netspeedtray.views.monitor.usage_history_sheet import (
     UsageHistorySheet, VIEW_DAYS, VIEW_MONTHS, VIEW_YEARS)
@@ -137,6 +144,148 @@ def test_export_writes_the_shown_view_in_bytes(qt_owned, tmp_path, monkeypatch):
     assert {r[4] for r in rows[1:]} <= {"true", "false"}
 
 
+def test_open_day_click_bar_and_export_the_same_hourly_rows(qt_owned, qtbot, tmp_path, monkeypatch):
+    sheet, ws = _sheet(qt_owned)
+    queries = []
+    start, _ = local_day_bounds(TODAY)
+
+    def read(day, end_time=None):
+        queries.append((day, end_time, threading.get_ident()))
+        return [HourVolume(start, 500, 1500, False), HourVolume(start + 7200, 100, 900, True)]
+
+    ws.get_metered_hourly_volume = read
+    sheet.show()
+    qtbot.waitUntil(sheet.is_loaded)
+    assert not sheet._hours_btn.isEnabled()                     # nothing selected: nothing to open
+    day = sheet._table.visualItemRect(sheet._table.item(0, 0)).center()
+    qtbot.mouseClick(sheet._table.viewport(), Qt.MouseButton.LeftButton, pos=day)
+    assert sheet._table.isVisible() and sheet._hours_btn.isEnabled() and not queries   # a click selects
+    qtbot.mouseDClick(sheet._table.viewport(), Qt.MouseButton.LeftButton, pos=day)
+    qtbot.waitUntil(lambda: sheet._hour_table.isVisible())
+    # Read up to the day rows' own end, so today's hours add up to today's row.
+    assert [(d, end) for d, end, _ in queries] == [(TODAY, sheet._days_end)]
+    assert queries[0][2] != threading.get_ident()
+    assert sheet._hour_date.text() == sheet._table.item(0, 0).text()    # weekday and date, as the row
+    assert sheet._hour_table.rowCount() == 2
+    assert sheet._chart._hours[1][2] is None
+    assert sheet._chart._hours[2][2] == 1000
+    assert sheet._hour_table.item(1, 3).text().startswith("~")
+
+    plot = sheet._chart._plot()
+    bar = QPoint(round(plot.left() + 2.5 * plot.width() / len(sheet._chart._hours)), round(plot.center().y()))
+    qtbot.mouseClick(sheet._chart, Qt.MouseButton.LeftButton, pos=bar)
+    assert sheet._hour_table.currentRow() == 1
+    assert sheet._chart._selected == start + 7200
+
+    out = tmp_path / "hours.csv"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(out), ""))
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: 0)
+    sheet._export_btn.click()
+    with out.open(encoding="utf-8") as f:
+        rows = list(csv.reader(f))
+    assert rows[0] == ["hour_start", "download_bytes", "upload_bytes", "total_bytes", "estimated"]
+    assert datetime.fromisoformat(rows[1][0]).timestamp() == start
+    assert rows[1][1:] == ["1500", "500", "2000", "false"]
+    assert rows[2][1:] == ["900", "100", "1000", "true"]
+    # Esc goes back to the days (the sheet stays open), with the opened day still selected.
+    qtbot.keyClick(sheet._hour_table, Qt.Key.Key_Escape)
+    assert sheet.isVisible() and sheet._table.isVisible() and sheet._hour_table.isHidden()
+    assert sheet._table.rowCount() == 60 and sheet._hours_btn.isEnabled()
+    qtbot.keyClick(sheet._table, Qt.Key.Key_Escape)             # on the days, Esc closes it
+    assert not sheet.isVisible()
+
+
+def test_switching_days_drops_an_older_hourly_read(qt_owned, qtbot):
+    sheet, ws = _sheet(qt_owned)
+    entered, release = threading.Event(), threading.Event()
+    yesterday = TODAY - timedelta(days=1)
+
+    def read(day, end_time=None):
+        if day == TODAY:
+            entered.set()
+            release.wait(5)
+        start, _ = local_day_bounds(day)
+        return [HourVolume(start, 0, 100, False)]
+
+    ws.get_metered_hourly_volume = read
+    qtbot.waitUntil(sheet.is_loaded)
+    try:
+        sheet._table.cellActivated.emit(0, 0)
+        qtbot.waitUntil(entered.is_set)
+        sheet._back_btn.click()
+        sheet._table.cellActivated.emit(1, 0)
+        assert sheet._hour_day == yesterday
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: bool(sheet._hours))
+    assert sheet._hours[0].start.date() == yesterday
+
+
+def test_usage_by_hour_opens_the_selected_day_and_only_on_days(qt_owned, qtbot):
+    sheet, ws = _sheet(qt_owned)
+    opened = []
+    ws.get_metered_hourly_volume = lambda day, end_time=None: opened.append(day) or []
+    qtbot.waitUntil(sheet.is_loaded)
+    assert not sheet._hours_btn.isEnabled()
+    sheet._table.selectRow(2)
+    assert sheet._hours_btn.isEnabled()
+    sheet._on_view_changed(VIEW_MONTHS)
+    assert not sheet._hours_btn.isEnabled()                     # a month is not a day
+    sheet._on_view_changed(VIEW_DAYS)
+    assert not sheet._hours_btn.isEnabled()                     # nor is a row picked on Months
+    sheet._table.selectRow(2)
+    sheet._hours_btn.click()
+    qtbot.waitUntil(lambda: bool(opened))
+    assert opened == [TODAY - timedelta(days=2)]
+
+
+# A 25-hour day (fall back) in a subprocess with TZ set, as test_usage_history_334's DST test: the
+# repeated hour's two rows carry their UTC offsets, as one left-to-right unit in an RTL language.
+_REPEATED_HOUR_PROBE = textwrap.dedent(r"""
+    import json, os, sys
+    from datetime import date
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    sys.path.insert(0, sys.argv[1])
+    from PyQt6.QtWidgets import QApplication
+    app = QApplication([])
+    from netspeedtray.constants.i18n import I18nStrings
+    from netspeedtray.core.db.history_reader import HourVolume, local_day_bounds
+
+    class WS:
+        def get_metered_daily_volume(self, start, end):
+            return []
+
+    from netspeedtray.views.monitor.usage_history_sheet import UsageHistorySheet
+    out = {}
+    for lang in ("en_US", "he_IL"):
+        sheet = UsageHistorySheet(WS(), {}, I18nStrings(lang))
+        while not sheet.is_loaded():
+            app.processEvents()
+        sheet._hour_day = date(2026, 11, 1)
+        start, end = local_day_bounds(sheet._hour_day)
+        sheet._render_hours([HourVolume(t, 0, 1, False) for t in range(start, end, 3600)])
+        out[lang] = [sheet._hour_table.item(r, 0).text() for r in range(sheet._hour_table.rowCount())]
+    print(json.dumps(out))
+    sys.stdout.flush()
+    os._exit(0)
+""")
+
+
+def test_repeated_hour_labels_carry_their_offset_left_to_right(tmp_path):
+    probe = tmp_path / "probe.py"
+    probe.write_text(_REPEATED_HOUR_PROBE, encoding="utf-8")
+    out = subprocess.run([sys.executable, str(probe), str(Path(__file__).resolve().parents[3])],
+                         env=dict(os.environ, TZ="EST5EDT"), capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr[-2000:]
+    labels = json.loads(out.stdout)
+    assert len(labels["en_US"]) == len(labels["he_IL"]) == 25
+    assert [t[-7:] for t in labels["en_US"] if "(" in t] == ["(-0400)", "(-0500)"]
+    repeated = [t for t in labels["he_IL"] if "(" in t]
+    assert [t[-8:] for t in repeated] == ["(-0400)\u202c", "(-0500)\u202c"]
+    assert all(t.startswith("\u202a") for t in repeated)
+    assert not any("\u202a" in t for t in labels["en_US"] + [t for t in labels["he_IL"] if "(" not in t])
+
+
 @pytest.mark.parametrize("lang", ["de_DE", "he_IL", "ja_JP", "hu_HU"])
 def test_localized_labels(qt_owned, lang):
     s, _ws = _sheet(qt_owned, lang=lang)
@@ -187,6 +336,35 @@ def test_widget_state_daily_volume_uses_the_cards_scope(tmp_path):
         today = [d for d in days if d.day == now_dt.date()][0]
         assert (today.up_bytes, today.down_bytes) == (card.up_bytes, card.down_bytes), mode
     assert WidgetState.get_metered_daily_volume(SimpleNamespace(db_worker=None), None, None) is None
+
+
+def test_widget_state_hourly_volume_uses_the_cards_scope(tmp_path):
+    """Through WidgetState: a day's hours count the adapters the card meters, per interface mode (the
+    two adapters move different amounts, so a wrong scope shows in the sum)."""
+    from netspeedtray.core.db import writer_v8 as W
+    p = tmp_path / "h.db"
+    c = sqlite3.connect(p)
+    S8.create_v8_schema(c)
+    c.execute("INSERT INTO metadata (key, value) VALUES ('db_version', '8')")
+    c.commit()
+    now = int(datetime(2026, 10, 23, 12, 0, 0).timestamp())     # fixed midday, as the test above
+    w = W.WriterV8(c, version="t", poll_ms=1000, is_physical=lambda n: n == "Ethernet")
+    for i in range(0, 3 * 3600, 60):
+        w.add_net_sample(W.NetSample(ts=now - 3 * 3600 + i, dt_ms=1000, byte_deltas={
+            "Ethernet": (100, 1_000), "ProtonVPN": (200, 2_000)}))
+    w.flush(now)
+    c.close()
+    reader = V8HistoryReader(lambda: sqlite3.connect(p), lambda: p, clock=lambda: now)
+    now_dt = datetime.fromtimestamp(now)
+    samples = 3 * 60
+    for mode, (up, down) in {"auto": (100, 1_000), "all_virtual": (300, 3_000),
+                             "selected": (200, 2_000)}.items():
+        cfg = {"interface_mode": mode, "selected_interfaces": ["ProtonVPN"], "excluded_interfaces": []}
+        ws = SimpleNamespace(db_worker=object(), history_reader=reader, config=cfg)
+        hours = WidgetState.get_metered_hourly_volume(ws, now_dt.date(), now_dt)
+        assert (sum(h.up_bytes for h in hours), sum(h.down_bytes for h in hours)) == (
+            samples * up, samples * down), mode
+    assert WidgetState.get_metered_hourly_volume(SimpleNamespace(db_worker=None), now_dt.date()) is None
 
 
 # ------------------------------------------------------------------ Settings > Advanced > Back up
