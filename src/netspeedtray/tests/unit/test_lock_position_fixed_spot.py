@@ -515,3 +515,87 @@ def test_on_a_native_side_bar_app_buttons_that_reach_the_spot_move_it_clear_unti
     with patch.object(pm_mod, "side_bar_geometry", return_value=geo(500.0)):   # they left
         _refresh(pm, tb)
         assert state["pos"].y() == 932
+
+
+# --- the Win11 Widgets button on a CENTERED bar (2.3.0-alpha.1 VM pass) -------------------------------
+# The VM's default Windows 11 taskbar: 1920x1080 at 100%, centered, the Widgets/weather button at the far
+# left, a 91 px widget. The tray's left edge is at 1712, or 1616 with three more icons. Every spot it
+# recorded logged "the locked spot is off the taskbar" in the same second: the far-left button was taken
+# as the tray end, so the widget "stepped aside" to a negative x and fell back to the tray-following
+# placement for good, and it still slid when the icons went away.
+
+VM_W = 91
+VM_TRAY = (1712, 1032, 1920, 1080)
+VM_TRAY_3_ICONS = (1616, 1032, 1920, 1080)
+VM_WIDGETS_FAR_LEFT = (0, 1032, 160, 1080)
+
+
+def _vm_bar(tray=VM_TRAY, widgets=VM_WIDGETS_FAR_LEFT, left_aligned=False):
+    tb = _bottom_bar(tray)
+    tb.widgets_extent = widgets
+    tb.tasklist_rect = (widgets[2] if widgets else 0, 1032, 700, 1080) if left_aligned else (690, 1032, 1230, 1080)
+    return tb
+
+
+def test_vm_centered_bar_with_widgets_on_locks_at_once_without_the_off_taskbar_warning(caplog):
+    pm, state, saved = _manager({"position_locked": True}, width=VM_W)
+    with caplog.at_level("INFO"):
+        _refresh(pm, _vm_bar())
+        _refresh(pm, _vm_bar())
+    assert state["pos"].x() == 1613 and len(saved) == 1
+    assert not any("off the taskbar" in r.getMessage() for r in caplog.records)
+    _refresh(pm, _vm_bar(VM_TRAY_3_ICONS))                       # three icons: pushed aside by the overlap
+    assert state["pos"].x() == 1517
+    _refresh(pm, _vm_bar())                                       # gone again: back on the spot
+    assert state["pos"].x() == 1613
+
+
+def test_vm_repro_a_spot_recorded_with_three_icons_stays_when_they_go(caplog):
+    """The report's steps 2-3: recorded at x=1517 with three tray icons, the widget slid back to 1613
+    when they went away. Locked, it stays at 1517."""
+    pm, state, saved = _manager({"position_locked": True}, width=VM_W)
+    with caplog.at_level("WARNING"):
+        _refresh(pm, _vm_bar(VM_TRAY_3_ICONS))
+        assert state["pos"].x() == 1517
+        _refresh(pm, _vm_bar())
+    assert state["pos"].x() == 1517
+    assert pm._state.config["locked_positions"][KEY]["x"] == 1517 and len(saved) == 1
+    assert not any("off the taskbar" in r.getMessage() for r in caplog.records)
+
+
+def test_vm_centered_bar_with_widgets_hidden_still_locks():
+    pm, state, _saved = _manager({"position_locked": True}, width=VM_W)
+    _refresh(pm, _vm_bar(VM_TRAY_3_ICONS, widgets=None))
+    _refresh(pm, _vm_bar(widgets=None))
+    assert state["pos"].x() == 1517
+
+
+def test_vm_left_aligned_bar_keeps_the_widget_left_of_the_widgets_button_as_the_tray_grows():
+    """Left-aligned, the Widgets button sits beside the tray and moves with it: the locked widget steps
+    left of the button (the normal placement's own step) and returns when the tray shrinks."""
+    def bar(tray_left):
+        return _vm_bar((tray_left, 1032, 1920, 1080),
+                       widgets=(tray_left - 84, 1032, tray_left - 4, 1080), left_aligned=True)
+    unlocked, ustate, _ = _manager({}, width=VM_W)
+    _refresh(unlocked, bar(1604))
+    pm, state, _saved = _manager({"position_locked": True}, width=VM_W)
+    _refresh(pm, bar(1604))
+    assert state["pos"] == ustate["pos"] and state["pos"].x() == 1520 - 8 - VM_W
+    _refresh(pm, bar(1508))                                       # three icons: the button moved left with the tray
+    assert state["pos"].x() + VM_W == 1424 - constants.layout.WIDGETS_BUTTON_MIN_GAP_PX
+    _refresh(pm, bar(1604))
+    assert state["pos"].x() == 1520 - 8 - VM_W
+
+
+def test_a_widgets_button_left_of_the_locked_widget_is_not_the_tray_end():
+    """Unit view: on a top/bottom bar the tray end is the tray itself, wherever the Widgets button is."""
+    for widgets in (VM_WIDGETS_FAR_LEFT, (1600, 1032, 1700, 1080)):
+        assert PositionManager._tray_edge_toward_widget(_vm_bar(widgets=widgets), constants.taskbar.edge.BOTTOM) \
+            == (1712.0, max(constants.config.defaults.DEFAULT_TRAY_OFFSET_X, constants.layout.TRAY_EDGE_MIN_GAP_PX))
+
+
+def test_the_tray_end_keeps_the_placement_scale():
+    """#702's ``scale`` still drives the conversion (placement_scale, #695)."""
+    tb = _vm_bar((3424, 2064, 3840, 2160), widgets=None)
+    tb.dpi_scale = 1.5
+    assert PositionManager._tray_edge_toward_widget(tb, constants.taskbar.edge.BOTTOM, 2.0)[0] == 1712.0

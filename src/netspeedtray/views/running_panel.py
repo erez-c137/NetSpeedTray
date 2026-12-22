@@ -764,8 +764,9 @@ class RunningPanel(QDialog):
         return f"{down}   {up}"
 
     def _connection_text(self) -> str:
-        """The connection in the Overview's words - "Router: Good · 3 ms" - or "" when the latency
-        probe has nothing to say (off, or no sample yet)."""
+        """The connection in the Overview's words - "Router: Good · 3 ms", with "· 20% loss" when the
+        hop is losing pings (a loss-driven "Slow" with a low ms otherwise reads as a contradiction) -
+        or "" when the latency probe has nothing to say (off, or no sample yet)."""
         from netspeedtray.core.latency_probe import HOP_ANCHOR, HOP_GATEWAY, headline_hop, latency_verdict
         mw = self._mw
         hop = getattr(mw, "latency_headline_hop", None)
@@ -792,6 +793,21 @@ class RunningPanel(QDialog):
         if ms is not None:
             ms_text = f"{float(ms):.0f} ms"
             out += f" · {_LRI}{ms_text}{_PDI}" if rtl else f" · {ms_text}"
+        try:
+            loss = float(loss) if loss is not None else 0.0
+        except (TypeError, ValueError):
+            loss = 0.0
+        if loss > 0:
+            # As the Overview's pill: below 1% keep the decimal (with the locale's separator), or a
+            # "Good" verdict would read "1% loss" - the very figure that makes it "OK".
+            if loss < 1:
+                pct = f"{loss:.1f}"
+                sep = getattr(self.i18n, "DECIMAL_SEPARATOR", ".")
+                if isinstance(sep, str) and sep and sep != ".":
+                    pct = pct.replace(".", sep)
+            else:
+                pct = f"{loss:.0f}"
+            out += " · " + self._tr("MONITOR_LATENCY_LOSS_FMT", "{pct}% loss").format(pct=pct)
         return out
 
     def status_text(self) -> str:
@@ -813,8 +829,9 @@ class RunningPanel(QDialog):
                                                          held=True)
             conn = "" if paused else self._connection_text()
             self._set_label(self.speeds_label, speeds)
+            conn_changed = conn != self.connection_label.text()   # a loss figure may wrap the line
             self._set_label(self.connection_label, conn)
-            changed = (self.speeds_label.isHidden() != paused or self.connection_label.isHidden() != (not conn)
+            changed = conn_changed or (self.speeds_label.isHidden() != paused or self.connection_label.isHidden() != (not conn)
                        or self.paused_label.isHidden() != (not paused))
             self.speeds_label.setHidden(paused)
             self.connection_label.setHidden(not conn)
