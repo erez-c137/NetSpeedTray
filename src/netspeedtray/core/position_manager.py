@@ -487,6 +487,44 @@ class PositionCalculator:
     
     def __init__(self) -> None:
         self._last_drag_log_time: float = 0.0
+        # #695: (screen, OS scale, Qt ratio) of a running disagreement, when it started, and
+        # whether the switch to Qt's ratio was logged. None while the two agree.
+        self._scale_mismatch: Optional[Tuple[tuple, float, bool]] = None
+        self._clock: Callable[[], float] = time.monotonic
+
+    def placement_scale(self, taskbar_info: TaskbarInfo, screen: Any) -> float:
+        """The scale that turns the taskbar's physical rects into the logical px Qt places us with.
+
+        Normally the taskbar's ``dpi_scale`` (GetDpiForMonitor): during a live scale change Qt's
+        ratio can lag the OS one for a moment, and the OS one is right. But after a standby on a
+        4K @ 175 % screen Qt kept 1.00 for good while Windows said 1.75, and the tray edge at
+        2669 / 1.75 = 1525 logical px landed at physical 1525, ~40 % across the bar (#695, analysis
+        by @Vobank). So once the two have disagreed for QT_SCALE_MISMATCH_GRACE_MS, convert with
+        Qt's ratio - the one the window is actually placed with - until they agree again.
+        """
+        os_scale = taskbar_info.dpi_scale if taskbar_info.dpi_scale and taskbar_info.dpi_scale > 0 else 1.0
+        try:
+            qt_scale = screen.devicePixelRatio()
+            name = screen.name()
+        except Exception:
+            qt_scale, name = None, None
+        if (not isinstance(qt_scale, (int, float)) or isinstance(qt_scale, bool) or qt_scale <= 0
+                or abs(qt_scale - os_scale) < 1e-3):
+            self._scale_mismatch = None   # agree (or unreadable, e.g. a mocked screen)
+            return os_scale
+        key = (name if isinstance(name, str) else None, round(os_scale, 3), round(float(qt_scale), 3))
+        now = self._clock()
+        if self._scale_mismatch is None or self._scale_mismatch[0] != key:
+            self._scale_mismatch = (key, now, False)
+            return os_scale
+        _, since, logged = self._scale_mismatch
+        if (now - since) * 1000.0 < constants.timeouts.QT_SCALE_MISMATCH_GRACE_MS:
+            return os_scale
+        if not logged:
+            logger.info("Qt's display scale (%s) still differs from the taskbar's (%s); placing the "
+                        "widget with Qt's (#695).", round(float(qt_scale), 3), round(os_scale, 3))
+            self._scale_mismatch = (key, since, True)
+        return float(qt_scale)
 
     def calculate_position(self, taskbar_info: TaskbarInfo, widget_size: Tuple[int, int], config: Dict[str, Any],
                            side_placement: Optional[SidePlacement] = None,
@@ -530,7 +568,7 @@ class PositionCalculator:
             if not screen:
                 raise RuntimeError("No associated QScreen found for taskbar.")
 
-            dpi_scale = taskbar_info.dpi_scale if taskbar_info.dpi_scale > 0 else 1.0
+            dpi_scale = self.placement_scale(taskbar_info, screen)   # #695
             widget_width, widget_height = widget_size
 
             # Clamp widget size to reasonable bounds (scaled for DPI) to prevent off-screen/huge widgets
@@ -888,7 +926,7 @@ class PositionCalculator:
 
             widget_width, widget_height = widget_size_q.width(), widget_size_q.height()
             edge = taskbar_info.get_edge_position()
-            dpi_scale = taskbar_info.dpi_scale if taskbar_info.dpi_scale > 0 else 1.0
+            dpi_scale = self.placement_scale(taskbar_info, screen)   # #695: as the placement
 
             if edge in (constants.taskbar.edge.BOTTOM, constants.taskbar.edge.TOP):
                 # Horizontal Constraint - center on visible taskbar area
