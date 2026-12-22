@@ -389,6 +389,13 @@ def test_widget_state_hourly_volume_uses_the_cards_scope(tmp_path):
         hours = WidgetState.get_metered_hourly_volume(ws, now_dt.date(), now_dt)
         assert (sum(h.up_bytes for h in hours), sum(h.down_bytes for h in hours)) == (
             samples * up, samples * down), mode
+        # An end before the reader's "now" (the day rows' read end): hours stop there, inclusive as
+        # daily_volume. Without end_time passed through they would run on to now.
+        end_dt = now_dt - timedelta(hours=1)
+        hours = WidgetState.get_metered_hourly_volume(ws, now_dt.date(), end_dt)
+        upto = (3 * 3600 - 3600) // 60 + 1                       # samples at ts <= end
+        assert (sum(h.up_bytes for h in hours), sum(h.down_bytes for h in hours)) == (
+            upto * up, upto * down), mode
     assert WidgetState.get_metered_hourly_volume(SimpleNamespace(db_worker=None), now_dt.date()) is None
 
 
