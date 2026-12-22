@@ -295,8 +295,9 @@ def memory_below_label_width(metrics, style: str, show_labels: bool) -> int:
 
 def _speed_tier_value(speed: float, force_mega_unit: bool, decimal_places: int,
                       unit_type: str) -> Tuple[int, float, float, Tuple[float, float, float, float]]:
-    """``format_speed``'s unit choice: (tier 0 base .. 3 giga, value in that unit, the rate in bits or
-    bytes per second, the four tier divisors). ``decimal_places`` is already clamped."""
+    """``format_speed``'s unit choice: (tier 1 kilo .. 3 giga - never the base unit, #693 - value in
+    that unit, the rate in bits or bytes per second, the four tier divisors). ``decimal_places`` is
+    already clamped."""
     current_speed = max(0.0, float(speed))
     if not math.isfinite(current_speed):
         current_speed = 0.0   # reject NaN/inf so we never render the literal "inf"/"nan" (#14)
@@ -327,8 +328,12 @@ def _speed_tier_value(speed: float, force_mega_unit: bool, decimal_places: int,
     divisors = (1.0, float(kilo_div), float(mega_div), float(giga_div))
     tier: int
 
+    # Automatic units never go below the kilo unit (#693): the Speed units picker reads
+    # "KB/s · MB/s · GB/s", so 300 B/s is "0.3 KB/s" and idle is "0.0 KB/s", never "300 B/s".
+    min_tier = network_consts.MIN_SPEED_UNIT_TIER
+
     if current_speed < network_consts.MINIMUM_DISPLAY_SPEED:
-        tier = 2 if force_mega_unit else 1
+        tier = 2 if force_mega_unit else min_tier
         val = 0.0
     elif force_mega_unit:
         tier = 2
@@ -349,6 +354,7 @@ def _speed_tier_value(speed: float, force_mega_unit: bool, decimal_places: int,
             tier = 1
         else:
             tier = 0
+        tier = max(tier, min_tier)
         val = speed_value / divisors[tier]
         # Round-first promotion: a value that ROUNDS to the next divisor at its display
         # precision (the base unit renders %.0f) shows as "1.0" of the next unit, never as
@@ -486,8 +492,8 @@ def compact_speed_reference_strings(decimal_places: int, whole_from_ten: bool,
 
 def _compact_tier_values(upload: float, download: float, force_mega_unit: bool,
                          unit_type: str) -> Tuple[int, float, float, Tuple[float, float, float, float]]:
-    """``format_speed_compact``'s shared unit: (tier, upload and download in bits or bytes per second,
-    the four tier divisors)."""
+    """``format_speed_compact``'s shared unit: (tier, kilo at the least (#693), upload and download in
+    bits or bytes per second, the four tier divisors)."""
     units = constants.network.units
     is_binary = unit_type.endswith("_binary")
     is_bytes = unit_type.startswith("bytes")
@@ -505,9 +511,10 @@ def _compact_tier_values(upload: float, download: float, force_mega_unit: bool,
     if not is_bytes:
         up, dw = up * units.BITS_PER_BYTE, dw * units.BITS_PER_BYTE
     peak = max(up, dw)
-    floor_tier = 2 if force_mega_unit else 0
+    # Never below the kilo unit in the automatic modes (#693), as format_speed.
+    floor_tier = 2 if force_mega_unit else units.MIN_SPEED_UNIT_TIER
     if max(_clean(upload), _clean(download)) < units.MINIMUM_DISPLAY_SPEED:
-        tier = 2 if force_mega_unit else 1     # idle reads "0.0 Kbps", as format_speed does
+        tier = floor_tier                      # idle reads "0.0 Kbps", as format_speed does
         up = dw = 0.0
     else:
         tier = floor_tier
