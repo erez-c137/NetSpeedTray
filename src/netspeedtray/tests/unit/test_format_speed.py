@@ -3,8 +3,8 @@ Unit tests for helpers.format_speed.
 
 format_speed takes a speed in BYTES/sec and renders it for the widget. It is on
 the hot path and used everywhere, but had no direct coverage. These tests pin the
-behavior that matters: bits-vs-bytes scaling, the base-unit %.0f vs scaled
-decimal_places formatting, decimal/binary divisors, force_mega, locale decimal
+behavior that matters: bits-vs-bytes scaling, the kilo floor of the automatic
+modes (#693: never bps / B/s), decimal_places formatting, decimal/binary divisors, force_mega, locale decimal
 separator, and the clamp/type-guard edges.
 
 Unit strings are asserted via the real I18nStrings attributes (not hardcoded), so
@@ -40,17 +40,17 @@ def test_bits_decimal_scaling(en):
     assert format_speed(250_000_000, en, split_unit=True) == ("2.0", en.GBITS_LABEL)
 
 
-def test_base_unit_uses_no_decimals(en):
-    # 50 B/s * 8 = 400 bit/s -> base unit, formatted with %.0f regardless of decimal_places
-    assert format_speed(50, en, split_unit=True) == ("400", en.BITS_LABEL)
-    assert format_speed(50, en, decimal_places=3, split_unit=True) == ("400", en.BITS_LABEL)
+def test_below_one_kilo_reads_in_kilo_with_decimals(en):
+    # #693: 50 B/s * 8 = 400 bit/s reads in the kilo unit (the picker lists "Kbps · Mbps · Gbps"),
+    # with decimal_places like every other kilo reading (3 is clamped to 2).
+    assert format_speed(50, en, split_unit=True) == ("0.4", en.KBITS_LABEL)
+    assert format_speed(50, en, decimal_places=3, split_unit=True) == ("0.40", en.KBITS_LABEL)
 
 
-def test_zero_and_negative_clamp_to_base_zero(en):
-    # MINIMUM_DISPLAY_SPEED is 0.0, so the historical sub-zero branch is dead:
-    # zero and negative both render as "0" in the base unit, never a kilo unit.
-    assert format_speed(0, en, split_unit=True) == ("0", en.BITS_LABEL)
-    assert format_speed(-9999, en, split_unit=True) == ("0", en.BITS_LABEL)
+def test_zero_and_negative_clamp_to_kilo_zero(en):
+    # Zero and negative both render as zero in the kilo unit (#693), never the base unit.
+    assert format_speed(0, en, split_unit=True) == ("0.0", en.KBITS_LABEL)
+    assert format_speed(-9999, en, split_unit=True) == ("0.0", en.KBITS_LABEL)
 
 
 def test_non_finite_input_renders_zero_not_inf_or_nan(en):
@@ -58,8 +58,8 @@ def test_non_finite_input_renders_zero_not_inf_or_nan(en):
     for bad in (float("inf"), float("-inf"), float("nan")):
         s = format_speed(bad, en, force_mega_unit=True)
         assert "inf" not in s.lower() and "nan" not in s.lower(), s
-        v, _u = format_speed(bad, en, split_unit=True)
-        assert v == "0"
+        v, u = format_speed(bad, en, split_unit=True)
+        assert (v, u) == ("0.0", en.KBITS_LABEL)
 
 
 # --- bytes, decimal ----------------------------------------------------------
@@ -67,8 +67,8 @@ def test_non_finite_input_renders_zero_not_inf_or_nan(en):
 def test_bytes_decimal_scaling(en):
     assert format_speed(1_000_000, en, unit_type="bytes_decimal", split_unit=True) == ("1.0", en.MBPS_LABEL)
     assert format_speed(1_000, en, unit_type="bytes_decimal", split_unit=True) == ("1.0", en.KBPS_LABEL)
-    # base bytes uses %.0f
-    assert format_speed(500, en, unit_type="bytes_decimal", split_unit=True) == ("500", en.BPS_LABEL)
+    # below 1 KB/s still reads in KB/s (#693)
+    assert format_speed(500, en, unit_type="bytes_decimal", split_unit=True) == ("0.5", en.KBPS_LABEL)
 
 
 # --- binary units ------------------------------------------------------------
@@ -126,8 +126,8 @@ def test_locale_decimal_separator(de):
     # de_DE uses ',' as the decimal separator and localized unit labels.
     assert de.DECIMAL_SEPARATOR == ","
     assert format_speed(MBIT_IN_BYTES, de, split_unit=True) == ("1,0", de.MBITS_LABEL)
-    # base unit has no decimal to translate
-    assert format_speed(50, de, split_unit=True) == ("400", de.BITS_LABEL)
+    # below one kilo-unit the kilo reading's decimal is localized too (#693)
+    assert format_speed(50, de, split_unit=True) == ("0,4", de.KBITS_LABEL)
 
 
 # --- type guard --------------------------------------------------------------
@@ -235,10 +235,11 @@ def test_force_mega_respects_selected_precision(en, unit_type, mega_bytes, label
                         **options) == (value.rjust(len(ref)), unit)
 
 
-def test_auto_mode_untouched_at_low_traffic(en):
-    # auto never rendered zero for nonzero traffic; it must stay exactly as before
+def test_auto_mode_floors_at_kilo_at_low_traffic(en):
+    # #693: automatic never drops to bps; a trickle below the kilo unit's last decimal reads zero
+    # in it, as the picker's "Kbps · Mbps · Gbps" promises.
     assert format_speed(3_000, en, split_unit=True) == ("24.0", en.KBITS_LABEL)
-    assert format_speed(1, en, split_unit=True) == ("8", en.BITS_LABEL)
+    assert format_speed(1, en, split_unit=True) == ("0.0", en.KBITS_LABEL)
 
 
 @pytest.mark.parametrize("decimal_places,expected", [

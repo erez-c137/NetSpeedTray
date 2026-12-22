@@ -4,6 +4,7 @@ Constants specific to the network speed history graph window.
 from typing import Dict, Final, Tuple
 from netspeedtray.constants.app import app
 from netspeedtray.constants.color import color
+from netspeedtray.constants.network import UnitConstants
 
 class GraphConstants:
     """Defines constants for the history graph window."""
@@ -57,8 +58,9 @@ class GraphConstants:
     # The network axes are plotted in Mbps internally (sticky limits, the 0.1 floor and the clip all
     # work in Mbps); the TICKS and the axis label follow the user's unit_type with one unit for the
     # whole axis, chosen from its top like the widget picks a unit from a value. Never the base unit
-    # (bps / B/s): the 0.1 Mbps floor is already 100 Kbps. tier: 1 kilo, 2 mega, 3 giga.
-    VALUE_AXIS_MIN_UNIT_TIER: Final[int] = 1
+    # (bps / B/s): the 0.1 Mbps floor is already 100 Kbps. tier: 1 kilo, 2 mega, 3 giga. The same floor
+    # as every automatic speed reading (#693).
+    VALUE_AXIS_MIN_UNIT_TIER: Final[int] = UnitConstants.MIN_SPEED_UNIT_TIER
     VALUE_AXIS_LOCATOR_BINS: Final[int] = 5
     VALUE_AXIS_LOCATOR_STEPS: Final[Tuple[float, ...]] = (1, 2, 2.5, 5, 10)
 

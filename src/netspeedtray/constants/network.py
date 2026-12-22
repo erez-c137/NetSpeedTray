@@ -21,6 +21,11 @@ class UnitConstants:
     MEGA_THRESHOLD: Final[int] = MEGA_DIVISOR
     GIGA_THRESHOLD: Final[int] = GIGA_DIVISOR
     MINIMUM_DISPLAY_SPEED: Final[float] = 0.0
+    # The smallest unit an AUTOMATIC speed reading uses (#693): 1 kilo. Tiers are 0 base (bps / B/s),
+    # 1 kilo, 2 mega, 3 giga. The Speed units picker lists "KB/s · MB/s · GB/s", so the widget, the
+    # side-taskbar readout and every format_speed reader (Monitor, hover, running panel) show 300 B/s
+    # as "0.3 KB/s" and idle as "0.0 KB/s" - never "300 B/s". The graph's value axis uses the same floor.
+    MIN_SPEED_UNIT_TIER: Final[int] = 1
     # Automatic units on the live widget (#633, #577): a step UP to a larger unit shows at once, a step
     # DOWN only after the smaller unit has fit for this long without a break - so a rate hovering around
     # 1 Mbps stops flipping "900 Kbps" <-> "1.1 Mbps" every poll. Seconds, so 0.5 s and 1 s polling hold alike.
