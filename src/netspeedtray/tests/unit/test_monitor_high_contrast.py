@@ -7,7 +7,7 @@ import re
 from unittest.mock import MagicMock
 
 import pytest
-from PyQt6.QtGui import QPalette
+from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import QWidget
 
 from netspeedtray import constants
@@ -228,3 +228,43 @@ def test_light_and_dark_sheets_are_unchanged_without_a_contrast_theme(q_app, qt_
     assert row._count.styleSheet() == f"color: {c['text_secondary']}; background: transparent;"
     assert HC["highlight"] not in row.styleSheet()
     assert CCV._sheet_surface() in (tokens.DIALOG_SIDEBAR_BG_DARK, tokens.DIALOG_SIDEBAR_BG_LIGHT)
+
+
+def _hourly_chart(qt_owned, monkeypatch, hc):
+    _hc(monkeypatch, hc)
+    from netspeedtray.views.monitor.hourly_usage_chart import HourlyUsageChart
+    chart = qt_owned(HourlyUsageChart(su.monitor_colors()))
+    # 24 slots; hour 3 small (1/10 of the tallest) and selected, so its slot has empty space above the bar.
+    chart.set_hours([(i * 3600, f"{i}:00", 100 if i == 3 else (1000 if i == 5 else None)) for i in range(24)])
+    chart.select_hour(3 * 3600)
+    from PyQt6.QtGui import QColor, QImage
+    w, h = 480, 140
+    chart.resize(w, h)
+    img = QImage(w, h, QImage.Format.Format_ARGB32)
+    img.fill(QColor(HC["background"]))   # the sheet's window color; the chart paints no background
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtGui import QRegion
+    chart.render(img, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
+    plot = chart._plot()
+    step = plot.width() / 24
+    mid = lambda i: round(plot.left() + (i + 0.5) * step)   # noqa: E731
+    return img, plot, mid
+
+
+def test_the_hourly_chart_draws_in_the_contrast_theme(q_app, qt_owned, monkeypatch):
+    """Bars in Highlight; the selected hour outlined in the text color, never a text-colored slot
+    behind Highlight bars (the empty part of the slot stays the window color)."""
+    img, plot, mid = _hourly_chart(qt_owned, monkeypatch, HC)
+    above_bar = round(plot.top() + plot.height() / 3)
+    assert img.pixelColor(mid(3), above_bar).name() == HC["background"]       # not a filled slot
+    assert img.pixelColor(mid(3), round(plot.bottom()) - 5).name() == HC["highlight"]   # its bar
+    assert img.pixelColor(mid(5), round(plot.bottom()) - 5).name() == HC["highlight"]
+    assert img.pixelColor(mid(3), round(plot.top()) + 1).name() == HC["text"]   # the outline
+    assert img.pixelColor(mid(4), above_bar).name() == HC["background"]
+
+
+def test_the_hourly_chart_fills_the_selected_slot_without_high_contrast(q_app, qt_owned, monkeypatch):
+    img, plot, mid = _hourly_chart(qt_owned, monkeypatch, None)
+    c = su.monitor_colors()
+    above_bar = round(plot.top() + plot.height() / 3)
+    assert img.pixelColor(mid(3), above_bar).name() == QColor(c["card_stroke"]).name()
