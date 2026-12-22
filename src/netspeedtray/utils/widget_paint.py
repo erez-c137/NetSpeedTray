@@ -649,7 +649,8 @@ def _draw_hw(painter: QPainter, renderer: WidgetRenderer, width: int, height: in
 
 def _draw_segment(painter: QPainter, renderer: WidgetRenderer, key: str, width: int, height: int,
                   config: RenderConfig, metrics: WidgetMetrics, layout: str, x_offset: int = 0,
-                  y_offset: int = 0, slot_width: Optional[int] = None, memory_below: bool = False) -> None:
+                  y_offset: int = 0, slot_width: Optional[int] = None, memory_below: bool = False,
+                  slack_on_right: bool = False) -> None:
     """Paint the text/stats of one side_by_side segment (the network graph is the caller's)."""
     cpu_slot, gpu_slot = hardware_slots(config)
     if key == "network":
@@ -659,7 +660,8 @@ def _draw_segment(painter: QPainter, renderer: WidgetRenderer, key: str, width: 
                                      identity_text=metrics.identity_band,
                                      identity_color=metrics.identity_band_color,
                                      identity_solid=metrics.identity_band_solid,
-                                     identity_ssid=metrics.identity_ssid, y_offset=y_offset)
+                                     identity_ssid=metrics.identity_ssid, y_offset=y_offset,
+                                     right_align=not slack_on_right)
     elif key == "cpu" and cpu_slot:
         _draw_hw(painter, renderer, width, height, config, metrics, layout, True, False,
                  x_offset=x_offset, y_offset=y_offset)
@@ -693,7 +695,7 @@ def _draw_stacked(painter: QPainter, renderer: WidgetRenderer, width: int, heigh
 
 def _draw_side_by_side(painter: QPainter, renderer: WidgetRenderer, width: int, height: int,
                        config: RenderConfig, metrics: WidgetMetrics, layout: str,
-                       network_width: Optional[int]) -> None:
+                       network_width: Optional[int], slack_on_right: bool = False) -> None:
     """Multi-segment side-by-side painting (network + cpu/gpu/combined laid out in a row, or stacked
     on a side taskbar)."""
     active_keys = _slot_keys(config)
@@ -729,7 +731,7 @@ def _draw_side_by_side(painter: QPainter, renderer: WidgetRenderer, width: int, 
                 renderer.draw_mini_graph(painter, net_w, height, config, list(metrics.net_history), layout)
                 painter.restore()
             _draw_segment(painter, renderer, key, width, height, config, metrics, layout,
-                          x_offset=current_x, slot_width=network_width)
+                          x_offset=current_x, slot_width=network_width, slack_on_right=slack_on_right)
 
         if key == "network":
             # Advance by the explicit network width if given (live widget), else by the
@@ -744,10 +746,11 @@ def _draw_side_by_side(painter: QPainter, renderer: WidgetRenderer, width: int, 
 
 def _draw_foreground(painter: QPainter, renderer: WidgetRenderer, width: int, height: int,
                      config: RenderConfig, metrics: WidgetMetrics, mode: str, layout: str,
-                     network_width: Optional[int]) -> None:
+                     network_width: Optional[int], slack_on_right: bool = False) -> None:
     """Text/stats foreground layer for the resolved single-metric or side-by-side mode."""
     if mode == "side_by_side":
-        _draw_side_by_side(painter, renderer, width, height, config, metrics, layout, network_width)
+        _draw_side_by_side(painter, renderer, width, height, config, metrics, layout, network_width,
+                           slack_on_right=slack_on_right)
     elif mode == "network_only" and split_active(config):
         up_bytes, dw_bytes = metrics.net_bytes()
         panel_w, reserve = _split_geometry(renderer, config, metrics, network_width)
@@ -783,7 +786,8 @@ def _draw_foreground(painter: QPainter, renderer: WidgetRenderer, width: int, he
 def render_widget(painter: QPainter, rect: QRect, renderer: WidgetRenderer, config: RenderConfig,
                   metrics: WidgetMetrics, *, layout_mode: str = "horizontal",
                   cycle_mode: str = "network_only", network_width: Optional[int] = None,
-                  font: Optional[QFont] = None, paused: bool = False) -> None:
+                  font: Optional[QFont] = None, paused: bool = False,
+                  slack_on_right: bool = False) -> None:
     """
     Draw the full widget content - see _render_widget_content for the arguments.
 
@@ -792,8 +796,11 @@ def render_widget(painter: QPainter, rect: QRect, renderer: WidgetRenderer, conf
     (or, with no arrows drawn, sits in the free left margin when there is room; else dimming alone).
     The glyph never overlaps text and the widget's size never changes for it. The glyph rects drawn
     are left in ``renderer.pause_glyph_rects`` (device coords).
+    ``slack_on_right``: True when docked at the left end (`pin_left_edge`), so spare worst-case
+    width stays on the right instead of widening the gap beside the weather button / left edge.
     """
-    kwargs = dict(layout_mode=layout_mode, cycle_mode=cycle_mode, network_width=network_width, font=font)
+    kwargs = dict(layout_mode=layout_mode, cycle_mode=cycle_mode, network_width=network_width, font=font,
+                  slack_on_right=slack_on_right)
     renderer.pause_glyph_rects = []
     # The frame's held units (#633), set for this frame only, so nothing else drawn through the same
     # renderer inherits them.
@@ -879,7 +886,7 @@ def _draw_pause_glyphs(painter: QPainter, rects: List[QRectF], color: QColor) ->
 def _render_widget_content(painter: QPainter, rect: QRect, renderer: WidgetRenderer, config: RenderConfig,
                            metrics: WidgetMetrics, *, layout_mode: str = "horizontal",
                            cycle_mode: str = "network_only", network_width: Optional[int] = None,
-                           font: Optional[QFont] = None) -> None:
+                           font: Optional[QFont] = None, slack_on_right: bool = False) -> None:
     """
     Draw the full widget content (background + mini-graph + foreground) onto `painter`.
 
@@ -906,12 +913,14 @@ def _render_widget_content(painter: QPainter, rect: QRect, renderer: WidgetRende
     layers = _HaloLayers.begin(painter, renderer) if _halo_wanted(config) else None
     if layers is None:
         _draw_content(painter, rect, renderer, config, metrics, layout_mode=layout_mode,
-                      cycle_mode=cycle_mode, network_width=network_width, font=font)
+                      cycle_mode=cycle_mode, network_width=network_width, font=font,
+                      slack_on_right=slack_on_right)
         return
     renderer._graph_painter = layers.graph_painter
     try:
         _draw_content(layers.text_painter, rect, renderer, config, metrics, layout_mode=layout_mode,
-                      cycle_mode=cycle_mode, network_width=network_width, font=font)
+                      cycle_mode=cycle_mode, network_width=network_width, font=font,
+                      slack_on_right=slack_on_right)
     finally:
         renderer._graph_painter = None
         layers.finish(painter)
@@ -1058,7 +1067,8 @@ def _composite_layers(painter: QPainter, graph: QImage, text: QImage) -> None:
 
 def _draw_content(painter: QPainter, rect: QRect, renderer: WidgetRenderer, config: RenderConfig,
                   metrics: WidgetMetrics, *, layout_mode: str, cycle_mode: str,
-                  network_width: Optional[int], font: Optional[QFont]) -> None:
+                  network_width: Optional[int], font: Optional[QFont],
+                  slack_on_right: bool = False) -> None:
     """Everything over the background: the mini graph (to renderer.graph_layer) and the foreground."""
     width, height = rect.width(), rect.height()
     mode = _resolve_mode(config, cycle_mode)
@@ -1083,16 +1093,20 @@ def _draw_content(painter: QPainter, rect: QRect, renderer: WidgetRenderer, conf
     if font is not None:
         painter.setFont(font)
 
-    # Right-align the content so the widget's worst-case width reservation (the anti-jiggle "888.8"/"100%"
-    # headroom, any hidden GPU/VRAM segment, and in cycle mode the widest-phase reserve) shows up as space
-    # on the LEFT - toward the app icons, where it's invisible - instead of a gap between the content and
-    # the system tray (#106). side_by_side over-reserves across segments; cycle over-reserves because it's
-    # sized to the widest phase but draws one narrower phase. network_only/cpu_only/combined already fill
-    # their width and vertical docking is sized to the taskbar. We MEASURE first because the renderer
-    # computes its segment rects from font metrics during the draw, not before - so we run one draw onto a
-    # throwaway surface (the mini-graph's point cache, keyed by data, is simply warmed by it).
+    # Right-align the content on the tray side so the widget's worst-case width reservation (the
+    # anti-jiggle "888.8"/"100%" headroom, any hidden GPU/VRAM segment, and in cycle mode the
+    # widest-phase reserve) shows up as space on the LEFT - toward the app icons, where it's
+    # invisible - instead of a gap between the content and the system tray (#106). On a left-anchored
+    # widget (`slack_on_right`), skip this shift so the spare width stays on the RIGHT instead of
+    # widening the gap beside the weather button / left edge. side_by_side over-reserves across
+    # segments; cycle over-reserves because it's sized to the widest phase but draws one narrower
+    # phase. network_only/cpu_only/combined already fill their width and vertical docking is sized
+    # to the taskbar. We MEASURE first because the renderer computes its segment rects from font
+    # metrics during the draw, not before - so we run one draw onto a throwaway surface (the
+    # mini-graph's point cache, keyed by data, is simply warmed by it).
     align_dx = 0
-    if (mode == "side_by_side" or config.widget_display_mode == "cycle") and layout_mode != "vertical" and width > 0:
+    if (not slack_on_right and (mode == "side_by_side" or config.widget_display_mode == "cycle")
+            and layout_mode != "vertical" and width > 0):
         stashed_graph_painter = getattr(renderer, "_graph_painter", None)
         renderer._graph_painter = None   # the probe measures text only: no graph into the live layer
         mp: Optional[QPainter] = None
@@ -1103,7 +1117,8 @@ def _draw_content(painter: QPainter, rect: QRect, renderer: WidgetRenderer, conf
                 mp.setFont(font)
             renderer.reset_content_bounds()
             # Mode-generic probe: measures side_by_side OR the single resolved cycle phase.
-            _draw_foreground(mp, renderer, width, height, config, metrics, mode, layout_mode, network_width)
+            _draw_foreground(mp, renderer, width, height, config, metrics, mode, layout_mode, network_width,
+                             slack_on_right=slack_on_right)
             mp.end()
             bounds = renderer.get_content_bounds()
             # Anchor from the content's RIGHT EDGE, not its width: the network segment is right-aligned
@@ -1128,7 +1143,8 @@ def _draw_content(painter: QPainter, rect: QRect, renderer: WidgetRenderer, conf
     if align_dx > 0:
         painter.save()
         painter.translate(align_dx, 0)
-        _draw_foreground(painter, renderer, width, height, config, metrics, mode, layout_mode, network_width)
+        _draw_foreground(painter, renderer, width, height, config, metrics, mode, layout_mode, network_width,
+                         slack_on_right=slack_on_right)
         painter.restore()
         # The segment rects were measured at x_offset 0 (pre-translate); shift the accumulated bounds to
         # the on-screen position so the context menu still centers under the visible content.
@@ -1136,4 +1152,5 @@ def _draw_content(painter: QPainter, rect: QRect, renderer: WidgetRenderer, conf
         if bounds is not None and not bounds.isNull():
             bounds.translate(align_dx, 0)
     else:
-        _draw_foreground(painter, renderer, width, height, config, metrics, mode, layout_mode, network_width)
+        _draw_foreground(painter, renderer, width, height, config, metrics, mode, layout_mode, network_width,
+                         slack_on_right=slack_on_right)
