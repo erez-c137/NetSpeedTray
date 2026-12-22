@@ -41,7 +41,7 @@ from netspeedtray.utils.taskbar_utils import (
 from netspeedtray.core.fullscreen_gate import FullscreenLatch
 
 from netspeedtray.utils.widget_renderer import WidgetRenderer as CoreWidgetRenderer, RenderConfig
-from netspeedtray.utils.widget_paint import WidgetMetrics, render_widget, split_network_phases
+from netspeedtray.utils.widget_paint import WidgetMetrics, render_widget, split_network_phases, split_requested
 from netspeedtray.core.system_events import SystemEventHandler
 from netspeedtray.views.widget.layout import WidgetLayoutManager
 from netspeedtray.views.widget.theme import WidgetThemeManager
@@ -1487,8 +1487,7 @@ class NetworkSpeedWidget(QWidget):
         if fit is None or fit.classic:
             return False
         # Separate upload/download graphs in network-only mode always use the compact rows there.
-        split = bool(self.config.get("graph_enabled") and self.config.get("graph_split_directions")
-                     and effective_display_mode(self.config) == "network_only")
+        split = split_requested(self.config) and effective_display_mode(self.config) == "network_only"
         return split or fit.tier != TIER_CLASSIC
 
     def _bar_shows(self, modes: Tuple[str, ...]) -> bool:
@@ -1615,7 +1614,7 @@ class NetworkSpeedWidget(QWidget):
         only one metric is available (nothing to cycle through).
         """
         modes = ["network_only"]
-        if self.config.get("graph_enabled", False) and self.config.get("graph_split_directions", False):
+        if split_requested(self.config):
             # Separate upload/download graphs: each direction is a phase of its own, so the widget
             # keeps its size instead of widening every phase to two panels.
             modes = split_network_phases(bool(self.config.get("swap_upload_download", False)))

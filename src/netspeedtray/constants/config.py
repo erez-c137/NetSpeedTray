@@ -153,10 +153,13 @@ class ConfigConstants:
     # widget changes size on upgrade. Side by side on a horizontal taskbar, stacked on a vertical one;
     # Auto-Cycle rotates upload and download as their own phases instead, so it keeps its size.
     DEFAULT_GRAPH_SPLIT_DIRECTIONS: Final[bool] = False
-    # Mini graph look: "detailed" plots every sample (the classic filled, spiky graph); "trend" smooths
-    # each series into a calm line (widget_renderer.trend_smooth). Trend is the default (owner, #395),
-    # also for existing configs without the key; Detailed is one click away in Settings.
-    GRAPH_STYLE_CHOICES: Final[List[str]] = ["detailed", "trend"]
+    # Mini graph look: "trend" smooths each series into a calm line (widget_renderer.trend_smooth);
+    # "bars" draws one bar per time bucket (its mean), mirrored - the top row's direction up from a
+    # center line, the bottom row's down; "detailed" (shown as "Trend + bars", 2.3) is the bars of both
+    # directions on one shared scale with the Trend lines on top. "detailed" kept its stored name, so
+    # a config that picked the old every-sample Detailed graph gets Trend + bars with no migration.
+    # Trend is the default (owner, #395), also for existing configs without the key.
+    GRAPH_STYLE_CHOICES: Final[List[str]] = ["trend", "bars", "detailed"]
     DEFAULT_GRAPH_STYLE: Final[str] = "trend"
     # Where the mini graph sits (#691, 2.3): "behind" the numbers (every widget before 2.3, and the
     # default), or in a strip of its own to the "left" / "right" of the readout - the widget grows by the

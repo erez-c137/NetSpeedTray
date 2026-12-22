@@ -611,7 +611,9 @@ def test_custom_graph_colours_reach_every_graph_style(q_app, monkeypatch, style,
     cfg = dict(D.DEFAULT_CONFIG, graph_enabled=True, graph_opacity=100, graph_style=style,
                graph_split_directions=split, widget_display_mode="network_only", hide_arrows=True,
                **{f"graph_upload_color_{half}": "#FF00FF", f"graph_download_color_{half}": "#00FFFF"})
-    px = _graph_pixels(cfg)
+    # Split: two panels side by side, the second partly past 160 px - and Trend + bars draws a short
+    # history at its time scale, on the right of each panel - so give the frame room for both.
+    px = _graph_pixels(cfg, w=320 if split else 160)
     assert (255, 0, 255) in px, "upload colour not painted"
     assert (0, 255, 255) in px, "download colour not painted"
     for stock in (constants.graph.UPLOAD_LINE_COLOR, constants.graph.DOWNLOAD_LINE_COLOR):
@@ -734,22 +736,24 @@ def test_start_catches_up_a_flip_made_during_startup(q_app, monkeypatch, cached_
         h.stop()
 
 
-# --- the Detailed fill over an opaque light background (review item 4) ------------------------------
+# --- no additive blend in any graph style (review item 4) ------------------------------------------
 
-@pytest.mark.parametrize("bg,opacity,mode", [("#000000", 0, "SourceOver"), ("#EEEEEE", 0, "SourceOver"),
-                                             ("#202020", 100, "SourceOver"), ("#EEEEEE", 100, "SourceOver"),
-                                             ("#FFFFFF", 40, "SourceOver")])
-def test_detailed_fill_blend_follows_the_backdrop(q_app, bg, opacity, mode):
-    """Legibility package "L" (2a): the Detailed fill blends normally on every backdrop. The additive
-    (Plus) glow it had brightened the area behind white text and vanished over a light background."""
+@pytest.mark.parametrize("style", ["detailed", "bars", "trend"])
+@pytest.mark.parametrize("bg,opacity", [("#000000", 0), ("#EEEEEE", 0), ("#202020", 100), ("#EEEEEE", 100),
+                                        ("#FFFFFF", 40)])
+def test_graph_styles_blend_normally_on_every_backdrop(q_app, style, bg, opacity):
+    """Legibility package "L" (2a): every graph style blends normally on every backdrop. The additive
+    (Plus) glow the old Detailed fill had brightened the area behind white text and vanished over a
+    light background; the bar styles (2.3) never switch the composition mode at all."""
     from PyQt6.QtGui import QPainter as QP
     from netspeedtray.tests.unit.color_scheme_render_guard import _metrics
-    r = WidgetRenderer(dict(D.DEFAULT_CONFIG, graph_enabled=True, graph_style="detailed",
+    r = WidgetRenderer(dict(D.DEFAULT_CONFIG, graph_enabled=True, graph_style=style,
                             background_color=bg, background_opacity=opacity), I18nStrings("en_US"))
     painter = MagicMock()
     r.draw_mini_graph(painter, 120, 40, r.config, _metrics().net_history)
     modes = [c.args[0] for c in painter.setCompositionMode.call_args_list]
-    assert modes[0] == getattr(QP.CompositionMode, f"CompositionMode_{mode}")
+    assert all(m == QP.CompositionMode.CompositionMode_SourceOver for m in modes)
+    assert painter.fillRect.called or painter.drawPolyline.called   # it did draw
 
 
 # --- an opaque widget background picks its own half (review round 2; pre-existing on main) ---------
