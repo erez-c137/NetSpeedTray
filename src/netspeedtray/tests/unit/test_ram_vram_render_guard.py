@@ -35,6 +35,10 @@ The label palettes (2.3): the default label color became "brand_soft" (Soft) for
 "brand" now names Vivid, the 2.2 colors. _config pins "brand", so this golden still proves the 2.2
 look byte for byte - it is the pre-2.3 file, unchanged. Soft and the other palettes are pinned by
 test_hardware_label_colors.py.
+
+Regenerated for the speed unit color (#692, 2.3), one reviewed change: the unit after each speed
+paints a step dimmer than its number (constants.renderer.UNIT_COLORS). 84 of 102 entries changed
+pixels only - not one width or height moved; test_unit_color.py pins the colors and the width.
 """
 import hashlib
 import json

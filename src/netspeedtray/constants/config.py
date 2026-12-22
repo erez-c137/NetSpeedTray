@@ -158,6 +158,13 @@ class ConfigConstants:
     # also for existing configs without the key; Detailed is one click away in Settings.
     GRAPH_STYLE_CHOICES: Final[List[str]] = ["detailed", "trend"]
     DEFAULT_GRAPH_STYLE: Final[str] = "trend"
+    # Where the mini graph sits (#691, 2.3): "behind" the numbers (every widget before 2.3, and the
+    # default), or in a strip of its own to the "left" / "right" of the readout - the widget grows by the
+    # strip (constants.renderer.SIDE_GRAPH_*). Physical sides, also in a right-to-left language: the
+    # readout itself is never mirrored. Horizontal taskbars only, and not with separate upload/download
+    # graphs (their panels keep the graph behind) - utils/widget_paint.side_graph_position.
+    GRAPH_POSITION_CHOICES: Final[List[str]] = ["behind", "left", "right"]
+    DEFAULT_GRAPH_POSITION: Final[str] = "behind"
     DEFAULT_INTERFACE_MODE: Final[str] = network.interface.DEFAULT_MODE
     DEFAULT_KEEP_DATA_DAYS: Final[int] = data.retention.DEFAULT_DAYS # 365 days (1 Year) default
     DEFAULT_DARK_MODE: Final[bool] = True
@@ -336,6 +343,7 @@ class ConfigConstants:
         "graph_show_ceiling": DEFAULT_GRAPH_SHOW_CEILING,
         "graph_split_directions": DEFAULT_GRAPH_SPLIT_DIRECTIONS,
         "graph_style": DEFAULT_GRAPH_STYLE,
+        "graph_position": DEFAULT_GRAPH_POSITION,
         "interface_mode": DEFAULT_INTERFACE_MODE,
         "selected_interfaces": [],
         "excluded_interfaces": network.interface.DEFAULT_EXCLUSIONS,
@@ -565,6 +573,7 @@ class ConfigConstants:
         "graph_show_ceiling": {"type": bool, "default": DEFAULT_GRAPH_SHOW_CEILING},
         "graph_split_directions": {"type": bool, "default": DEFAULT_GRAPH_SPLIT_DIRECTIONS},
         "graph_style": {"type": str, "default": DEFAULT_GRAPH_STYLE, "choices": GRAPH_STYLE_CHOICES},
+        "graph_position": {"type": str, "default": DEFAULT_GRAPH_POSITION, "choices": GRAPH_POSITION_CHOICES},
         "interface_mode": {"type": str, "default": DEFAULT_INTERFACE_MODE, "choices": list(network.interface.VALID_INTERFACE_MODES)},
         "selected_interfaces": {"type": list, "default": [], "item_type": str},
         "excluded_interfaces": {"type": list, "default": network.interface.DEFAULT_EXCLUSIONS, "item_type": str},

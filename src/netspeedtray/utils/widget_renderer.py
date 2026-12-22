@@ -632,6 +632,9 @@ class RenderConfig:
     graph_scale_ceiling_down: float = 0.0
     # "detailed" (every sample, filled) or "trend" (smoothed line) - see draw_mini_graph.
     graph_style: str = constants.config.defaults.DEFAULT_GRAPH_STYLE
+    # "behind" the numbers, or a strip of its own "left" / "right" of them (#691) - where it applies,
+    # see widget_paint.side_graph_position.
+    graph_position: str = constants.config.defaults.DEFAULT_GRAPH_POSITION
     use_separate_arrow_font: bool = False
     arrow_font_family: str = constants.config.defaults.DEFAULT_FONT_FAMILY
     arrow_font_size: int = 9
@@ -676,6 +679,10 @@ class RenderConfig:
     # or the widget's own background when mostly opaque). Picks the connection mark's light / dark
     # colours (2.3 C10); None (a hand-built config) falls back to the text colour's lightness.
     backdrop_light: Optional[bool] = None
+    # The speed units' colours (#692): a step dimmer than their numbers for the factory colours,
+    # the number's own colour otherwise (color_scheme.unit_colors). Empty = each unit in its number's
+    # colour (a hand-built config).
+    unit_colors: Dict[str, str] = field(default_factory=dict)
 
 
     @classmethod
@@ -710,6 +717,9 @@ class RenderConfig:
             graph_style = str(config.get('graph_style', constants.config.defaults.DEFAULT_GRAPH_STYLE))
             if graph_style not in constants.config.defaults.GRAPH_STYLE_CHOICES:
                 graph_style = constants.config.defaults.DEFAULT_GRAPH_STYLE
+            graph_position = str(config.get('graph_position', constants.config.defaults.DEFAULT_GRAPH_POSITION))
+            if graph_position not in constants.config.defaults.GRAPH_POSITION_CHOICES:
+                graph_position = constants.config.defaults.DEFAULT_GRAPH_POSITION
 
             # The one place the theme enters: the current Windows mode's colours (never the inert
             # pre-1.3 single-value keys a migrated file still carries for a rollback), adjusted for High
@@ -765,6 +775,7 @@ class RenderConfig:
                 graph_scale_ceiling_up=plan_up,
                 graph_scale_ceiling_down=plan_down,
                 graph_style=graph_style,
+                graph_position=graph_position,
                 use_custom_arrow_colors=bool(config.get(
                     'use_custom_arrow_colors', constants.config.defaults.DEFAULT_USE_CUSTOM_ARROW_COLORS)),
                 arrow_up_color=colors['arrow_up_color'],
@@ -792,6 +803,7 @@ class RenderConfig:
                 pen_backdrop=colors.backdrop,
                 hc_gray_text=color_scheme.appearance().hc_gray_text if hc else None,
                 backdrop_light=colors.light,
+                unit_colors=dict(colors.units or {}),
             )
         except Exception as e:
             logger.error("Failed to create RenderConfig: %s", e)
@@ -901,6 +913,13 @@ class WidgetRenderer:
             'arrow_down': QPen(QColor(self.config.arrow_down_color)),
         }
         self._cached_pens.update(self._conn_pens(self.config))
+        # The speed units' pens (#692), one per text pen: 'unit_default', 'unit_high', ... Without a
+        # unit colour (a hand-built config) a unit is its number's pen.
+        for key, stem in (('default', 'default_color'), ('high', 'high_speed_color'),
+                          ('medium', 'medium_speed_color'), ('low', 'low_speed_color')):
+            hex_code = (self.config.unit_colors or {}).get(stem)
+            self._cached_pens['unit_' + key] = (QPen(QColor(hex_code)) if hex_code and QColor.isValidColorName(hex_code)
+                                                else self._cached_pens[key])
         self._conn_glyph_ink: Dict[str, QRectF] = {}
 
     @staticmethod
@@ -1234,7 +1253,7 @@ class WidgetRenderer:
             if show_unit_row:
                 painter.setFont(unit_font)
                 # Dimmed with the values while a connection mark is up: the unit is part of the reading.
-                painter.setPen(self._cached_pens['conn_dim' if self.conn_mark else 'default'])
+                painter.setPen(self._cached_pens['conn_dim' if self.conn_mark else 'unit_default'])
                 draw_text(painter, max(margin, (width - unit_w) // 2), y, unit)
             painter.restore()
 
@@ -1484,6 +1503,7 @@ class WidgetRenderer:
         number area and the unit column are the same with or without it."""
         dim = bool(self.conn_mark)
         mark_row = dim and (is_upload or self._mark_lone_row)
+        unit_pen = None   # the number's pen, unless a dimmer unit twin applies (#692)
         if dim:
             text_pen = self._cached_pens['conn_dim']
             if config.hide_arrows:
@@ -1493,11 +1513,11 @@ class WidgetRenderer:
         elif config.color_coding:
             # Color coding - band by the canonical speed (see _speed_band), never the
             # on-screen number, so banding is correct in every display unit.
-            text_pen = self._cached_pens[self._speed_band(raw_bytes, config.high_speed_threshold,
-                                                          config.low_speed_threshold,
-                                                          config.medium_speed_threshold)]
+            band = self._speed_band(raw_bytes, config.high_speed_threshold, config.low_speed_threshold,
+                                    config.medium_speed_threshold)
+            text_pen, unit_pen = self._cached_pens[band], self._cached_pens['unit_' + band]
         else:
-            text_pen = self._cached_pens['default']
+            text_pen, unit_pen = self._cached_pens['default'], self._cached_pens['unit_default']
         painter.setPen(text_pen)
 
         # 1. Draw Arrow - or, while paused, leave its cell (through the arrow gap) for the pause glyph
@@ -1529,9 +1549,12 @@ class WidgetRenderer:
         aligned_number_x = number_x + (number_area_width - val_width)
         draw_text(painter, int(aligned_number_x), y, val)
 
-        # 3. Draw Unit
+        # 3. Draw Unit - a step dimmer than the number (#692); same font, so its width is unchanged.
         if not config.hide_unit_suffix:
+            if unit_pen is not None:
+                painter.setPen(unit_pen)
             draw_text(painter, unit_x, y, unit)
+            painter.setPen(text_pen)
 
     # --- Connection-state mark (2.3 C10) ------------------------------------------------------------
 
