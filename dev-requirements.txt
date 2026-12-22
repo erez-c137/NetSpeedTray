@@ -105,7 +105,7 @@ pytest-qt==4.5.0
     # via -r dev-requirements.in
 pytest-timeout==2.4.0
     # via -r dev-requirements.in
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
     # via -r dev-requirements.in
 python-bidi==0.6.12
     # via -r requirements.in
