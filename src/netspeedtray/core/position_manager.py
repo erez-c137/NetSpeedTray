@@ -487,9 +487,10 @@ class PositionCalculator:
     
     def __init__(self) -> None:
         self._last_drag_log_time: float = 0.0
-        # #695: (screen, OS scale, Qt ratio) of a running disagreement, when it started, and
-        # whether the switch to Qt's ratio was logged. None while the two agree.
-        self._scale_mismatch: Optional[Tuple[tuple, float, bool]] = None
+        # #695: per screen, the (OS scale, Qt ratio) of a running disagreement, when it started, and
+        # whether the switch to Qt's ratio was logged. A screen whose scales agree has no entry, and
+        # never resets another screen's (a stuck screen beside a healthy one must still settle).
+        self._scale_mismatch: Dict[Any, Tuple[tuple, float, bool]] = {}
         self._clock: Callable[[], float] = time.monotonic
 
     def placement_scale(self, taskbar_info: TaskbarInfo, screen: Any) -> float:
@@ -519,21 +520,23 @@ class PositionCalculator:
             return os_scale, False   # unreadable (no screen): nothing learned, the tracker is kept
         if not isinstance(qt_scale, (int, float)) or isinstance(qt_scale, bool) or qt_scale <= 0:
             return os_scale, False   # a mocked screen
+        screen_id = name if isinstance(name, str) else None
         if abs(qt_scale - os_scale) < 1e-3:
-            self._scale_mismatch = None
+            self._scale_mismatch.pop(screen_id, None)
             return os_scale, False
-        key = (name if isinstance(name, str) else None, round(os_scale, 3), round(float(qt_scale), 3))
+        key = (round(os_scale, 3), round(float(qt_scale), 3))
         now = self._clock()
-        if self._scale_mismatch is None or self._scale_mismatch[0] != key:
-            self._scale_mismatch = (key, now, False)
+        entry = self._scale_mismatch.get(screen_id)
+        if entry is None or entry[0] != key:
+            self._scale_mismatch[screen_id] = (key, now, False)
             return os_scale, True
-        _, since, logged = self._scale_mismatch
+        _, since, logged = entry
         if (now - since) * 1000.0 < constants.timeouts.QT_SCALE_MISMATCH_GRACE_MS:
             return os_scale, True
         if not logged:
             logger.info("Qt's display scale (%s) still differs from the taskbar's (%s); placing the "
                         "widget with Qt's (#695).", round(float(qt_scale), 3), round(os_scale, 3))
-            self._scale_mismatch = (key, since, True)
+            self._scale_mismatch[screen_id] = (key, since, True)
         return float(qt_scale), False
 
     def calculate_position(self, taskbar_info: TaskbarInfo, widget_size: Tuple[int, int], config: Dict[str, Any],

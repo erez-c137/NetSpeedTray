@@ -234,3 +234,17 @@ def test_drop_offset_is_measured_with_the_placement_scale():
         InputHandler._save_dragged_position(fake)
     (updates,), _ = widget.update_config.call_args
     assert updates["tray_offset_x"] == TRAY_LEFT - 2500 - WIDGET[0]
+
+
+def test_a_healthy_second_screen_does_not_reset_the_stuck_one(calc):
+    """The tracker is per screen: checking a screen whose scales agree (a second monitor) between
+    the stuck screen's ticks must not restart the stuck screen's grace, or it would never settle."""
+    stuck = _Taskbar(_screen(1.0))
+    healthy_screen = _screen(1.75)
+    healthy_screen.name.return_value = "DISPLAY2"
+    healthy = _Taskbar(healthy_screen)
+    for _ in range(int(GRACE_S) + 2):
+        assert calc.placement_scale(healthy, healthy_screen) == 1.75
+        calc.placement_scale(stuck, stuck.get_screen())
+        calc._clock.t += 1.0
+    assert calc.placement_scale(stuck, stuck.get_screen()) == 1.0
