@@ -54,10 +54,12 @@ class MiniGraphSection(QWidget):
 
         layout.addWidget(self._note(self.i18n.GRAPH_NOTE_TEXT))
 
-        # Detailed (every sample) or Trend (a smoothed line) - the look of every mini graph, network and
-        # hardware alike. Grays out with the graph off, like the split toggle.
+        # Trend (a smoothed line), Bars (mirrored per-bucket bars) or Trend + bars (stored "detailed") -
+        # the look of every mini graph, network and hardware alike. Grays out with the graph off, like
+        # the split toggle.
         self.graph_style = Win11ComboBox()
-        style_names = {"detailed": self.i18n.GRAPH_STYLE_DETAILED, "trend": self.i18n.GRAPH_STYLE_TREND}
+        style_names = {"trend": self.i18n.GRAPH_STYLE_TREND, "bars": self.i18n.GRAPH_STYLE_BARS,
+                       "detailed": self.i18n.GRAPH_STYLE_DETAILED}
         for style in constants.config.defaults.GRAPH_STYLE_CHOICES:
             self.graph_style.addItem(style_names[style], style)
         self.graph_style.currentIndexChanged.connect(lambda _i: self.on_change())
@@ -127,6 +129,8 @@ class MiniGraphSection(QWidget):
         self.enable_graph.toggled.connect(lambda _on: self._sync_graph_dependents())
         self.enable_graph.toggled.connect(lambda _on: self._sync_position_card())
         self.graph_split.toggled.connect(lambda _on: self._sync_position_card())
+        self.graph_style.currentIndexChanged.connect(lambda _i: self._sync_split_card())
+        self.graph_style.currentIndexChanged.connect(lambda _i: self._sync_position_card())
 
         # Fixed scale (DU Meter-style): the axis tops out at the advertised plan speed instead of re-fitting
         # to the busiest recent sample. The plan speed is the one already set on the Network page, so there
@@ -201,6 +205,7 @@ class MiniGraphSection(QWidget):
             button.setStyleSheet(swatch_style(c))
             line.setText(c)
         self._sync_style_card()
+        self._sync_split_card()
         self._sync_graph_dependents()
         self._sync_position_card()
 
@@ -248,9 +253,16 @@ class MiniGraphSection(QWidget):
         plan-speed-line toggle out."""
         self._set_card_enabled(self._ceiling_card, bool(self.graph_scale_headroom.currentData()))
 
+    def _bars_style(self) -> bool:
+        """The mirrored Bars style is split already, so separate graphs don't apply to it
+        (widget_paint.split_requested)."""
+        return self.graph_style.currentData() == "bars"
+
     def _sync_split_card(self) -> None:
-        """Separate upload/download graphs split the mini graph, so gray the toggle out while it's off."""
-        self._set_card_enabled(self._split_card, self.enable_graph.isChecked())
+        """Separate upload/download graphs split the mini graph, so gray the toggle out while it's off -
+        and with the Bars style, which shows upload and download apart already. The stored choice
+        is kept either way."""
+        self._set_card_enabled(self._split_card, self.enable_graph.isChecked() and not self._bars_style())
 
     def _sync_graph_dependents(self) -> None:
         """Timespan, opacity, the line colours and the fixed scale (with its headroom / plan line) only
@@ -266,9 +278,10 @@ class MiniGraphSection(QWidget):
 
     def _sync_position_card(self) -> None:
         """The position only places the combined graph: gray it out while the graph is off, and while
-        separate upload/download graphs are on (each panel keeps its graph behind its row)."""
-        self._set_card_enabled(self._position_card,
-                               self.enable_graph.isChecked() and not self.graph_split.isChecked())
+        separate upload/download graphs are on (each panel keeps its graph behind its row) - unless
+        the Bars style sets them aside."""
+        split = self.graph_split.isChecked() and not self._bars_style()
+        self._set_card_enabled(self._position_card, self.enable_graph.isChecked() and not split)
 
     @staticmethod
     def _set_card_enabled(card: SettingCard, enabled: bool) -> None:

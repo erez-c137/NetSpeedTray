@@ -2,8 +2,8 @@
 Render guard for the widget's paint (design-color-scheme.md section 8.5; re-based for the legibility
 package "L", 2.2 rc.2).
 
-Renders the widget - horizontal 48 px, small taskbar 32 px, a 48 px side bar; graph off / Detailed /
-Trend / split; color coding off / on - on a dark and a light taskbar, for three configs: the factory
+Renders the widget - horizontal 48 px, small taskbar 32 px, a 48 px side bar; graph off / Trend + bars
+("detailed") / Trend / Bars / split; color coding off / on - on a dark and a light taskbar, for three configs: the factory
 defaults, an rc.1 "automatic" config and an rc.1 config with custom colours (the #332 case, plus custom
 High / Low / arrow colours). The rc.1 configs go through the real 1.2 -> 1.4 migration, so a change in
 what an upgraded user sees shows up here too.
@@ -19,6 +19,12 @@ Re-written for #692 (2.3, baseline "unit-color-692"): the speed units paint a st
 numbers (constants.renderer.UNIT_COLORS) - the factory and rc1_auto scenarios changed in the unit
 glyphs' pixels only; every rc1_custom scenario (custom colours keep their units) is byte-identical, and
 no frame changed size. test_unit_color.py pins the colours and their contrast.
+
+Re-written for the bar styles (2.3, baseline "graph-bars"): "detailed" became Trend + bars (the bars
+under the Trend lines) and a "bars" graph scenario was added (the mirrored Bars style). Only the
+"detailed" scenarios changed; every graph_off / trend / split scenario is byte-identical to
+"unit-color-692", and no frame changed size. test_mini_graph_style.py pins the bar geometry and
+test_legibility.py the halo around the digits for every style.
 
     python <this file> --write <json> [--png-dir DIR]
 
@@ -40,13 +46,14 @@ from pathlib import Path
 from PyQt6.QtCore import QRect, Qt
 from PyQt6.QtGui import QColor, QImage, QPainter
 
-BASELINE = "unit-color-692"
+BASELINE = "graph-bars"
 
 LAYOUTS = ("bar48", "bar32", "side48")
 GRAPHS = {
     "graph_off": dict(graph_enabled=False),
     "detailed": dict(graph_enabled=True, graph_style="detailed"),
     "trend": dict(graph_enabled=True, graph_style="trend"),
+    "bars": dict(graph_enabled=True, graph_style="bars"),
     "split": dict(graph_enabled=True, graph_style="trend", graph_split_directions=True),
 }
 CODING = {"coding_off": dict(color_coding=False), "coding_on": dict(color_coding=True)}

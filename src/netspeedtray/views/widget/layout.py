@@ -631,8 +631,8 @@ class WidgetLayoutManager:
     def _split_graphs(self) -> bool:
         """Separate upload/download graphs are on (they need the mini graph itself on) - same rule as
         widget_paint.split_active, read from the widget's config dict."""
-        cfg = self.widget.config
-        return bool(cfg.get("graph_enabled", False) and cfg.get("graph_split_directions", False))
+        from netspeedtray.utils.widget_paint import split_requested
+        return split_requested(self.widget.config)
 
     def _horizontal_dock_height(self, edge: "constants.TaskbarEdge", taskbar_info: Any, dpi_scale: float) -> float:
         """Visible taskbar height (logical px) to size a horizontal-taskbar widget to.

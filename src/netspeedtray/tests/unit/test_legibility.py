@@ -87,8 +87,8 @@ def _text_core(arr):
 GRAPH_MAGENTA = dict(graph_upload_color="#FF00FF", graph_download_color="#FF00FF", default_color="#FFFFFF")
 
 
-@pytest.mark.parametrize("style", ["detailed", "trend"])
-@pytest.mark.parametrize("dpr", [1.0, 1.5, 2.0])
+@pytest.mark.parametrize("style", ["detailed", "trend", "bars"])
+@pytest.mark.parametrize("dpr", [1.0, 1.25, 1.5, 1.75, 2.0])
 def test_the_graph_is_erased_around_every_glyph(q_app, style, dpr):
     """A steady 40 Mbps fill sits behind both text rows. Within the halo radius (1.5 px x the pixel
     ratio) of any glyph pixel there is no graph colour left; away from the text the graph is drawn."""
@@ -183,8 +183,11 @@ def test_the_halo_costs_little(q_app):
 
 # --------------------------------------------------------------------------- 2a / 3a: the graph itself
 
-def test_the_detailed_fill_starts_at_alpha_80():
-    assert constants.renderer.DETAILED_FILL_ALPHA == 80
+def test_the_bars_are_alpha_190_under_the_graph_opacity():
+    """The bar styles (2.3) fill at a constant alpha 190 (no gradient), and the graph opacity setting
+    still applies on top - at the default 66 % a bar is ~49 % opaque, below the 120-alpha top of the
+    pre-legibility Detailed fill, and the halo cuts it away from the glyphs like any graph."""
+    assert constants.renderer.BAR_ALPHA == 190
     assert D.DEFAULT_GRAPH_OPACITY == 66          # unchanged, on purpose
 
 

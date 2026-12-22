@@ -65,15 +65,28 @@ class RendererConstants:
     # average): trades the edge's lag against its per-second wag. Numbers in trend_smooth's docstring.
     TREND_EDGE_SLOPE_DAMPING: Final[float] = 0.5
     TREND_LINE_WIDTH: Final[float] = 1.75
-    # Top alpha of an optional fill under a trend line, fading to 0 at the bottom like Detailed's
-    # (whose top alpha is 120). 0 = no fill, the choice: rendered side by side, a faint wash (36) was
+    # Top alpha of an optional fill under a trend line, fading to 0 at the bottom like the pre-2.3
+    # Detailed graph's (whose top alpha was 120). 0 = no fill, the choice: rendered side by side, a faint wash (36) was
     # all but invisible on a dark bar at 1x and only tinted the text behind it on a light one - the
     # Trend style's point is a clean line. Kept as a one-number switch.
     TREND_FILL_ALPHA: Final[int] = 0
-    # Top alpha of the Detailed style's fill gradient (fades to 0 at the bottom). 120 before the
-    # legibility package; with the blend now plain SourceOver (no additive "glow") 80 keeps the area
-    # readable as an area without washing out the digits it sits behind.
-    DETAILED_FILL_ALPHA: Final[int] = 80
+
+    # --- Mini graph bars ("bars" and "detailed" = Trend + bars) ---
+    # One bar per time bucket, each the MEAN of its samples (so the area under the bars is the data
+    # moved). The bucket's width comes from pixels, not time: a BAR_PITCH_PX slot (BAR_WIDTH_PX of bar,
+    # the rest a gap) at 100 %, scaled by the display's device pixel ratio and snapped to whole device
+    # pixels - bar_grid() - so the gaps stay sharp at 125 / 150 / 175 %. The bucket's duration is the
+    # graph's timespan spread over the slots, and buckets sit on wall-clock multiples of it, so a bar
+    # keeps its height as the samples scroll (only the newest, still-filling bar moves).
+    BAR_PITCH_PX: Final[float] = 3.0
+    BAR_WIDTH_PX: Final[float] = 2.0
+    # Bar fill alpha (0-255), under the graph opacity setting. Constant (no gradient): a bar is a value.
+    BAR_ALPHA: Final[int] = 190
+    # "Bars" is mirrored around a thin center line: the top row's direction grows up from it, the bottom
+    # row's down, each half on its own scale. The line is the text color at this alpha, BAR_CENTER_LINE_PX
+    # thick (logical, snapped to whole device pixels).
+    BAR_CENTER_LINE_ALPHA: Final[float] = 0.18
+    BAR_CENTER_LINE_PX: Final[float] = 1.0
 
     # --- Erasing halo (legibility "L", item 1) ---
     # With the mini graph on, the graph is drawn into its own layer and a soft outline around every text

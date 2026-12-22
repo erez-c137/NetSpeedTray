@@ -117,8 +117,18 @@ SPLIT_PHASES: Tuple[str, str] = ("network_upload", "network_download")
 
 
 def split_active(config: RenderConfig) -> bool:
-    """Separate upload/download graphs are on - they need the mini graph itself to be on."""
-    return bool(config.graph_enabled and config.graph_split_directions)
+    """Separate upload/download graphs are on - they need the mini graph itself to be on, and a style
+    that isn't split already (the "bars" style mirrors upload and download in one graph)."""
+    return split_requested({"graph_enabled": config.graph_enabled,
+                            "graph_split_directions": config.graph_split_directions,
+                            "graph_style": config.graph_style})
+
+
+def split_requested(config: Dict[str, Any]) -> bool:
+    """split_active, read from a config dict (the widget's layout and Auto-Cycle code): the mini graph
+    on, separate upload/download graphs on, and a style other than the mirrored "bars"."""
+    return bool(config.get("graph_enabled", False) and config.get("graph_split_directions", False)
+                and config.get("graph_style", constants.config.defaults.DEFAULT_GRAPH_STYLE) != "bars")
 
 
 def split_network_phases(swap_upload_download: bool) -> List[str]:
