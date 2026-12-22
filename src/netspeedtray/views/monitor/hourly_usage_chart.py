@@ -1,6 +1,6 @@
 """A single-day volume chart, using Qt's painter and the same buckets as the table."""
 from PyQt6.QtCore import QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter
+from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import QWidget
 
 from netspeedtray.constants.graph import graph as G
@@ -48,10 +48,17 @@ class HourlyUsageChart(QWidget):
         stroke = QColor(self._colors["card_stroke"])
         painter.setPen(stroke)
         painter.drawLine(plot.bottomLeft(), plot.bottomRight())
+        # A contrast theme (the Monitor's rule, as app_list's activity bar): bars in Highlight and the
+        # selected hour OUTLINED in the text color - a slot filled with the text color behind Highlight
+        # bars read as one solid block. Otherwise the selected slot is filled in the card stroke.
+        high_contrast = bool(self._colors.get("high_contrast"))
+        selected_slot = None
         for index, (timestamp, label, volume) in enumerate(self._hours):
             x = plot.left() + index * step
             if timestamp == self._selected:
-                painter.fillRect(QRectF(x, plot.top(), step, plot.height()), stroke)
+                selected_slot = QRectF(x, plot.top(), step, plot.height())
+                if not high_contrast:
+                    painter.fillRect(selected_slot, stroke)
             if volume is not None:
                 height = max(G.HOURLY_CHART_MIN_BAR_HEIGHT,
                              (plot.height() - G.HOURLY_CHART_TOP_HEADROOM) * volume / self._maximum)
@@ -66,6 +73,13 @@ class HourlyUsageChart(QWidget):
                                     min(every * step, plot.right() - x), G.HOURLY_CHART_LABEL_HEIGHT)
                 painter.setPen(QColor(self._colors["text_secondary"]))
                 painter.drawText(label_rect, Qt.AlignmentFlag.AlignLeft, label)
+        if high_contrast and selected_slot is not None:
+            pen = QPen(stroke)
+            pen.setWidthF(G.HOURLY_CHART_HC_SELECTION_PEN)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            inset = G.HOURLY_CHART_HC_SELECTION_PEN / 2
+            painter.drawRect(selected_slot.adjusted(inset, inset, -inset, -inset))
         painter.end()
 
     def mousePressEvent(self, event) -> None:

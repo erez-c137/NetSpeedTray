@@ -121,6 +121,7 @@ class GraphConstants:
     HOURLY_CHART_LABEL_TAIL_SLOTS: Final[int] = 2
     HOURLY_CHART_LABEL_GAP: Final[float] = 4.0       # px between the baseline and the labels
     HOURLY_CHART_LABEL_HEIGHT: Final[float] = 18.0
+    HOURLY_CHART_HC_SELECTION_PEN: Final[float] = 2.0  # px, the selected hour's outline in a contrast theme
 
     # --- Text and Labels ---
     WINDOW_TITLE: Final[str] = f"{app.APP_NAME} - Network Speed Graph"
