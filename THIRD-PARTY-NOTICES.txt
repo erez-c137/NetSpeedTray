@@ -42,7 +42,7 @@ Summary
 * numpy 2.5.5
     Licence: BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 (bundles OpenBLAS, BSD-3-Clause)
     https://numpy.org
-* nvidia-ml-py 13.615.71
+* nvidia-ml-py 13.620.70
     Licence: BSD-3-Clause
     https://pypi.org/project/nvidia-ml-py/
 * packaging 26.3
@@ -75,7 +75,7 @@ Summary
 * pywin32 312
     Licence: PSF-2.0
     https://github.com/mhammond/pywin32
-* pyzes 0.1.4
+* pyzes 0.1.5
     Licence: MIT
     https://github.com/oneapi-src/level-zero/tree/master/bindings/sysman/python
 * six 1.17.0
@@ -3789,7 +3789,7 @@ See <http://creativecommons.org/publicdomain/zero/1.0/>.
 
 
 ====================================================================================================
-nvidia-ml-py 13.615.71
+nvidia-ml-py 13.620.70
 Licence: BSD-3-Clause
 Home: https://pypi.org/project/nvidia-ml-py/
 ====================================================================================================
@@ -7858,7 +7858,7 @@ you can open this from Pythonwin->Help, or from the start menu.
 
 
 ====================================================================================================
-pyzes 0.1.4
+pyzes 0.1.5
 Licence: MIT
 Home: https://github.com/oneapi-src/level-zero/tree/master/bindings/sysman/python
 ====================================================================================================
