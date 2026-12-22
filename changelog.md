@@ -207,12 +207,15 @@ faster Monitor on long histories.
   aside just enough and goes back when the tray shrinks; if the spot no longer fits it falls back to
   normal placement until it does; "Hide while app buttons cover the widget" still hides it. The spot is
   recorded once the taskbar has settled, and a Settings preview of Lock off never drops it. ([#647],
-  [#689])
+  [#689], [#705])
 - **Times follow your language's own clock** (3:05 PM / 15:05 / 오후 3:05) everywhere they appear - the
   widget's "since …", the Monitor and the notifications. ([#683])
 
 ### Fixed
 
+- **"Slow" in the already-running panel now says why.** Right after an outage the panel could read
+  "Router: Slow · 0 ms" with nothing slow about the delay - the loss behind it was only on the
+  Overview. It now adds the loss, as the Overview does ("· 20% loss"). ([#705])
 - **Automatic speed units showed B/s and bps.** The automatic entries say "KB/s · MB/s · GB/s" (or
   "Kbps · Mbps · Gbps", and the KiB ones), but anything under one kilo-unit dropped to the base unit.
   Now 300 B/s reads 0.3 KB/s and idle reads 0.0 KB/s, in the widget, the side taskbar's compact readout
@@ -323,6 +326,7 @@ faster Monitor on long histories.
 [#701]: https://github.com/erez-c137/NetSpeedTray/pull/701
 [#702]: https://github.com/erez-c137/NetSpeedTray/pull/702
 [#703]: https://github.com/erez-c137/NetSpeedTray/pull/703
+[#705]: https://github.com/erez-c137/NetSpeedTray/pull/705
 [@Askeleid]: https://github.com/Askeleid
 [@Bobmorton-TX]: https://github.com/Bobmorton-TX
 [@cscsanaki]: https://github.com/cscsanaki
