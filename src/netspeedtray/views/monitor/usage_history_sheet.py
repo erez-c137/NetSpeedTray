@@ -158,7 +158,7 @@ class UsageHistorySheet(QDialog):
         self._hour_date.hide()
         head.addWidget(self._hour_date)
         self._back_btn = QPushButton(self._tr("USAGE_HISTORY_BACK_TO_DAYS", "Back to days"))
-        self._back_btn.setStyleSheet(su.button_style())
+        self._back_btn.setStyleSheet(su.monitor_button_style())
         self._back_btn.clicked.connect(self._back_to_days)
         self._back_btn.hide()
         head.addWidget(self._back_btn)
@@ -208,7 +208,7 @@ class UsageHistorySheet(QDialog):
 
         foot = QHBoxLayout()
         self._hours_btn = QPushButton(self._tr("USAGE_HISTORY_HOURLY", "Usage by hour"))
-        self._hours_btn.setStyleSheet(su.button_style())
+        self._hours_btn.setStyleSheet(su.monitor_button_style())
         self._hours_btn.setEnabled(False)               # until a day is selected
         self._hours_btn.clicked.connect(self._open_selected_day)
         foot.addWidget(self._hours_btn)
