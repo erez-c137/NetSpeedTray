@@ -75,7 +75,7 @@ ALSO
 
 ---
 
-## [2.2.3] - December 14, 2026
+## [2.2.3] - December 22, 2026
 
 "Right readings": the GPU number comes from the card maker's own driver library, so it matches
 NVIDIA's, AMD's and Intel's tools, CPU temperature and Intel power show on non-English Windows,
@@ -201,6 +201,13 @@ app, and clicking the widget no longer takes the keyboard from a game.
 - **A hand-edited settings file can't stop the app from starting.** A list or object where the speed
   unit belongs now falls back to the default, and absurdly nested JSON is set aside as `.corrupt` like
   any other unreadable file. ([#652])
+- **A rare crash as the Monitor's support card folded away.** Its closing animation could outlive the
+  card and call back into it after it was gone. Found by the test suite; no report of it in the wild.
+  ([#686])
+
+  *Under the hood: the animation's `finished` signal went to a Python lambda that captured the card,
+  and the cyclic GC could free it mid-animation. It now connects only to Qt's own slots (`hide`,
+  `deleteLater`).*
 
 ### Localization
 
@@ -223,7 +230,7 @@ app, and clicking the widget no longer takes the keyboard from a game.
   native crash in the full suite - tests passed a fake taskbar HWND, so hooks leaked. No effect on the
   real app is known. ([#646], [#652])
 - fonttools 4.68.0 -> 4.69.1, by hand (Dependabot [#637] dropped the win32 pins).
-- Tests: RELEASE-DAY passed, 46 skipped - the full suite on the release commit (2.2.2: 9,974).
+- Tests: 10,394 passed, 46 skipped - the full suite on the release commit (2.2.2: 9,974).
 
 [#637]: https://github.com/erez-c137/NetSpeedTray/pull/637
 [#638]: https://github.com/erez-c137/NetSpeedTray/discussions/638
@@ -243,6 +250,7 @@ app, and clicking the widget no longer takes the keyboard from a game.
 [#669]: https://github.com/erez-c137/NetSpeedTray/pull/669
 [#679]: https://github.com/erez-c137/NetSpeedTray/pull/679
 [#680]: https://github.com/erez-c137/NetSpeedTray/issues/680
+[#686]: https://github.com/erez-c137/NetSpeedTray/pull/686
 [@Askeleid]: https://github.com/Askeleid
 [@bungyblue]: https://github.com/bungyblue
 [@cscsanaki]: https://github.com/cscsanaki
