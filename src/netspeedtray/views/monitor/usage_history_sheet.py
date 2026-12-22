@@ -220,6 +220,12 @@ class UsageHistorySheet(QDialog):
         self._export_btn.clicked.connect(self._export)
         foot.addWidget(self._export_btn)
         root.addLayout(foot)
+        # No default button: the tables emit activated on Enter and then ignore the key, so the same
+        # Enter reaches QDialog, which clicks its default button - "Back to days" once it has focus
+        # (auto-default), so Enter on a day row opened its hours and bounced straight back.
+        for btn in (self._back_btn, self._hours_btn, self._export_btn):
+            btn.setAutoDefault(False)
+            btn.setDefault(False)
         self._start_load()
 
     # ------------------------------------------------------------------ building

@@ -221,6 +221,31 @@ def test_switching_days_drops_an_older_hourly_read(qt_owned, qtbot):
     assert sheet._hours[0].start.date() == yesterday
 
 
+@pytest.mark.parametrize("key", [Qt.Key.Key_Return, Qt.Key.Key_Enter])
+def test_enter_on_a_day_opens_its_hours_and_stays_there(qt_owned, qtbot, key):
+    """The table emits activated on Enter and then ignores the key, so the same Enter reaches the
+    dialog - which clicked "Back to days" (an auto-default button that had just taken focus) and
+    bounced straight back to the days. No sheet button is a default button."""
+    sheet, ws = _sheet(qt_owned)
+    opened = []
+    ws.get_metered_hourly_volume = lambda day, end_time=None: (
+        opened.append(day) or [HourVolume(local_day_bounds(day)[0], 0, 100, False)])
+    sheet.show()
+    qtbot.waitExposed(sheet)
+    qtbot.waitUntil(sheet.is_loaded)
+    sheet.activateWindow()
+    sheet._table.setFocus()
+    sheet._table.setCurrentCell(1, 0)
+    qtbot.keyClick(sheet._table, key)
+    assert sheet._hour_day == TODAY - timedelta(days=1)
+    qtbot.waitUntil(lambda: sheet._hour_table.isVisible())
+    assert sheet._table.isHidden() and opened == [TODAY - timedelta(days=1)]
+    qtbot.keyClick(sheet._hour_table, key)                      # Enter on an hour does nothing either
+    assert sheet._hour_day == TODAY - timedelta(days=1) and sheet._hour_table.isVisible()
+    from PyQt6.QtWidgets import QPushButton
+    assert not any(b.autoDefault() or b.isDefault() for b in sheet.findChildren(QPushButton))
+
+
 def test_usage_by_hour_opens_the_selected_day_and_only_on_days(qt_owned, qtbot):
     sheet, ws = _sheet(qt_owned)
     opened = []
