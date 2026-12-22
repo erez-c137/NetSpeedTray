@@ -1565,10 +1565,13 @@ class PositionManager(QObject):
     def _tray_edge_toward_widget(info: Any, edge: Any,
                                  scale: Optional[float] = None) -> Optional[Tuple[float, int]]:
         """(where the tray END starts, the normal placement's gap to it), logical px - the edge a
-        locked widget keeps clear of. A top/bottom bar: the tray's left, or the Win11 Widgets button's
-        left when the button sits beside the tray (a left-aligned bar; review 5 - the normal spot steps
-        left of it, _clear_of_widgets_button), with that placement's gaps (TRAY_EDGE_MIN_GAP_PX, #161;
-        WIDGETS_BUTTON_MIN_GAP_PX). A native side bar: its tray end (``geo.end`` - the tray, or the
+        locked widget keeps clear of. A top/bottom bar: the tray's left with TRAY_EDGE_MIN_GAP_PX
+        (#161); the Win11 Widgets button is not part of it here - _locked_spot steps a locked widget
+        left of the button the way the normal placement does (_clear_of_widgets_button), only when the
+        button lies between the widget and the tray. Counting any button left of the tray took the one
+        at the far left of a CENTERED bar (the Win11 default) as the tray end, so every locked spot
+        stepped aside to a negative x and fell back to the normal placement (2.3.0-alpha.1 VM pass).
+        A native side bar: its tray end (``geo.end`` - the tray, or the
         Widgets button beside it) with TRAY_EDGE_MIN_GAP_PX, as side_bar_y_limits; a classic one: the
         tray's top with the default tray_offset_y. None when there is no usable tray rect (a Win11
         secondary bar). ``scale``: the placement's (placement_scale, #695), else the taskbar's."""
@@ -1585,17 +1588,8 @@ class PositionManager(QObject):
             # As the normal placement converts it (the tray rect is the primary bar's, at the origin).
             if side:
                 return float(round(tray[1] / dpi)), constants.config.defaults.DEFAULT_TRAY_OFFSET_Y
-            tray_left = float(round(tray[0] / dpi))
-            best = (tray_left, max(constants.config.defaults.DEFAULT_TRAY_OFFSET_X,
-                                   constants.layout.TRAY_EDGE_MIN_GAP_PX))
-            span = widgets_button_span_x(info, dpi, 0.0)
-            if span is not None:
-                w_left, w_right = span
-                w_gap = constants.layout.WIDGETS_BUTTON_MIN_GAP_PX
-                # Beside the tray only (the same test _clear_of_widgets_button makes; 1 px of DPI slack).
-                if w_left < tray_left and w_right <= tray_left + 1 and w_left - w_gap < best[0] - best[1]:
-                    best = (float(w_left), w_gap)
-            return best
+            return float(round(tray[0] / dpi)), max(constants.config.defaults.DEFAULT_TRAY_OFFSET_X,
+                                                    constants.layout.TRAY_EDGE_MIN_GAP_PX)
         except Exception:
             return None
 
@@ -1632,6 +1626,13 @@ class PositionManager(QObject):
             # covers it (it runs from tray_edge to the bar's end).
             if tray_edge is not None and x + width > tray_edge - gap:
                 x = math.floor(tray_edge - gap - width)     # the tray grew into the spot: step aside
+            if tray_edge is not None and not user_placed_horizontal_offset(self._state.config):
+                # A Widgets button between the widget and the tray (a left-aligned bar) that grew
+                # into the spot: left of it, as the normal placement steps (review 5). The same test,
+                # so a button wholly left of the widget (a centered bar's, at the far left) never moves
+                # it; a position the user dragged to is never overridden there, nor here.
+                x = PositionCalculator._clear_of_widgets_button(info, x, width, tray_edge, scale,
+                                                                geo.left(), 0.0)
             if x < geo.left() or x + width > geo.right() + 1:
                 return None, "the locked spot is off the taskbar"
             return ScreenPosition(x, normal.y), "ok"
