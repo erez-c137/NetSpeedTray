@@ -188,6 +188,39 @@ class PaintColors(Dict[str, Any]):
     # Which half of the scheme was painted: True light backdrop (light taskbar, or a light widget
     # background), False dark - backdrop_is_light, the same answer the themed colours were picked by.
     light: Optional[bool] = None
+    # The speed units' colours (#692): {text stem: hex} for default_color and the three bands
+    # (unit_colors). paint_colors always sets it; None only on a hand-built PaintColors.
+    units: Optional[Dict[str, str]] = None
+
+
+def unit_colors(config: Dict[str, Any], colors: Dict[str, str], light: bool, high_contrast: bool,
+                shell_light: Optional[bool] = None) -> Dict[str, str]:
+    """The colour each speed UNIT is painted in (#692): a step dimmer than its number, so the number leads.
+
+    - A factory text colour (``colors[stem]`` equal to that theme half's default) gets its twin from
+      ``constants.renderer.UNIT_COLORS`` - provided the twin still reads at UNIT_MIN_CONTRAST on what the
+      text really sits on (``seen_backdrop``: an opaque widget background or an accent bar can be darker
+      or lighter than the reference taskbars the twins were checked against). Otherwise the number's own.
+    - A colour the user picked keeps its unit the same colour. Deriving one would need a contrast margin
+      we cannot know: we see the reference taskbar, not a bar repainted by a taskbar mod or the wallpaper
+      under a transparent one, and a user who picked a quiet colour has already spent the margin. Their
+      colour, as picked, is the one they judged readable.
+    - High Contrast: never dimmed - every unit is its number's colour (the system text colour).
+    """
+    stems = constants.renderer.UNIT_COLORS
+    if high_contrast:
+        return {stem: colors[stem] for stem in stems}
+    defaults = constants.config.defaults.THEMED_COLOR_DEFAULTS
+    i = 1 if light else 0
+    backdrop = seen_backdrop(config, shell_light)
+    out: Dict[str, str] = {}
+    for stem, twins in stems.items():
+        value = colors[stem]
+        if _is_hex(value) and value.upper() == defaults[stem][i].upper():
+            out[stem] = legible_on(twins[i], backdrop, value, floor=constants.renderer.UNIT_MIN_CONTRAST)
+        else:
+            out[stem] = value
+    return out
 
 
 def paint_colors(config: Dict[str, Any], light: Optional[bool] = None) -> PaintColors:
@@ -221,10 +254,12 @@ def paint_colors(config: Dict[str, Any], light: Optional[bool] = None) -> PaintC
             colors[stem] = text
         colors.high_contrast = True
         colors.coding_off = True
+        colors.units = unit_colors(config, colors, light, True, shell_light)
         return colors
     if app.accent_on:
         if not app.accent_bar:
             colors.coding_off = True
+            colors.units = unit_colors(config, colors, light, False, shell_light)
             return colors
         backdrop = seen_backdrop(config, shell_light)
         fallback = default_text_on(config, colors, light, backdrop)
@@ -236,6 +271,7 @@ def paint_colors(config: Dict[str, Any], light: Optional[bool] = None) -> PaintC
             colors[stem] = painted
         colors.backdrop = backdrop
         colors.replaced = tuple(replaced)
+    colors.units = unit_colors(config, colors, light, False, shell_light)
     return colors
 
 
