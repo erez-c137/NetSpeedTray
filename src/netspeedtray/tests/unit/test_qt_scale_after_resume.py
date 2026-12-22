@@ -141,3 +141,96 @@ def test_settled_mismatch_lets_the_drag_reach_the_tray(calc):
     res = _drag(calc, tb)
     assert res.x() == TRAY_LEFT - WIDGET[0] - constants.layout.TRAY_EDGE_MIN_GAP_PX
     assert res.y() == 2076 + (84 - WIDGET[1]) // 2
+
+
+# --- Lock position (#647) on the #695 screen: the reporter's widget was locked by the tray ---------
+
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from netspeedtray.core.input_handler import InputHandler
+from netspeedtray.core.position_manager import PositionManager, WindowState
+from netspeedtray.utils.taskbar_utils import TaskbarInfo
+
+
+def _locked_bar(qt_ratio):
+    tb = MagicMock(spec=TaskbarInfo)
+    tb.hwnd = 2884060
+    tb.rect = (0, 2076, 3840, 2160)
+    tb.dpi_scale = 1.75
+    tb.tasklist_rect = None
+    tb.widgets_rect = None
+    tb.toolbars_rect = None
+    tb.get_tray_rect.return_value = (TRAY_LEFT, 2076, 3840, 2160)
+    tb.get_edge_position.return_value = constants.taskbar.edge.BOTTOM
+    tb.get_screen.return_value = _screen(qt_ratio)
+    return tb
+
+
+def _locked_manager(config):
+    widget = MagicMock()
+    widget.width.return_value, widget.height.return_value = WIDGET
+    widget.isVisible.return_value = True
+    widget._dragging = False
+    state = {"pos": QPoint(0, 0)}
+    widget.pos.side_effect = lambda: state["pos"]
+    widget.move.side_effect = lambda x, y: state.__setitem__("pos", QPoint(x, y))
+    pm = PositionManager(WindowState(config=config, widget=widget, taskbar_info=None))
+    pm._lock_settle_s = 0.0
+    pm._calculator._clock = _Clock()
+    saved = []
+    pm.on_lock_persist = saved.append
+    return pm, state, saved
+
+
+def _refresh(pm, tb):
+    pm.update_position(fresh_taskbar_info=tb, _float_refreshed=True)
+
+
+def test_locked_widget_records_no_spot_while_the_scales_settle_then_docks_by_the_tray():
+    """After the standby: no spot is recorded from the not-yet-trusted placement, and once the grace
+    runs out the locked widget is recorded - and stays - by the tray, not at ~40 % of the bar."""
+    config = {"position_locked": True}
+    pm, state, saved = _locked_manager(config)
+    tb = _locked_bar(1.0)
+    _refresh(pm, tb)
+    pm._calculator._clock.t += GRACE_S - 1
+    _refresh(pm, tb)
+    assert saved == []                                     # inside the grace: nothing recorded
+    pm._calculator._clock.t += 1.5
+    _refresh(pm, tb)
+    by_tray = TRAY_LEFT - WIDGET[0] - GAP
+    assert state["pos"].x() == by_tray
+    (records,) = saved[-1].values()
+    assert [r["x"] for r in records.values()] == [by_tray]
+    _refresh(pm, tb)
+    assert state["pos"].x() == by_tray
+
+
+def test_locked_spot_steps_clear_of_the_tray_with_qt_ratio():
+    """A spot recorded in the stuck state that the tray grows into steps aside by the tray's real
+    left edge (2669 physical = 2669 logical at Qt's 1.00), not by 2669 / 1.75."""
+    tb = _locked_bar(1.0)
+    spot = {"x": 2620, "y": 2094, "w": WIDGET[0], "h": WIDGET[1]}
+    # Under both scales' keys, so this pins the tray edge itself, not which record is found.
+    config = {"position_locked": True,
+              "locked_positions": {PositionManager._lock_key(tb, s): dict(spot) for s in (1.0, 1.75)}}
+    pm, state, _saved = _locked_manager(config)
+    _refresh(pm, tb)
+    pm._calculator._clock.t += GRACE_S + 0.1
+    _refresh(pm, tb)
+    assert state["pos"].x() == TRAY_LEFT - GAP - WIDGET[0]
+
+
+def test_drop_offset_is_measured_with_the_placement_scale():
+    """A drop by the tray in the stuck state saves the offset the placement will re-apply there."""
+    widget = SimpleNamespace(config={}, pos=lambda: QPoint(2500, 2094), width=lambda: WIDGET[0],
+                             update_config=MagicMock())
+    pm = MagicMock()
+    pm.is_floating.return_value = False
+    pm.placement_scale.return_value = 1.0
+    fake = SimpleNamespace(widget=widget, position_manager=pm, logger=MagicMock())
+    with patch("netspeedtray.utils.taskbar_utils.get_taskbar_info", return_value=_locked_bar(1.0)):
+        InputHandler._save_dragged_position(fake)
+    (updates,), _ = widget.update_config.call_args
+    assert updates["tray_offset_x"] == TRAY_LEFT - 2500 - WIDGET[0]
