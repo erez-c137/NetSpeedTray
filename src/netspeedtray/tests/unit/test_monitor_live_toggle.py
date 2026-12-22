@@ -5,6 +5,7 @@ Network + Hardware tabs stay in sync); the LiveToggle pill is a thin view bound 
 Pausing must NEVER load matplotlib (it's the cheap path), and resuming must refresh once so the frozen
 view jumps to "now". The pill must reflect a state change no matter which surface caused it.
 """
+from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -67,6 +68,63 @@ def test_host_always_opens_live_even_if_config_says_paused(q_app):
     # A stale config from before pause became transient must not reopen the Monitor frozen.
     h, _c = _host(live=False)
     assert h.is_live is True
+
+
+def _loaded_host(monkeypatch, *dates):
+    from netspeedtray.views.graph.coordinator import GraphCoordinator
+
+    host, _ = _host()
+    host._loaded = True
+    host.renderer = MagicMock()
+    host.coordinator = GraphCoordinator(host)
+    monkeypatch.setattr(host, "_time_range", lambda: dates)
+    monkeypatch.setattr(host, "_net_styles", lambda _seq: {})
+    requests = []
+    host.request_data_processing.connect(requests.append)
+    return host, requests
+
+
+@pytest.mark.parametrize("period,days,expected_ms", [
+    (0, 30.0, 1000), (8, 4 / 24, 1000), (2, 1.0, 5000), (4, 30.0, 30000), (5, 365.0, 30000),
+])
+def test_live_query_cadence_follows_the_selected_window(q_app, monkeypatch, period, days, expected_ms):
+    end = datetime(2026, 7, 1)
+    host, requests = _loaded_host(monkeypatch, end - timedelta(days=days), end)
+    host._history_period_value = period
+    host.update_graph()
+    assert len(requests) == 1            # the first graph is immediate at any cadence
+    assert host.coordinator.realtime_timer.interval() == expected_ms
+
+
+def test_busy_graph_skips_timer_ticks_and_keeps_only_the_latest_filter(q_app, monkeypatch):
+    end = datetime(2026, 7, 1)
+    host, requests = _loaded_host(monkeypatch, end - timedelta(days=30), end)
+    host.update_graph()
+    first = requests[0]
+    for _ in range(10):
+        host.coordinator.realtime_timer.timeout.emit()
+    host.set_interface_filter("Ethernet")
+    host.set_interface_filter("Wi-Fi")
+    assert requests == [first]
+
+    host._on_data_ready([], 0, 0, first.sequence_id)
+    assert len(requests) == 2 and requests[-1].interface_name == "Wi-Fi"
+    host.renderer.render.assert_not_called()       # the first reply had the previous filter
+    host._on_data_ready([], 0, 0, requests[-1].sequence_id)
+    host.renderer.render.assert_called_once()
+    assert len(requests) == 2
+
+
+def test_graph_worker_error_releases_the_refresh_slot(q_app, monkeypatch):
+    end = datetime(2026, 7, 1)
+    host, requests = _loaded_host(monkeypatch, end - timedelta(days=30), end)
+    host.update_graph()
+    host.set_interface_filter("Wi-Fi")
+    host._on_worker_error("failed read")
+    assert len(requests) == 2 and requests[-1].interface_name == "Wi-Fi"
+    host._on_worker_error("another failed read")
+    host.coordinator.realtime_timer.timeout.emit()
+    assert len(requests) == 3
 
 
 # --- LiveToggle view binding ----------------------------------------------------

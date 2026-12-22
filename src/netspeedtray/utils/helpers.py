@@ -585,6 +585,22 @@ def format_duration_short(secs: float, i18n) -> str:
     return f"{secs}{s_u}"
 
 
+def format_outage_duration(secs: float, i18n) -> str:
+    """How long a connection outage lasted: the ONE rule for the "Back online" / "lost" notifications
+    (core/connection_alerts.py) and the Connection history rows, summary and Copy
+    (views/monitor/connection_history_sheet.py), so one outage never reads "about 3m" on a toast and
+    "2m" in the history.
+
+    Whole seconds below a minute (at least 1s), then whole minutes rounded half up ("1h 5m" from an
+    hour). Nearest, not truncated: the notification says "about", and the history row also prints
+    minute-resolution start/end clocks - a nearest-minute length matches their difference about 3 times
+    in 4, a truncated one only half the time (163 s from 2:19:20 is "2:19 - 2:22 · 3m", not "2m")."""
+    secs = max(0.0, float(secs))
+    if secs >= 59.5:
+        return format_duration_short(math.floor(secs / 60.0 + 0.5) * 60, i18n)
+    return format_duration_short(max(1, math.floor(secs + 0.5)), i18n)
+
+
 def format_decimal(value: float, i18n, places: int = 1) -> str:
     """Format a number with the locale's decimal separator (de/fr/ru/… use ',' not '.').
 
@@ -949,3 +965,55 @@ def tr(i18n, key: str, default: str) -> str:
     if i18n is None:
         return default
     return str(getattr(i18n, key, default))
+
+
+def clock_label(when: datetime, language: Optional[str]) -> str:
+    """A clock time in the UI language's own short time format - 12 h ("3:05 PM", "오후 3:05") or 24 h
+    ("15:05", "15.05") as that language writes it (QLocale's short time format) - with Western digits,
+    as every clock in the app keeps (helpers.fixed_digits). The AM/PM marker is the language's own.
+    Falls back to "HH:MM" if Qt cannot say."""
+    import re
+    try:
+        from PyQt6.QtCore import QLocale, QTime
+        loc = QLocale(str(language or "en_US"))
+        fmt = loc.timeFormat(QLocale.FormatType.ShortFormat)
+        fmt = re.sub(r"[^\S\n]*:?s+", "", fmt)   # never seconds
+        twelve = bool(re.search(r"a|A", fmt))
+        text = QLocale.c().toString(QTime(when.hour, when.minute), fmt)
+        if twelve:
+            c_am, c_pm = QLocale.c().amText(), QLocale.c().pmText()
+            marker = loc.pmText() if when.hour >= 12 else loc.amText()
+            for c_mark in (c_pm, c_am, c_pm.lower(), c_am.lower()):
+                if c_mark in text:
+                    text = text.replace(c_mark, marker, 1)
+                    break
+        text = text.replace("\u202f", " ").strip()
+        if text and any(ch.isdigit() for ch in text):
+            return text
+    except Exception:
+        pass
+    return when.strftime("%H:%M")
+
+
+def drop_time_label(last: datetime, now: datetime, language: Optional[str]) -> str:
+    """The "last" drop's time: the clock today, else the locale's numeric short date without the year
+    plus the clock ("10/11 4:48 PM", "11.10 16:48") - an old drop must not read as this morning's.
+    The clock is ``clock_label`` (the language's own 12 h / 24 h), the same as the drop
+    notifications', so the widget, the Monitor and a notification always agree. The locale gives the
+    day/month ORDER only: digits stay Western in every language, as every clock and value does
+    (helpers.fixed_digits) - formatted under QLocale "C", never "১১/১০"."""
+    import re
+    hm = clock_label(last, language)
+    if last.date() == now.date():
+        return hm
+    fallback = constants.network.latency.OUTAGE_LAST_DATE_FALLBACK_FORMAT
+    try:
+        from PyQt6.QtCore import QDate, QLocale
+        fmt = QLocale(str(language or "en_US")).dateFormat(QLocale.FormatType.ShortFormat)
+        fmt = re.sub(r"^y+[^dMy]*|[^dMy]*y+", "", fmt).strip() or fallback
+        if "MMM" in fmt:   # a month NAME would be in C (English) - keep it numeric
+            fmt = fmt.replace("MMMM", "M").replace("MMM", "M")
+        day = QLocale.c().toString(QDate(last.year, last.month, last.day), fmt)
+    except Exception:
+        day = f"{last.month}/{last.day}"
+    return f"{day} {hm}"

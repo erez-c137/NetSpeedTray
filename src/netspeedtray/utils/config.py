@@ -503,6 +503,19 @@ class ConfigManager:
                              legacy_style, new_style, migrated["hardware_label_color"])
             changes_made = True
 
+        # hardware_label_color (2.3): the default became "brand_soft" (Soft) for NEW installs only. A
+        # config file without the key belongs to an existing user, whose widget showed what a missing key
+        # meant before 2.3 - "brand", now named Vivid - so it is filled with "brand", never the new
+        # default: nobody's widget changes without them choosing it. Every save since 2.2 writes the key
+        # (_write_atomic writes each schema key), so in practice this is a pre-2.2 file with no
+        # hardware_label_style either (the block above fills it from a legacy style) or a hand-edited
+        # one. A brand-new install never gets here: load() builds it from DEFAULT_CONFIG instead
+        # (reset_to_defaults). Idempotent; runs before _validate_config, which would fill the default.
+        if "hardware_label_color" not in migrated:
+            migrated["hardware_label_color"] = "brand"
+            self.logger.info("Config has no hardware_label_color: keeping the pre-2.3 look ('brand', Vivid)")
+            changes_made = True
+
         if self._migrate_color_scheme(migrated):
             changes_made = True
 

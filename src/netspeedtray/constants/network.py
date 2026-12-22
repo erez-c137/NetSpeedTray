@@ -1,7 +1,7 @@
 """
 Constants related to network speeds, units, and interfaces.
 """
-from typing import Dict, Final, Set, List
+from typing import Dict, Final, Set, List, Tuple
 
 class UnitConstants:
     """Constants for unit conversions and i18n keys for labels."""
@@ -215,6 +215,9 @@ class LatencyConstants:
     # before 2.2 are 0/1 for a single echo). The rollups average either shape into a 0-1 rate.
     STAT_GW_TIMEOUT: Final[str] = "latency_gw_timeout"
     STAT_ANCHOR_TIMEOUT: Final[str] = "latency_anchor_timeout"
+    # Persisted per-cycle round-trip time (ms) per hop - written only for a cycle that got a reply.
+    STAT_GW_RTT: Final[str] = "latency_gw"
+    STAT_ANCHOR_RTT: Final[str] = "latency_anchor"
     # Per hop, "lost checks in a row" (2.2.3 F7): written beside a loss row only while > 0 - the
     # length of the current run of lost cycles (a cycle counts as lost from OUTAGE_LOST_FRACTION, the
     # same bar as outage_summary's bad row). The rollups keep MAX(value), so a minute / hour row holds
@@ -276,8 +279,8 @@ class LatencyConstants:
     }
     # RTT series -> the loss series of the same hop (the exporter's loss_pct).
     LOSS_SERIES_FOR: Final[Dict[str, str]] = {
-        "latency_gw": STAT_GW_TIMEOUT,
-        "latency_anchor": STAT_ANCHOR_TIMEOUT,
+        STAT_GW_RTT: STAT_GW_TIMEOUT,
+        STAT_ANCHOR_RTT: STAT_ANCHOR_TIMEOUT,
     }
     # The Good / OK / Slow verdict (the Overview pill and the connection check share it). A hop with
     # no RTT at all is Slow; otherwise the worse of its ms and its loss decides.
@@ -309,6 +312,128 @@ class LatencyConstants:
     # WMI service must never hold the check: past this the check goes on without them (and, with no
     # router known yet, without a router), and the worker thread still ends on time.
     CHECK_DETAILS_TIMEOUT_S: Final[float] = 3.0
+
+
+class ConnectionStateConstants:
+    """The shared connection state (2.3, core/connection_state.py) and Windows' own verdict.
+
+    The drop rule itself is NOT here: the state reads LatencyConstants' OUTAGE_LOST_FRACTION,
+    OUTAGE_MIN_CYCLES, OUTAGE_GAP_SLACK_SEC and OUTAGE_HOP_JOIN_SEC - the persisted rule - so the live
+    state and the history's drop count are one definition."""
+    # After app start / resume / a network change the state reads "starting" until the first
+    # measured cycle. It gives up after this long without one (no route, a silent router) and says
+    # what it can (can't check / disconnected) - it never stays "starting" for good.
+    STARTING_CAP_SEC: Final[float] = 90.0
+    # The span (seconds) the history's loss_history gives a RAW loss row (history_reader's
+    # _LOSS_NATIVE_SPANS[0]): outage_summary splits a run where the next row starts more than
+    # span + OUTAGE_GAP_SLACK_SEC after one, and reaches span + OUTAGE_HOP_JOIN_SEC past a run's last
+    # row to join the other hop's. The live state uses the same span, so it splits and joins where
+    # the history does (pinned by test_connection_state_agreement).
+    RAW_ROW_SPAN_SEC: Final[int] = 1
+    # A failed read of Windows' verdict keeps the last good one this long (the watcher re-reads every
+    # WINDOWS_REFRESH_SEC): one transient failure must not restart the WINDOWS_HOLD_SEC hold.
+    WINDOWS_STALE_SEC: Final[float] = 30.0
+    # Windows' "no internet" / "limited" verdict must hold this long before the state uses it: a
+    # reconnect passes through LocalAccess for ~6 s (S6 cases 5-6).
+    WINDOWS_HOLD_SEC: Final[float] = 10.0
+    # The watcher re-reads Windows' verdict at least this often (~1.5 ms a read, nothing sent), on
+    # top of the NetworkStatusChanged notification - a safety net for a missed event.
+    WINDOWS_REFRESH_SEC: Final[float] = 10.0
+    # NetworkConnectivityLevel (Windows.Networking.Connectivity).
+    WINDOWS_LEVEL_NONE: Final[int] = 0
+    WINDOWS_LEVEL_LOCAL: Final[int] = 1
+    WINDOWS_LEVEL_CONSTRAINED: Final[int] = 2
+    WINDOWS_LEVEL_INTERNET: Final[int] = 3
+    # Stand-down: Windows' verdict is ignored when active probing is off (S6 §3/§4). Both are HKLM
+    # values readable without elevation, read at start and on each network change.
+    PROBING_KEY: Final[str] = r"SYSTEM\CurrentControlSet\Services\NlaSvc\Parameters\Internet"
+    PROBING_VALUE: Final[str] = "EnableActiveProbing"
+    PROBING_POLICY_KEY: Final[str] = r"SOFTWARE\Policies\Microsoft\Windows\NetworkConnectivityStatusIndicator"
+    PROBING_POLICY_VALUE: Final[str] = "NoActiveProbe"
+    # Windows' verdict, persisted as its own lane (design §1.3): 1.0 per probe cycle, written only
+    # while the state is "Windows reports no internet" / "limited". Never a loss series, never
+    # counted as a drop. New metrics rows - no schema change.
+    STAT_WINDOWS_NO_INTERNET: Final[str] = "conn_windows_no_internet"
+    STAT_WINDOWS_LIMITED: Final[str] = "conn_windows_limited"
+    # The hover card's one-time "Double-click for your connection history" line (2.3 C10 teach-in-place)
+    # points at the connection history (C5): while the widget shows a connection mark, a double-click
+    # with the default action (open the Monitor) opens the history instead (input_handler).
+    TEACH_LINE_ENABLED: Final[bool] = True
+
+
+class ConnectionAlertConstants:
+    """Drop / restore notifications (2.3 C1a, core/connection_alerts.py; design-signature §3.1 and the
+    owner's answers of 2026-12-07). They read the ONE connection state - never a second drop rule."""
+    # A drop is notified only once its state has lasted this long (shorter ones are history only).
+    MIN_DOWN_SEC: Final[float] = 60.0
+    # A drop BEGINNING within this long after app start, a resume from sleep or a network switch is
+    # never notified (the 20-cycle sleep/resume gate: 0 toasts).
+    QUIET_AFTER_CHANGE_SEC: Final[float] = 90.0
+    # "Back" is said only once the connection has been back this long (flap debounce).
+    RESTORE_DEBOUNCE_SEC: Final[float] = 15.0
+    # A new drop within this long after a "back" continues the same outage: no new entry, the same
+    # notification is replaced.
+    COALESCE_SEC: Final[float] = 120.0
+    # At most this many "lost" banners per rolling RATE_WINDOW_SEC; the next drop becomes one "keeps
+    # dropping" notice, then silence until the window clears.
+    RATE_LIMIT: Final[int] = 3
+    RATE_WINDOW_SEC: Final[float] = 3600.0
+    # An open "lost" notification whose state is neither still down nor confirmed back for this long
+    # (the router stopped answering pings, another network, checks paused) is removed silently - it
+    # can no longer be confirmed either way, and must not sit in Action Center claiming a drop.
+    STALE_REMOVE_SEC: Final[float] = 600.0
+    # While an outage is open the notifier re-checks its clocks this often (its own timer; nothing
+    # runs while all is well). A gap longer than SLEEP_GAP_SEC between two checks is a sleep (or a
+    # hung GUI): treated like a resume - the outage restores with no duration, a pending one is dropped.
+    TICK_MS: Final[int] = 5_000
+    SLEEP_GAP_SEC: Final[float] = 30.0
+    # Windows' own toast expiry is 3 days; a connection notice is stale long before that.
+    TOAST_EXPIRY_SEC: Final[float] = 24 * 3600.0
+    # The toast group every connection notification shares (Tag = one outage, Group = this).
+    TOAST_GROUP: Final[str] = "connection"
+    # The in-app card (portable builds, or no toast identity) closes itself after this long - counted
+    # only while the user is at the screen (not CARD_MAX_IDLE_S idle, not locked) and the pointer is
+    # not on the card. A card that cannot be shown because of a fullscreen app, a presentation, a
+    # modal dialog of ours or Do not disturb is dropped, never queued - the drop is still in the history.
+    CARD_DISMISS_MS: Final[int] = 15_000
+    # The user is away after this many seconds of no input (or while the session is locked) - the
+    # update offer's rule. A card posted while the user is away is HELD (only the latest one: a
+    # "back" replaces the "lost") and shown on the first input after they return; one held longer
+    # than TOAST_EXPIRY_SEC is dropped silently, as Windows drops an expired toast (2.3, owner 12-10).
+    CARD_MAX_IDLE_S: Final[int] = 120
+    # While a card is held or on screen, its clock (return from away, the dismiss countdown, hover)
+    # is re-checked this often; nothing runs while there is no card.
+    CARD_TICK_MS: Final[int] = 1_000
+    # The pointer on the card pauses its countdown - only once it has come in from outside since the
+    # card appeared (a pointer parked where the card opened is not reading it), and for at most this
+    # many seconds in all (a pointer left resting on it does not keep it up for good).
+    CARD_HOVER_PAUSE_MAX_S: Final[float] = 60.0
+
+
+class ConnectionHistoryConstants:
+    """The connection history sheet (2.3 C5, core/connection_history.py, views/monitor/
+    connection_history_sheet.py). The drop rule is NOT here: every drop comes from
+    summaries.monitor_outages over the persisted loss series - the Overview's own call."""
+    # The sheet's ranges (constants.data.history_period keys - the same windows the Overview's
+    # timeline uses, so a range both show reads the same drops) and the one it opens on.
+    RANGES: Final[Tuple[str, ...]] = ("TIMELINE_24_HOURS", "TIMELINE_WEEK", "TIMELINE_MONTH", "TIMELINE_ALL")
+    DEFAULT_RANGE: Final[str] = "TIMELINE_WEEK"
+    # The latency / loss graph is read in about this many bins across the range (never finer than one
+    # probe cycle): enough for a sheet-wide chart, few enough to read a month in well under a second.
+    GRAPH_BINS: Final[int] = 360
+    # A notification's outage id (its start, epoch s) selects the list row it falls in, or the nearest
+    # one starting within this many seconds of it (the persisted run can start a cycle or two apart).
+    ENTRY_MATCH_SEC: Final[float] = 60.0
+    # An outage the live state still holds is "ongoing" when its last stored row is at most this old:
+    # rows reach the database on the 10 s persist tick, plus the gap rule's slack.
+    ONGOING_LAG_SEC: Final[float] = 45.0
+    # An adapter down/up pair this close to a wake-up or an app start (or to the sleep / exit before
+    # it) is the adapter re-associating, not a disconnect: within RESUME_QUIET_SEC of the wake plus one
+    # link poll (NetworkSpeedConstants.LINK_STATS_POLL_INTERVAL_SEC) it is collapsed away.
+    ADAPTER_WAKE_POLL_SLACK_SEC: Final[float] = 5.0
+    # "Before {date}, only drops recorded by version 2.2.3 or later are shown" - only when the range
+    # reaches more than this far into the hour tier (a month's range ends a few minutes into it).
+    REACH_NOTE_MIN_SEC: Final[int] = 6 * 3600
 
 
 class UsageOdometerConstants:
@@ -386,6 +511,9 @@ class NetworkConstants:
         self.speed = NetworkSpeedConstants()
         self.interface = InterfaceConstants()
         self.latency = LatencyConstants()
+        self.connection = ConnectionStateConstants()
+        self.alerts = ConnectionAlertConstants()
+        self.history = ConnectionHistoryConstants()
         self.usage = UsageOdometerConstants()
         self.metrics = MetricsEndpointConstants()
 

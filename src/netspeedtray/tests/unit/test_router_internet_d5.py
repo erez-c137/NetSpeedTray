@@ -192,14 +192,15 @@ def test_internet_says_checking_until_its_own_reply(tab):
 
 def test_internet_steady_speaks_only_for_what_it_covered(tab):
     """Turned on an hour ago, a 30-day window: "steady since HH:MM", not a month of "steady"."""
+    from netspeedtray.utils.helpers import clock_label
     ov, mw, cfg = tab(_cfg(latency_public_enabled=True))
     mw.latency_anchor = 18.0
     now = datetime.now()
-    # Same calendar day as now: a first sample before midnight reads "since 11/29 23:43" (by design),
+    # Same calendar day as now: a first sample before midnight reads "since 11/29 11:43 PM" (by design),
     # so 50 minutes back from 00:10 made this test fail every night after midnight.
     first = max(now - timedelta(minutes=50), now.replace(hour=0, minute=0, second=0, microsecond=0))
     ov._latency_events = _events(0, hop="anchor", rows=1000, first=first, start=now - timedelta(days=30))
-    assert _plain(ov._connection_health_html(mw)) == f"Internet: steady since {first.strftime('%H:%M')}"
+    assert _plain(ov._connection_health_html(mw)) == f"Internet: steady since {clock_label(first, 'en_US')}"
     ov._latency_events = _events(0, hop="anchor", rows=1000, start=now - timedelta(days=30),
                                  first=now - timedelta(days=30) + timedelta(minutes=2))
     assert _plain(ov._connection_health_html(mw)) == "Internet: steady"   # covers the window

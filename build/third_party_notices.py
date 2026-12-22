@@ -61,7 +61,9 @@ RUNTIME_PACKAGES = {
     "winrt-runtime": ("MIT", "https://github.com/pywinrt/pywinrt"),
     "winrt-windows-foundation": ("MIT", "https://github.com/pywinrt/pywinrt"),
     "winrt-windows-foundation-collections": ("MIT", "https://github.com/pywinrt/pywinrt"),
+    "winrt-windows-data-xml-dom": ("MIT", "https://github.com/pywinrt/pywinrt"),
     "winrt-windows-networking-connectivity": ("MIT", "https://github.com/pywinrt/pywinrt"),
+    "winrt-windows-ui-notifications": ("MIT", "https://github.com/pywinrt/pywinrt"),
     "wmi": ("MIT", "https://github.com/tjguk/wmi"),
 }
 
@@ -72,7 +74,9 @@ VENDORED_FOR_PACKAGE = {
     "winrt-runtime": "winrt/pywinrt-LICENSE.txt",
     "winrt-windows-foundation": "winrt/pywinrt-LICENSE.txt",
     "winrt-windows-foundation-collections": "winrt/pywinrt-LICENSE.txt",
+    "winrt-windows-data-xml-dom": "winrt/pywinrt-LICENSE.txt",
     "winrt-windows-networking-connectivity": "winrt/pywinrt-LICENSE.txt",
+    "winrt-windows-ui-notifications": "winrt/pywinrt-LICENSE.txt",
     "wmi": "wmi/LICENSE.txt",
 }
 

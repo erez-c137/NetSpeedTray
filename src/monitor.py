@@ -13,6 +13,27 @@ import os as _os
 _os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 _os.environ.setdefault("OMP_NUM_THREADS", "1")
 
+# A `netspeedtray:` click (C1a toasts) starts us as `"NetSpeedTray.exe" "%1"`, and Windows does
+# NOT escape a `"` inside %1: `netspeedtray:open" --shutdown "` arrives as real, separate flags
+# (--shutdown, --export-csv --out <dir>, --apply-update ..., Qt's own -platform...). A protocol
+# launch carries exactly one argument, the URI, so everything after it is dropped HERE (right after
+# the BLAS env, which must lead), before the shutdown deadline, the headless flags, crash_log or Qt
+# read it. Every later reader (shutdown_channel, export_cli, update_applier, crash_log, Qt) goes via
+# sys.argv; nothing reads the raw command line (GetCommandLineW). A unit test pins both.
+import sys as _sys
+
+_URI_SCHEME_PREFIX = "netspeedtray:"   # constants.app.URI_SCHEME + ":" (a test pins it)
+
+
+def _strip_protocol_argv(argv: list) -> list:
+    """In place: when argv[1] is a `netspeedtray:` URI, drop every argument after it."""
+    if len(argv) > 1 and str(argv[1]).lower().startswith(_URI_SCHEME_PREFIX):
+        del argv[2:]
+    return argv
+
+
+_strip_protocol_argv(_sys.argv)
+
 # matplotlib's Qt backend setup lives at the top of `views/graph/window.py`
 # (the only module that imports matplotlib). Loading it here would cost
 # ~30-50 MB of RAM at startup even for users who never open the graph
@@ -607,6 +628,20 @@ def main() -> int:
                 except Exception:
                     logger.debug("Post-update cleanup not started.", exc_info=True)
             QTimer.singleShot(constants.app.UPDATE_JANITOR_DELAY_MS, _start_update_janitor)
+
+            # 8c. A notification clicked after the app had exited (2.3 C1a): Windows started us with
+            # the netspeedtray: URI. Only the allow-listed verbs and an integer id are read
+            # (toast_notifier.parse_activation_uri); the history opens once the widget is up.
+            try:
+                from netspeedtray.core.toast_notifier import find_activation
+                activation = find_activation(sys.argv[1:])
+                if activation is not None:
+                    outage_id = activation[1]
+                    logger.info("Started by a notification click: opening the connection history.")
+                    QTimer.singleShot(constants.app.STARTUP_HISTORY_OPEN_DELAY_MS,
+                                      lambda: widget.open_connection_history(outage_id))
+            except Exception:
+                logger.debug("Notification activation not handled.", exc_info=True)
 
             # 9. Start the application event loop.
             return app.exec()

@@ -1,7 +1,9 @@
 """
 "Connection" settings section - latency monitoring + advertised-plan speeds (Network page, 2.0 IA).
 
-Surfaces three already-built-but-dormant features:
+Surfaces three already-built-but-dormant features (and, since 2.3, show_connection_state - the
+widget's connection mark, C10 - and connection_alerts_enabled - drop / restore notifications, C1a -
+inside the latency section, which both need):
   • latency_enabled - ping + loss to the default gateway, and connection-drop events over time (on by
     default; LAN-only, never leaves the network).
   • latency_public_enabled / latency_public_host - the OPT-IN public anchor that measures latency to the
@@ -37,6 +39,31 @@ class ConnectionSettings(QWidget):
             header_toggle=True, initial_on=True, i18n=self._i18n)
         self._lat.toggled.connect(lambda _on: self.on_change())
         body = self._lat.contentLayout()
+
+        # 2.3 C10: the widget's connection mark (needs the checks, so it lives in their body).
+        self._show_state = Win11Toggle(initial_state=True)
+        self._show_state.toggled.connect(lambda _v: self.on_change())
+        self._show_state_card = SettingCard(
+            self._tr("CONN_STATE_WIDGET_LABEL", "Show connection problems on the widget"),
+            control=self._show_state)
+        body.addWidget(self._show_state_card)
+
+        # 2.3 C1a: drop / restore notifications (also needs the checks - hidden with them, so it never
+        # reads "on" while nothing can be measured). IT's DisableConnectionAlerts policy locks it off
+        # the way "Get beta versions" is locked: greyed, "Managed by your organization", the user's
+        # own choice kept underneath (get_settings) so lifting the policy restores it.
+        self._alerts = Win11Toggle(initial_state=True)
+        self._alerts.toggled.connect(lambda _v: self.on_change())
+        self._alerts_description = self._tr(
+            "CONN_ALERTS_DESC", "A notification when your connection has been down for a minute, and "
+                                "when it's back. Nothing leaves your PC.")
+        self._alerts_card = SettingCard(
+            self._tr("CONN_ALERTS_LABEL", "Tell me when the connection drops"),
+            description=self._alerts_description, control=self._alerts)
+        body.addWidget(self._alerts_card)
+        self._alerts_policy_locked = False
+        self._saved_alerts = True
+        self._apply_alerts_policy_lock()
 
         self._public = Win11Toggle(initial_state=False)
         self._public.toggled.connect(lambda _v: self._sync_description())
@@ -77,6 +104,23 @@ class ConnectionSettings(QWidget):
         pbody.addWidget(SettingCard(self._tr("UPLOAD_LABEL", "Upload"), control=self._up))
         root.addWidget(self._plan)
 
+    def _apply_alerts_policy_lock(self) -> None:
+        """Re-read DisableConnectionAlerts and lock or unlock the switch to match (every load)."""
+        from netspeedtray.core.connection_alerts import alerts_disabled_by_policy
+        locked = alerts_disabled_by_policy()
+        self._alerts_policy_locked = locked
+        self._alerts.setEnabled(not locked)
+        if locked:
+            from PyQt6.QtWidgets import QGraphicsOpacityEffect
+            dim = QGraphicsOpacityEffect(self._alerts)
+            dim.setOpacity(0.4)
+            self._alerts.setGraphicsEffect(dim)
+            self._alerts_card.set_description(
+                self._tr("UPDATE_CHECK_POLICY_MANAGED", "Managed by your organization"))
+        else:
+            self._alerts.setGraphicsEffect(None)
+            self._alerts_card.set_description(self._alerts_description)
+
     def _mbps_spin(self) -> QSpinBox:
         s = QSpinBox()
         s.setRange(0, 100000)
@@ -116,11 +160,22 @@ class ConnectionSettings(QWidget):
             self._public.blockSignals(False)
         self._sync_description()
 
+    def set_latency_enabled(self, on: bool) -> None:
+        """Show the connection checks' state when it changed outside this dialog (the connection
+        history's "Turn on connection checks", 2.3 C5) - silently, as set_public_enabled."""
+        self._lat.blockSignals(True)
+        try:
+            self._lat.setChecked(bool(on))
+        finally:
+            self._lat.blockSignals(False)
+
     def anchor_widgets(self, key: str) -> list:
         """Deep-link targets (D4). The internet check sits in the latency section's body: with latency
         off that body is hidden, and the dialog lands on the section's header switch instead."""
         return {
             "latency_enabled": [self._lat],
+            "show_connection_state": [self._show_state],
+            "connection_alerts_enabled": [self._alerts],
             "latency_public_enabled": [self._public],
             "latency_public_host": [self._host],
             "plan_speed": [self._plan],
@@ -128,6 +183,10 @@ class ConnectionSettings(QWidget):
 
     def load_settings(self, config: Dict[str, Any]) -> None:
         self._lat.setChecked(bool(config.get("latency_enabled", True)))
+        self._show_state.setChecked(bool(config.get("show_connection_state", True)))
+        self._apply_alerts_policy_lock()
+        self._saved_alerts = bool(config.get("connection_alerts_enabled", True))
+        self._alerts.setChecked(False if self._alerts_policy_locked else self._saved_alerts)
         self._public.setChecked(bool(config.get("latency_public_enabled", False)))
         self._sync_description()   # setChecked does not emit when the state is unchanged
         su.set_combo_text_in_face(self._host, self._io.host_label(str(config.get("latency_public_host", "1.1.1.1"))))
@@ -138,6 +197,9 @@ class ConnectionSettings(QWidget):
     def get_settings(self) -> Dict[str, Any]:
         return {
             "latency_enabled": self._lat.isChecked(),
+            "show_connection_state": self._show_state.isChecked(),
+            "connection_alerts_enabled": (self._saved_alerts if self._alerts_policy_locked
+                                          else self._alerts.isChecked()),
             "latency_public_enabled": self._public.isChecked(),
             "latency_public_host": self._current_host(),
             "plan_down_mbps": int(self._down.value()),

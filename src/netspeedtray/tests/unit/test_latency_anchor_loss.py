@@ -154,7 +154,7 @@ class _RecWS:
     def __init__(self):
         self.stats = []
 
-    def add_hardware_stat(self, stat, value):
+    def add_hardware_stat(self, stat, value, now=None, persist=True):
         self.stats.append((stat, value))
 
 

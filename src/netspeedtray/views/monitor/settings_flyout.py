@@ -39,7 +39,7 @@ class MonitorSettingsFlyout(QFrame):
         # _hw_styles use, which is now su.is_dark_mode() (the OS apps theme) - or the "Auto" swatch would
         # advertise one shade while the graph draws its sibling.
         self._dark = su.is_dark_mode()
-        c = su.semantic_colors()
+        c = su.monitor_colors()
 
         self.setObjectName("monSettings")
         self.setStyleSheet(

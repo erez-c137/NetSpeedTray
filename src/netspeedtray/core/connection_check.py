@@ -208,7 +208,8 @@ class ConnectionCheck(QThread):
 
         def read() -> None:
             try:
-                import pythoncom
+                from netspeedtray.utils.com_utils import import_pythoncom
+                pythoncom = import_pythoncom(multithreaded=False)
                 pythoncom.CoInitialize()
             except Exception:
                 pythoncom = None

@@ -91,6 +91,25 @@ def test_public_markdown_is_american(name):
     assert not problems, f"British spelling in {name}:\n  " + "\n  ".join(problems)
 
 
+# Modules written after the owner's "American English everywhere" rule (2026-12-09): the rule covers
+# their comments and docstrings too. Older files are not policed here (see the module docstring).
+_AMERICAN_THROUGHOUT = [
+    "netspeedtray/core/connection_history.py",
+    "netspeedtray/views/monitor/connection_history_sheet.py",
+    "netspeedtray/constants/ui.py",
+    "netspeedtray/tests/unit/conn_history_fixture.py",
+    "netspeedtray/tests/unit/test_connection_history_data.py",
+    "netspeedtray/tests/unit/test_connection_history_sheet.py",
+]
+
+
+@pytest.mark.parametrize("rel", _AMERICAN_THROUGHOUT)
+def test_new_modules_are_american_comments_included(rel):
+    path = Path(__file__).parents[3] / rel
+    hits = _offenders(path.read_text(encoding="utf-8"))
+    assert not hits, f"{rel}: " + ", ".join(f"line {n}: {b} -> {a}" for b, a, n in hits)
+
+
 def test_the_word_list_itself_is_sane():
     """Every mapping must actually change the word, and never map to another British spelling."""
     for brit, amer in _BRITISH.items():

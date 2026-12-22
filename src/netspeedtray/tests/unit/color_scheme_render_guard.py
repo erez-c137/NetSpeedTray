@@ -15,6 +15,11 @@ golden ``color_scheme_render_golden.json`` was re-written from the L branch afte
 (the 170-scenario contrast renders and their contact sheets): from here on it pins THAT paint, and any
 later change to it has to be deliberate (re-write it, and say why, in the PR).
 
+Re-written for #692 (2.3, baseline "unit-color-692"): the speed units paint a step dimmer than their
+numbers (constants.renderer.UNIT_COLORS) - the factory and rc1_auto scenarios changed in the unit
+glyphs' pixels only; every rc1_custom scenario (custom colours keep their units) is byte-identical, and
+no frame changed size. test_unit_color.py pins the colours and their contrast.
+
     python <this file> --write <json> [--png-dir DIR]
 
 Each scenario holds the hash of its painted RGBA bytes; every scenario with a graph also holds the frame
@@ -35,7 +40,7 @@ from pathlib import Path
 from PyQt6.QtCore import QRect, Qt
 from PyQt6.QtGui import QColor, QImage, QPainter
 
-BASELINE = "legibility-L"
+BASELINE = "unit-color-692"
 
 LAYOUTS = ("bar48", "bar32", "side48")
 GRAPHS = {

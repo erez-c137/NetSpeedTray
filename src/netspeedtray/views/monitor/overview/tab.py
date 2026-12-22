@@ -41,7 +41,7 @@ from netspeedtray import constants
 from netspeedtray.core.db.history_reader import overview_bin_seconds
 from netspeedtray.utils import styles as su
 from netspeedtray.constants.styles import styles as tokens
-from netspeedtray.utils.helpers import format_speed, format_data_size, format_duration_short
+from netspeedtray.utils.helpers import format_speed, format_data_size, format_duration_short, drop_time_label  # noqa: F401
 from netspeedtray.utils.timer_utils import resolve_poll_interval_seconds
 from netspeedtray.utils.widget_paint import WidgetMetrics   # reuse its Mbps→bytes/sec converter (DRY)
 # NOTE: `summaries` is numpy-free since #488 (the widget's hover card reads it too), so importing it here
@@ -82,6 +82,9 @@ HOP_OFF = "off"
 _VERDICT_KEYS = {"good": ("LATENCY_GOOD", "Good"), "ok": ("LATENCY_OK", "OK"), "slow": ("LATENCY_SLOW", "Slow")}
 
 
+_HISTORY_HREF = "connection-history"
+
+
 def _resolve_window(ws, key: str, now: datetime, session_start: Optional[datetime], earliest_fn=None):
     """(start, end, is_session) for period ``key`` at ``now``. All / System uptime need the earliest
     stored sample - a DB read (plus a batch flush), so the Overview's reloads resolve it on the
@@ -103,25 +106,7 @@ def _resolve_window(ws, key: str, now: datetime, session_start: Optional[datetim
     return start, now, (key == "TIMELINE_SESSION")
 
 
-def drop_time_label(last: datetime, now: datetime, language: Optional[str]) -> str:
-    """The "last" drop's time: HH:MM today, else the locale's numeric short date without the year
-    plus HH:MM ("10/11 16:48", "11.10 16:48") - an old drop must not read as this morning's. The
-    locale gives the day/month ORDER only: digits stay Western in every language, as every clock
-    and value does (helpers.fixed_digits) - formatted under QLocale "C", never "১১/১০"."""
-    hm = last.strftime("%H:%M")
-    if last.date() == now.date():
-        return hm
-    fallback = constants.network.latency.OUTAGE_LAST_DATE_FALLBACK_FORMAT
-    try:
-        from PyQt6.QtCore import QDate, QLocale
-        fmt = QLocale(str(language or "en_US")).dateFormat(QLocale.FormatType.ShortFormat)
-        fmt = re.sub(r"^y+[^dMy]*|[^dMy]*y+", "", fmt).strip() or fallback
-        if "MMM" in fmt:   # a month NAME would be in C (English) - keep it numeric
-            fmt = fmt.replace("MMMM", "M").replace("MMM", "M")
-        day = QLocale.c().toString(QDate(last.year, last.month, last.day), fmt)
-    except Exception:
-        day = f"{last.month}/{last.day}"
-    return f"{day} {hm}"
+# drop_time_label moved to utils/helpers (the widget's hover card says "since" with it too).
 
 
 def drop_color(last: Optional[datetime], now: datetime) -> str:
@@ -387,33 +372,12 @@ def _read_db(ws, start: datetime, end: datetime, want_series: bool, poll: float,
             "up": ws.summarize_network("upload", start, end, None, poll),
         }
     # Connection-drop events over the window (from the persisted loss series), so a latency blip you
-    # missed live is still counted. ONE hop decides: the internet anchor when the internet ping is on
-    # (if it answered, the connection was up - and a real router failure loses it too, so nothing
-    # true is lost), else the router. The Stats sheet's block for the same hop reads the same.
-    # Every result names the hop it is about - the strip says "Router: ..." / "Internet: ..." (D5) and
-    # never shows a result read for another hop (the internet check just switched) - or HOP_OFF: read
-    # while latency was off, so it says nothing about either hop.
-    events: Dict[str, Any] = {"hop": HOP_OFF}
-    if latency_enabled:
-        from netspeedtray.utils import summaries as S   # lazy (only this reader uses it)
-        from netspeedtray.core.latency_probe import HOP_ANCHOR, HOP_GATEWAY
-        lat = constants.network.latency
-        stat = lat.STAT_ANCHOR_TIMEOUT if public_enabled else lat.STAT_GW_TIMEOUT
-        rows = ws.get_loss_history([stat], start, end).get(stat, [])
-        events = S.monitor_outages(rows)
-        events["hop"] = HOP_ANCHOR if public_enabled else HOP_GATEWAY
-        # How much of the window this hop covers: "Internet: steady" right after Turn on must not
-        # speak for a month the internet ping never saw (D5 review). Its own read: loss_history holds
-        # only the BAD rows and their neighbours on v8, none for a clean hop (live test F2 - the line
-        # said "checking…" for good while every reply came back).
-        coverage_fn = getattr(ws, "get_metric_coverage", None)
-        if callable(coverage_fn):
-            n, first = coverage_fn(stat, start, end)
-            events["rows"], events["first"] = int(n or 0), first
-        else:
-            events["rows"] = len(rows)
-            events["first"] = min((r.ts for r in rows if getattr(r, "ts", None) is not None), default=None)
-        events["window_start"] = start
+    # missed live is still counted. ONE hop decides (the internet anchor while the internet check is
+    # on, else the router), and the result names it - the strip says "Router: ..." / "Internet: ..."
+    # (D5) and never shows a result read for another hop. The connection history sheet's summary is
+    # this SAME call (core/connection_history.window_outages), so the two always agree.
+    from netspeedtray.core.connection_history import window_outages   # lazy (only this reader uses it)
+    events = window_outages(ws, start, end, latency_enabled, public_enabled)   # {"hop": HOP_OFF} when off
     return series, summ, events, _cap_coverage(ws, cap_start), ok
 
 
@@ -460,10 +424,14 @@ class OverviewTab(QWidget):
         self._vram_series: Deque[float] = deque(maxlen=120)
 
         dark = su.is_dark_mode()
+        _mc = su.monitor_colors()
+        hc_text = _mc["text_primary"] if _mc["high_contrast"] else None
 
         def accent(key: str) -> str:
+            if hc_text:   # a contrast theme: the theme's text color, not the metric hues
+                return hc_text
             pair = _ACCENTS.get(key)
-            return (pair[0] if dark else pair[1]) if pair else su.semantic_colors()["accent"]
+            return (pair[0] if dark else pair[1]) if pair else su.monitor_colors()["accent"]
 
         # The global timeline scopes every card to real DB history; default to the saved period (24h
         # if unset), so the control center opens on history, not "since the page opened".
@@ -524,7 +492,7 @@ class OverviewTab(QWidget):
         content = QWidget()
         content.setStyleSheet("background: transparent;")
 
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         _m = constants.layout.MONITOR_BODY_MARGIN
 
         # --- Header band: a discoverable Export action (left) + the timeline dropdown (right). It lives
@@ -585,7 +553,13 @@ class OverviewTab(QWidget):
         # Tab-reachable: after Turn on / Not now focus lands here, so Narrator reads the new status.
         # Only while it says something (_render_health_strip): an empty line is no Tab stop - Narrator
         # would read an unnamed "group"/"text" (VM round 2).
+        # 2.3 C5: the health line is the door to the connection history (a link: click, or Tab + Enter).
+        self._context_r_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse
+                                                    | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        # AFTER the flags: keyboard-accessible links switch QLabel to a Tab stop, so an empty line would be one.
         self._context_r_lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._context_r_lbl.setOpenExternalLinks(False)
+        self._context_r_lbl.linkActivated.connect(lambda _href: self._open_connection_history())
         strip.addWidget(self._session_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
         strip.addStretch(1)
         strip.addWidget(self._context_r_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -1164,7 +1138,13 @@ class OverviewTab(QWidget):
         """The strip's right slot (health line, its tooltip / accessible description) and the internet
         offer beside it."""
         right, hop = self._context_right(mw)
-        self._context_r_lbl.setText(right)
+        # The health line (a hop's, not System power) is a link to the connection history. Its spans
+        # keep their own colors; the link adds no color or underline of its own.
+        shown = f"<a href='{_HISTORY_HREF}' style='text-decoration:none; color:inherit;'>{right}</a>" \
+            if right and hop is not None else right
+        self._context_r_lbl.setText(shown)
+        self._context_r_lbl.setCursor(Qt.CursorShape.PointingHandCursor if shown != right
+                                      else Qt.CursorShape.ArrowCursor)
         tip = self._health_tooltip(hop) if right else ""
         self._context_r_lbl.setToolTip(tip)
         self._context_r_lbl.setAccessibleName(_plain_text(right))
@@ -1236,7 +1216,7 @@ class OverviewTab(QWidget):
         gw = getattr(mw, "latency_gw", None)
         anchor = getattr(mw, "latency_anchor", None)
         label = self._latency_label(hop)
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         colors = constants.network.latency.VERDICT_COLORS
         name = f"<span style='color:{c['text_primary']};'>{label}:</span> "
         if count == 0:
@@ -1265,7 +1245,7 @@ class OverviewTab(QWidget):
         return out, hop
 
     def _checking_html(self, hop) -> str:
-        sub = su.semantic_colors()["text_secondary"]
+        sub = su.monitor_colors()["text_secondary"]
         return (f"<span style='color:{sub};'>{self._latency_label(hop)}: "
                 f"{self._tr('CONN_HEALTH_CHECKING', 'checking…')}</span>")
 
@@ -1458,7 +1438,7 @@ class OverviewTab(QWidget):
         verdict = latency_verdict(ms, loss)
         word = self._tr(_VERDICT_KEYS[verdict][0], _VERDICT_KEYS[verdict][1])
         color = constants.network.latency.VERDICT_COLORS[verdict]
-        sub = su.semantic_colors()["text_secondary"]
+        sub = su.monitor_colors()["text_secondary"]
         out = f"<span style='color:{color};'>{label}: {word}</span>"
         detail = []
         if ms is not None:
@@ -1566,6 +1546,19 @@ class OverviewTab(QWidget):
         from netspeedtray.views.monitor.usage_history_sheet import open_usage_history
         mw = self._main_widget
         open_usage_history(mw, getattr(mw, "config", None) or self._config, self._i18n, parent=self.window())
+
+    def _open_connection_history(self) -> None:
+        """The health line's link (2.3 C5): the connection history sheet over the very window the line
+        counted (its read's start / end; the period resolved now while none is read yet), so the sheet
+        says the same count. A period the sheet has no range for shows as an extra segment."""
+        from netspeedtray.views.monitor.connection_history_sheet import open_connection_history
+        mw = self._main_widget
+        ev = self._latency_events or {}
+        start, end = ev.get("window_start"), ev.get("window_end")
+        if not isinstance(start, datetime) or not isinstance(end, datetime):
+            start, end, _s = self._window()
+        open_connection_history(mw, getattr(mw, "config", None) or self._config, self._i18n,
+                                parent=self.window(), range_key=self._period_key(), window=(start, end))
 
     def _open_connection_check(self) -> None:
         """The hero's "Check connection" action - the one-shot report sheet (2.2 D3)."""

@@ -66,6 +66,9 @@ my_hidden_imports = [
     'winrt.windows.foundation',
     'winrt.windows.foundation.collections',
     'winrt.windows.networking.connectivity',
+    # 2.3 C1a toasts (imported lazily by core/toast_notifier; the in-app card reads notification_mode).
+    'winrt.windows.data.xml.dom',
+    'winrt.windows.ui.notifications',
     'win32api',
     # Imported lazily by monitor.py's single-instance check (per-user instance scan); a missing one
     # there would fall back to psutil, then assume an instance is running - keep them bundled.
@@ -380,6 +383,13 @@ for _need in ('winrt._winrt', 'winrt.windows.networking.connectivity'):
         raise SystemExit(f"[netspeedtray.spec] FATAL: '{_need}' is missing from the bundle "
                          "(pip install -r requirements.txt). The Wi-Fi name would never show.")
 print('[netspeedtray.spec] winrt bundled: the Wi-Fi name can be read.')
+# 2.3 C1a: without these an installed build silently posts no drop notifications (the toast import
+# fails inside post() and is only logged).
+for _need in ('winrt.windows.data.xml.dom', 'winrt.windows.ui.notifications'):
+    if not any(n == _need or n.startswith(_need + '.') for n in _winrt_names):
+        raise SystemExit(f"[netspeedtray.spec] FATAL: '{_need}' is missing from the bundle "
+                         "(pip install -r requirements.txt). Drop notifications would never show.")
+print('[netspeedtray.spec] winrt toasts bundled: drop notifications can be shown.')
 # C8: without these the frozen app silently falls back to Task Manager's GPU counter (#638) and the
 # nvidia-smi subprocess - the vendor readings would never show.
 for _need in ('pynvml', 'pyzes', 'netspeedtray.core.gpu_vendor.reader', 'netspeedtray.core.gpu_vendor.nvidia',

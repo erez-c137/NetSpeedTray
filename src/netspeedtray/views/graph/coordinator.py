@@ -25,7 +25,7 @@ class GraphCoordinator(QObject):
         # Real-time periodic update timer
         self.realtime_timer = QTimer(self)
         self.realtime_timer.setInterval(constants.graph.REALTIME_UPDATE_INTERVAL_MS)
-        self.realtime_timer.timeout.connect(self.trigger_refresh)
+        self.realtime_timer.timeout.connect(self.window.update_realtime)
         
         # Internal State
         self.is_custom_zoom_active = False
@@ -85,6 +85,18 @@ class GraphCoordinator(QObject):
              self.window.update_graph_range(self.custom_zoom_start, self.custom_zoom_end)
         else:
              self.window.update_graph(show_loading=show_loading)
+
+    def set_realtime_window(self, period_key, start, end) -> None:
+        """Refresh coarse history less often than the Session and short live windows."""
+        resolution = ("raw" if period_key == "TIMELINE_SESSION" else
+                      constants.data.history_period.get_target_resolution(start, end))
+        graph = constants.graph
+        interval = {
+            "raw": graph.REALTIME_UPDATE_INTERVAL_MS,
+            "minute": graph.MINUTE_HISTORY_UPDATE_INTERVAL_MS,
+        }.get(resolution, graph.LONG_HISTORY_UPDATE_INTERVAL_MS)
+        if self.realtime_timer.interval() != interval:
+            self.realtime_timer.setInterval(interval)
 
     def start_realtime(self):
         """Starts periodic updates if enabled."""
