@@ -154,6 +154,14 @@ class RendererConstants:
     # system GrayText colour, no opacity.
     CONN_DIM_ALPHA: Final[tuple] = (0.77, 0.62)
 
+    # The mini graph beside the numbers (#691, graph_position "left" / "right"): a strip this many text
+    # LINE HEIGHTS wide (QFontMetrics.height() - a stable font metric, so the strip scales with the font
+    # and never with live values; 2.5 lines = 40 px at the default 9 pt), the full widget height, kept
+    # this far from the readout. The widget grows by both (views/widget/layout.py,
+    # utils/widget_paint.side_graph_geometry).
+    SIDE_GRAPH_WIDTH_LINES: Final[float] = 2.5
+    SIDE_GRAPH_GAP_PX: Final[int] = 4
+
     # --- Speed unit color (#692, 2.3) ---
     # The unit after each speed ("KB/s", "Mbps") is a step dimmer than its number, so the number leads.
     # One twin per factory text color, per taskbar theme (dark, light): the factory color blended

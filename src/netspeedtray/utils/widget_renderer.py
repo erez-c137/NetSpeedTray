@@ -632,6 +632,9 @@ class RenderConfig:
     graph_scale_ceiling_down: float = 0.0
     # "detailed" (every sample, filled) or "trend" (smoothed line) - see draw_mini_graph.
     graph_style: str = constants.config.defaults.DEFAULT_GRAPH_STYLE
+    # "behind" the numbers, or a strip of its own "left" / "right" of them (#691) - where it applies,
+    # see widget_paint.side_graph_position.
+    graph_position: str = constants.config.defaults.DEFAULT_GRAPH_POSITION
     use_separate_arrow_font: bool = False
     arrow_font_family: str = constants.config.defaults.DEFAULT_FONT_FAMILY
     arrow_font_size: int = 9
@@ -714,6 +717,9 @@ class RenderConfig:
             graph_style = str(config.get('graph_style', constants.config.defaults.DEFAULT_GRAPH_STYLE))
             if graph_style not in constants.config.defaults.GRAPH_STYLE_CHOICES:
                 graph_style = constants.config.defaults.DEFAULT_GRAPH_STYLE
+            graph_position = str(config.get('graph_position', constants.config.defaults.DEFAULT_GRAPH_POSITION))
+            if graph_position not in constants.config.defaults.GRAPH_POSITION_CHOICES:
+                graph_position = constants.config.defaults.DEFAULT_GRAPH_POSITION
 
             # The one place the theme enters: the current Windows mode's colours (never the inert
             # pre-1.3 single-value keys a migrated file still carries for a rollback), adjusted for High
@@ -769,6 +775,7 @@ class RenderConfig:
                 graph_scale_ceiling_up=plan_up,
                 graph_scale_ceiling_down=plan_down,
                 graph_style=graph_style,
+                graph_position=graph_position,
                 use_custom_arrow_colors=bool(config.get(
                     'use_custom_arrow_colors', constants.config.defaults.DEFAULT_USE_CUSTOM_ARROW_COLORS)),
                 arrow_up_color=colors['arrow_up_color'],
