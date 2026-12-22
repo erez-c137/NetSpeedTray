@@ -481,13 +481,19 @@ class UsageHistorySheet(QDialog):
             self._status.setText(self._tr("USAGE_HISTORY_UNAVAILABLE",
                                           "Usage history can't be read right now. Try again in a moment."))
             return
-        self._hours = U.hour_rows(hours)
+        start, end = local_day_bounds(self._hour_day)
+        stamps = range(start, end, 3600)
+        # Only the day's own hour slots: one the day has none for (the time zone changed between the
+        # read and this render, say) is skipped rather than a KeyError below.
+        rows = U.hour_rows(hours)
+        self._hours = [r for r in rows if int(r.start.timestamp()) in stamps]
+        if len(self._hours) != len(rows):
+            self.logger.debug("skipped %d hour row(s) outside %s", len(rows) - len(self._hours),
+                              self._hour_day.isoformat())
         if not self._hours:
             self._status.setText(self._tr("USAGE_HISTORY_EMPTY", "No usage recorded yet."))
             return
 
-        start, end = local_day_bounds(self._hour_day)
-        stamps = range(start, end, 3600)
         starts = {stamp: datetime.fromtimestamp(stamp, timezone.utc).astimezone() for stamp in stamps}
         clocks = {stamp: self._locale.toString(QTime(dt.hour, dt.minute), QLocale.FormatType.ShortFormat)
                   for stamp, dt in starts.items()}

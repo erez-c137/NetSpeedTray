@@ -246,6 +246,27 @@ def test_enter_on_a_day_opens_its_hours_and_stays_there(qt_owned, qtbot, key):
     assert not any(b.autoDefault() or b.isDefault() for b in sheet.findChildren(QPushButton))
 
 
+def test_an_hour_outside_the_day_is_skipped(qt_owned, caplog):
+    """An hour the day has no slot for (before midnight, at or after the next one, or off the hour -
+    e.g. the time zone changed between the read and the render) is skipped and logged, not a
+    KeyError that leaves the sheet on "Reading history..."."""
+    import logging
+    sheet, _ws = _sheet(qt_owned)
+    sheet.set_days(_days())
+    day = TODAY - timedelta(days=1)
+    start, end = local_day_bounds(day)
+    sheet._hour_day = day
+    with caplog.at_level(logging.DEBUG, logger="NetSpeedTray.UsageHistorySheet"):
+        sheet._render_hours([HourVolume(start - 3600, 1, 1, False), HourVolume(start, 0, 100, False),
+                             HourVolume(start + 1800, 5, 5, False), HourVolume(end, 7, 7, False)])
+    assert [int(r.start.timestamp()) for r in sheet._hours] == [start]
+    assert sheet._hour_table.rowCount() == 1 and sheet._hour_table.item(0, 3).text().startswith("100")
+    assert sum(v or 0 for _, _, v in sheet._chart._hours) == 100
+    assert sum("outside" in r.getMessage() for r in caplog.records) == 1
+    sheet._render_hours([HourVolume(end, 7, 7, False)])          # nothing left: the empty state
+    assert sheet._hours == [] and "No usage" in sheet._status.text()
+
+
 def test_usage_by_hour_opens_the_selected_day_and_only_on_days(qt_owned, qtbot):
     sheet, ws = _sheet(qt_owned)
     opened = []
