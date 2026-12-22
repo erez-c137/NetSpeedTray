@@ -173,6 +173,30 @@ def test_standalone_single_stat_uses_legacy_path(stub_init):
     r._plot_high_res.assert_called_once()
 
 
+def test_hardware_refresh_coalesces_theme_and_data_draws(qtbot, qt_owned, monkeypatch):
+    from datetime import datetime, timedelta
+
+    from PyQt6.QtWidgets import QApplication, QWidget
+    from netspeedtray.constants.i18n import I18nStrings
+
+    parent = qt_owned(QWidget())
+    parent.resize(600, 300)
+    renderer = GraphRenderer(parent, I18nStrings("en_US"))
+    renderer.apply_theme(False)
+    parent.show()
+    QApplication.processEvents()
+    draw = MagicMock(wraps=renderer.canvas.draw)
+    monkeypatch.setattr(renderer.canvas, "draw", draw)
+
+    start = datetime(2026, 7, 1)
+    end = start + timedelta(hours=24)
+    data = {"cpu": [(start + timedelta(hours=i), float(i)) for i in range(24)]}
+    renderer.render(data, start, end, "TIMELINE_24_HOURS", stat_type="hwcombined", force_rebuild=True)
+    draw.assert_not_called()
+    qtbot.waitUntil(lambda: draw.call_count > 0)
+    QApplication.processEvents()
+    draw.assert_called_once()
+
 
 def test_init_matplotlib_is_restored():
     """Runs after every stubbing test above (file order): none of them may leave the stub behind."""
