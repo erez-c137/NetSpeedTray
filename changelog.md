@@ -296,7 +296,7 @@ faster Monitor on long histories.
 - Tests hold one COM apartment open for the session (pywinrt caches factories per process and crashes
   once every apartment is gone), and widgets added with `qtbot.addWidget` are held until pytest-qt
   closes them (a dropped Settings dialog was freed mid-paint and crashed a worker). ([#671], [#699])
-- Tests: TESTS_PLACEHOLDER - the full suite on the release commit (2.2.3: 10,394 passed, 46 skipped).
+- Tests: 11,955 passed, 84 skipped (48 of them machine-specific pixel hashes, opt-in) - the full suite on the release commit (2.2.3: 10,394 passed, 46 skipped).
 
 [#647]: https://github.com/erez-c137/NetSpeedTray/issues/647
 [#671]: https://github.com/erez-c137/NetSpeedTray/pull/671
