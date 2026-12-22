@@ -487,6 +487,57 @@ class PositionCalculator:
     
     def __init__(self) -> None:
         self._last_drag_log_time: float = 0.0
+        # #695: per screen, the (OS scale, Qt ratio) of a running disagreement, when it started, and
+        # whether the switch to Qt's ratio was logged. A screen whose scales agree has no entry, and
+        # never resets another screen's (a stuck screen beside a healthy one must still settle).
+        self._scale_mismatch: Dict[Any, Tuple[tuple, float, bool]] = {}
+        self._clock: Callable[[], float] = time.monotonic
+
+    def placement_scale(self, taskbar_info: TaskbarInfo, screen: Any) -> float:
+        """The scale that turns the taskbar's physical rects into the logical px Qt places us with.
+
+        Normally the taskbar's ``dpi_scale`` (GetDpiForMonitor): during a live scale change Qt's
+        ratio can lag the OS one for a moment, and the OS one is right. But after a standby on a
+        4K @ 175 % screen Qt kept 1.00 for good while Windows said 1.75, and the tray edge at
+        2669 / 1.75 = 1525 logical px landed at physical 1525, ~40 % across the bar (#695, analysis
+        by @Vobank). So once the two have disagreed for QT_SCALE_MISMATCH_GRACE_MS, convert with
+        Qt's ratio - the one the window is actually placed with - until they agree again.
+        """
+        return self._scale_state(taskbar_info, screen)[0]
+
+    def scale_settling(self, taskbar_info: TaskbarInfo, screen: Any) -> bool:
+        """True while the two scales disagree but the grace hasn't run out: the placement is still on
+        the taskbar's scale and may be about to move, so a locked spot must not be recorded from it."""
+        return self._scale_state(taskbar_info, screen)[1]
+
+    def _scale_state(self, taskbar_info: Any, screen: Any) -> Tuple[float, bool]:
+        """(placement_scale, scale_settling) - one tracker update for both."""
+        os_scale = taskbar_info.dpi_scale if taskbar_info.dpi_scale and taskbar_info.dpi_scale > 0 else 1.0
+        try:
+            qt_scale = screen.devicePixelRatio()
+            name = screen.name()
+        except Exception:
+            return os_scale, False   # unreadable (no screen): nothing learned, the tracker is kept
+        if not isinstance(qt_scale, (int, float)) or isinstance(qt_scale, bool) or qt_scale <= 0:
+            return os_scale, False   # a mocked screen
+        screen_id = name if isinstance(name, str) else None
+        if abs(qt_scale - os_scale) < 1e-3:
+            self._scale_mismatch.pop(screen_id, None)
+            return os_scale, False
+        key = (round(os_scale, 3), round(float(qt_scale), 3))
+        now = self._clock()
+        entry = self._scale_mismatch.get(screen_id)
+        if entry is None or entry[0] != key:
+            self._scale_mismatch[screen_id] = (key, now, False)
+            return os_scale, True
+        _, since, logged = entry
+        if (now - since) * 1000.0 < constants.timeouts.QT_SCALE_MISMATCH_GRACE_MS:
+            return os_scale, True
+        if not logged:
+            logger.info("Qt's display scale (%s) still differs from the taskbar's (%s); placing the "
+                        "widget with Qt's (#695).", round(float(qt_scale), 3), round(os_scale, 3))
+            self._scale_mismatch[screen_id] = (key, since, True)
+        return float(qt_scale), False
 
     def calculate_position(self, taskbar_info: TaskbarInfo, widget_size: Tuple[int, int], config: Dict[str, Any],
                            side_placement: Optional[SidePlacement] = None,
@@ -530,7 +581,7 @@ class PositionCalculator:
             if not screen:
                 raise RuntimeError("No associated QScreen found for taskbar.")
 
-            dpi_scale = taskbar_info.dpi_scale if taskbar_info.dpi_scale > 0 else 1.0
+            dpi_scale = self.placement_scale(taskbar_info, screen)   # #695
             widget_width, widget_height = widget_size
 
             # Clamp widget size to reasonable bounds (scaled for DPI) to prevent off-screen/huge widgets
@@ -888,7 +939,7 @@ class PositionCalculator:
 
             widget_width, widget_height = widget_size_q.width(), widget_size_q.height()
             edge = taskbar_info.get_edge_position()
-            dpi_scale = taskbar_info.dpi_scale if taskbar_info.dpi_scale > 0 else 1.0
+            dpi_scale = self.placement_scale(taskbar_info, screen)   # #695: as the placement
 
             if edge in (constants.taskbar.edge.BOTTOM, constants.taskbar.edge.TOP):
                 # Horizontal Constraint - center on visible taskbar area
@@ -1403,6 +1454,15 @@ class PositionManager(QObject):
     # monitors, a Remote Desktop resolution - never an unbounded list in the config file.
     _LOCK_MAX_RECORDS = 8
 
+    def placement_scale(self, info: Any) -> float:
+        """The scale ``info``'s physical rects convert with wherever they place the widget: the
+        taskbar's, or Qt's once the two have stayed out of step (#695, PositionCalculator)."""
+        try:
+            screen = info.get_screen()
+        except Exception:
+            screen = None
+        return self._calculator.placement_scale(info, screen)
+
     def _lock_on(self) -> bool:
         """The lock governs placement: main widget, docked (Free Move keeps its own saved spot, and a
         display without a taskbar floats), and ``position_locked`` on."""
@@ -1411,18 +1471,19 @@ class PositionManager(QObject):
         return bool(self._state.config.get("position_locked", constants.config.defaults.DEFAULT_POSITION_LOCKED))
 
     @staticmethod
-    def _lock_key(info: Any) -> Optional[str]:
+    def _lock_key(info: Any, scale: Optional[float] = None) -> Optional[str]:
         """The screen layout a recorded spot belongs to: ``edge|WxH|scale|display``. A spot is only
         reused on the layout it was taken on, in the units the placement uses (logical px at that
         scale); a new layout (the bar on another edge, a new resolution or scale) records its own.
         The display is a stable pseudonym of the monitor's name (never the raw name in the config) and
         matters only as a tiebreak (_lock_lookup): Windows renumbers displays after a dock or a driver
-        change (review 6). None when it can't be told."""
+        change (review 6). ``scale``: the placement's (placement_scale, #695), else the taskbar's.
+        None when it can't be told."""
         try:
             screen = info.get_screen()
             geo = screen.geometry()
             edge = info.get_edge_position()
-            dpi = info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0
+            dpi = scale if scale else (info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0)
             return (f"{getattr(edge, 'value', edge)}|{geo.width()}x{geo.height()}|{float(dpi):.2f}"
                     f"|{stable_pseudonym(screen.name(), 'DISPLAY')}")
         except Exception:
@@ -1432,7 +1493,7 @@ class PositionManager(QObject):
         """(the saved key, its spot) for ``info``'s layout: the exact key, else the one spot saved for
         the same edge, size and scale on a display whose name changed (renumbered). (None, None) when
         there is none - or several such spots and no way to tell which."""
-        key = self._lock_key(info)
+        key = self._lock_key(info, self.placement_scale(info))
         if key is None:
             return None, None
         records = self._lock_records()
@@ -1448,7 +1509,7 @@ class PositionManager(QObject):
         """The spot for ``info`` was used: make it the most recent (eviction drops the least recently
         USED layout, never the home one first - review 6), under the display's current key."""
         found, rec = self._lock_lookup(info)
-        key = self._lock_key(info)
+        key = self._lock_key(info, self.placement_scale(info))
         if found is None or rec is None or key is None:
             return
         records = self._lock_records()
@@ -1501,7 +1562,8 @@ class PositionManager(QObject):
             "position_locked", constants.config.defaults.DEFAULT_POSITION_LOCKED)))
 
     @staticmethod
-    def _tray_edge_toward_widget(info: Any, edge: Any) -> Optional[Tuple[float, int]]:
+    def _tray_edge_toward_widget(info: Any, edge: Any,
+                                 scale: Optional[float] = None) -> Optional[Tuple[float, int]]:
         """(where the tray END starts, the normal placement's gap to it), logical px - the edge a
         locked widget keeps clear of. A top/bottom bar: the tray's left, or the Win11 Widgets button's
         left when the button sits beside the tray (a left-aligned bar; review 5 - the normal spot steps
@@ -1509,9 +1571,9 @@ class PositionManager(QObject):
         WIDGETS_BUTTON_MIN_GAP_PX). A native side bar: its tray end (``geo.end`` - the tray, or the
         Widgets button beside it) with TRAY_EDGE_MIN_GAP_PX, as side_bar_y_limits; a classic one: the
         tray's top with the default tray_offset_y. None when there is no usable tray rect (a Win11
-        secondary bar)."""
+        secondary bar). ``scale``: the placement's (placement_scale, #695), else the taskbar's."""
         try:
-            dpi = info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0
+            dpi = scale if scale else (info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0)
             side = edge in (constants.taskbar.edge.LEFT, constants.taskbar.edge.RIGHT)
             if side:
                 geo = side_bar_geometry(info, dpi)
@@ -1561,7 +1623,8 @@ class PositionManager(QObject):
             geo = info.get_screen().geometry()
         except Exception:
             return None, "the taskbar can't be read"
-        tray = self._tray_edge_toward_widget(info, edge) if tray_ready else None
+        scale = self.placement_scale(info)   # #695: as the normal placement converts
+        tray = self._tray_edge_toward_widget(info, edge, scale) if tray_ready else None
         tray_edge, gap = tray if tray is not None else (None, 0)
         if edge in (constants.taskbar.edge.BOTTOM, constants.taskbar.edge.TOP):
             x = rec["x"] + rec["w"] - width
@@ -1582,7 +1645,7 @@ class PositionManager(QObject):
             # only): there the automatic placement moves the widget away from the apps (Phase B). A
             # locked widget the app buttons reach therefore takes that placement until they leave,
             # then returns to its spot - never sits on them (review 7).
-            if tray_ready and self._side_apps_reach(info, y, height):
+            if tray_ready and self._side_apps_reach(info, y, height, scale):
                 return None, _LOCK_APPS_REACH
             return ScreenPosition(normal.x, y), "ok"
         return None, "the taskbar edge is unknown"
@@ -1597,6 +1660,11 @@ class PositionManager(QObject):
         if self._side_placement_provisional:
             return "the side-bar placement is provisional"
         try:
+            if self._calculator.scale_settling(info, info.get_screen()):
+                return "Qt's display scale and the taskbar's disagree"   # #695: the spot may move
+        except Exception:
+            pass
+        try:
             hwnd = int(getattr(info, "hwnd", 0) or 0)
             if hwnd and (taskbar_utils.taskbar_layout_probe_pending(hwnd)
                          or taskbar_utils.taskbar_layout_interim(hwnd)):
@@ -1606,10 +1674,11 @@ class PositionManager(QObject):
         return None
 
     @staticmethod
-    def _side_apps_reach(info: Any, y: int, height: int) -> bool:
-        """The native side bar's app-button group reaches the span [y, y + height) (with the #161 gap)."""
+    def _side_apps_reach(info: Any, y: int, height: int, scale: Optional[float] = None) -> bool:
+        """The native side bar's app-button group reaches the span [y, y + height) (with the #161 gap).
+        ``scale``: the placement's (placement_scale, #695), else the taskbar's."""
         try:
-            dpi = info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0
+            dpi = scale if scale else (info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0)
             geo = side_bar_geometry(info, dpi)
         except Exception:
             return False
@@ -1619,7 +1688,7 @@ class PositionManager(QObject):
         return y < geo.apps_bottom + gap and y + height > geo.apps_top
 
     def _record_lock(self, info: Any, size: Tuple[int, int], pos: ScreenPosition) -> None:
-        key = self._lock_key(info)
+        key = self._lock_key(info, self.placement_scale(info))
         if key is None:
             return
         records = self._lock_records()
@@ -1805,7 +1874,7 @@ class PositionManager(QObject):
                 self._side_placement_key = None
                 return None
             edge = taskbar_info.get_edge_position()
-            dpi = taskbar_info.dpi_scale if taskbar_info.dpi_scale > 0 else 1.0
+            dpi = self.placement_scale(taskbar_info)   # #695
             if (edge not in (constants.taskbar.edge.LEFT, constants.taskbar.edge.RIGHT)
                     or side_bar_geometry(taskbar_info, dpi) is None):
                 # Not a native side bar (any more): forget the dock, so coming back to the same side
@@ -1959,7 +2028,7 @@ class PositionManager(QObject):
             return None
         if self._widget_busy() or not widget.isVisible():
             return None
-        dpi = info.dpi_scale if info.dpi_scale > 0 else 1.0
+        dpi = self.placement_scale(info)   # #695: the widget's y is placed with it
         top = float(widget.pos().y())
         y_origin = taskbar_utils.screen_origin(info)[1]   # Qt's screen origin (#373)
         return SideWatchContext(hwnd=int(info.hwnd), dpi=dpi, widget=(top, top + widget.height()),
@@ -2037,13 +2106,14 @@ class PositionManager(QObject):
         if self._widget_busy():
             return BUSY
         widget = self._state.widget
-        dpi = info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0
+        os_dpi = info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0
+        dpi = self.placement_scale(info)   # #695: the scale the widget span below was placed with
         # One coordinate space per judgement: the widget span below (and its would-be spot, computed
         # from ``info``) is logical px at ``info``'s scale, and the UIA group is converted with ``dpi``.
         # The monitor's scale is read NOW; a snapshot that disagrees (a live display-scale change in the
         # last tick) decides nothing until the next tick brings a fresh one and the widget is re-sized.
         current = taskbar_utils.current_dpi_for_hwnd(int(info.hwnd))
-        if current is not None and abs(current - dpi) > 1e-3:
+        if current is not None and abs(current - os_dpi) > 1e-3:   # OS snapshot vs OS now
             return BUSY
         width = float(widget.width())
         left = float(widget.pos().x())

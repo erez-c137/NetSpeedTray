@@ -1383,11 +1383,14 @@ class WidgetRenderer:
     _MIN_UNIT_POINT_SIZE = 6.0
 
     def _unit_family(self, config: RenderConfig, short: bool) -> List[str]:
-        """The unit labels the compact readout can show (B/K/M/G; "always Mbps" never drops below mega)."""
+        """The unit labels the compact readout can show (K/M/G - automatic never drops below kilo, #693;
+        "always Mbps" never below mega)."""
         from netspeedtray.utils.helpers import get_unit_labels_for_type
         labels = get_unit_labels_for_type(self.i18n, config.unit_type, short)
         if config.speed_display_mode == "always_mbps":
             labels = labels[2:]
+        else:
+            labels = labels[constants.network.units.MIN_SPEED_UNIT_TIER:]
         return [u for u in labels if isinstance(u, str) and u]
 
     def _unit_family_fits(self, config: RenderConfig, short: bool, avail: int) -> bool:

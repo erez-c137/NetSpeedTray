@@ -4,6 +4,7 @@ Constants specific to the network speed history graph window.
 from typing import Dict, Final, Tuple
 from netspeedtray.constants.app import app
 from netspeedtray.constants.color import color
+from netspeedtray.constants.network import UnitConstants
 
 class GraphConstants:
     """Defines constants for the history graph window."""
@@ -57,8 +58,9 @@ class GraphConstants:
     # The network axes are plotted in Mbps internally (sticky limits, the 0.1 floor and the clip all
     # work in Mbps); the TICKS and the axis label follow the user's unit_type with one unit for the
     # whole axis, chosen from its top like the widget picks a unit from a value. Never the base unit
-    # (bps / B/s): the 0.1 Mbps floor is already 100 Kbps. tier: 1 kilo, 2 mega, 3 giga.
-    VALUE_AXIS_MIN_UNIT_TIER: Final[int] = 1
+    # (bps / B/s): the 0.1 Mbps floor is already 100 Kbps. tier: 1 kilo, 2 mega, 3 giga. The same floor
+    # as every automatic speed reading (#693).
+    VALUE_AXIS_MIN_UNIT_TIER: Final[int] = UnitConstants.MIN_SPEED_UNIT_TIER
     VALUE_AXIS_LOCATOR_BINS: Final[int] = 5
     VALUE_AXIS_LOCATOR_STEPS: Final[Tuple[float, ...]] = (1, 2, 2.5, 5, 10)
 
@@ -106,6 +108,22 @@ class GraphConstants:
     TIME_AXIS_FMT_DAYS_LONG: Final[str] = "%Y-%m-%d"   # day/week steps on a span over a year
     TIME_AXIS_FMT_MONTHS: Final[str] = "%b %Y"
     TIME_AXIS_FMT_YEARS: Final[str] = "%Y"
+
+    # --- Usage history: one day's hours (views/monitor/hourly_usage_chart.py) ---
+    HOURLY_CHART_MIN_HEIGHT: Final[int] = 112
+    # Plot area inset from the widget (left, top, right, bottom); the bottom one holds the clock labels.
+    HOURLY_CHART_MARGINS: Final[Tuple[int, int, int, int]] = (8, 6, 8, 22)
+    HOURLY_CHART_BAR_GAP: Final[float] = 2.0         # px between a bar and its slot's edge, each side
+    HOURLY_CHART_MIN_BAR_WIDTH: Final[float] = 1.0
+    HOURLY_CHART_MIN_BAR_HEIGHT: Final[float] = 2.0  # a recorded hour stays visible however small
+    HOURLY_CHART_TOP_HEADROOM: Final[float] = 2.0    # px the tallest bar stops short of the plot's top
+    # A clock label every this many hours, so a 25-hour day still fits a narrow sheet; none in the
+    # last LABEL_TAIL_SLOTS slots, where the label would be clipped at the right edge.
+    HOURLY_CHART_LABEL_EVERY: Final[int] = 6
+    HOURLY_CHART_LABEL_TAIL_SLOTS: Final[int] = 2
+    HOURLY_CHART_LABEL_GAP: Final[float] = 4.0       # px between the baseline and the labels
+    HOURLY_CHART_LABEL_HEIGHT: Final[float] = 18.0
+    HOURLY_CHART_HC_SELECTION_PEN: Final[float] = 2.0  # px, the selected hour's outline in a contrast theme
 
     # --- Text and Labels ---
     WINDOW_TITLE: Final[str] = f"{app.APP_NAME} - Network Speed Graph"

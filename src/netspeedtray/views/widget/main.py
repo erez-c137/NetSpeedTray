@@ -4338,6 +4338,12 @@ class NetworkSpeedWidget(QWidget):
             if not widgets_rect:
                 return
             dpi = getattr(taskbar_info, "dpi_scale", 1.0) or 1.0
+            try:   # the scale the widget was placed with (#695)
+                placed = self.position_manager.placement_scale(taskbar_info)
+                if isinstance(placed, (int, float)) and not isinstance(placed, bool) and placed > 0:
+                    dpi = float(placed)
+            except Exception:
+                pass
             # Physical rects convert around the screen's Qt origin (#473): (0, 0) on the primary.
             x_origin, y_origin = tbu.screen_origin(taskbar_info)
             try:
