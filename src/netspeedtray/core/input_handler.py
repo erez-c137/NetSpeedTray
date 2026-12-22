@@ -370,6 +370,14 @@ class InputHandler(QObject):
                 tb_info = get_taskbar_info(preferred_screen_name=config.get("preferred_monitor"))
                 edge = tb_info.get_edge_position()
                 dpi_scale = tb_info.dpi_scale if tb_info.dpi_scale > 0 else 1.0
+                # The placement's scale (#695): the offset must be measured as calculate_position
+                # will apply it, or the widget jumps on drop when Qt's ratio is out of step.
+                try:
+                    placed = self.position_manager.placement_scale(tb_info)
+                    if isinstance(placed, (int, float)) and not isinstance(placed, bool) and placed > 0:
+                        dpi_scale = float(placed)
+                except Exception:
+                    pass
                 
                 if edge in (constants.taskbar.edge.BOTTOM, constants.taskbar.edge.TOP):
                     # Horizontal Taskbar: Variable is X offset from RIGHT side
