@@ -512,7 +512,13 @@ class SupportPrompt:
         anim.setDuration(constants.app.SUPPORT_PROMPT_COLLAPSE_MS)
         anim.setStartValue(max(1, host.height()))
         anim.setEndValue(0)
-        anim.finished.connect(lambda: self._remove(host))
+        # Qt's own slots, no Python callable: the animation is owned by Qt (its parent is the host)
+        # and can outlive this prompt. A lambda capturing self let the cyclic GC free the prompt
+        # mid-collapse, and Qt then called the freed lambda - an access violation (test runs,
+        # 2026-12-10). The host goes on its own; this prompt forgets it now.
+        anim.finished.connect(host.hide)
+        anim.finished.connect(host.deleteLater)
+        self.host = None
         self._anim = anim
         anim.start()
 
