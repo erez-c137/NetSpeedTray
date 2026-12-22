@@ -33,7 +33,7 @@ winget install --id erez-c137.NetSpeedTray
 
 **Deploying to several PCs?** Silent install, per-machine and per-user details, the update policy and every network connection the app makes are in [DEPLOYING.md](DEPLOYING.md).
 
-> 🎉 **New in 2.2.2:** simpler speed units, **Check connection** in the right-click menu, and an optional **Lock position**. [Release notes →](https://github.com/erez-c137/NetSpeedTray/releases/latest)
+> 🎉 **New in 2.2.3:** GPU readings that match your card maker's own tool, CPU temperature on non-English Windows, and an opt-in **Get beta versions** switch. [Release notes →](https://github.com/erez-c137/NetSpeedTray/releases/latest)
 
 ---
 
@@ -43,7 +43,7 @@ winget install --id erez-c137.NetSpeedTray
 2. **Double-click** it to open the Monitor - history, per-app connections, hardware and statistics.
 3. **Hover** for the data you've used today and this month; click to pin the card open.
 4. **Drag** it along the taskbar; it remembers the spot.
-5. **Want temperatures?** Many NVIDIA and Intel PCs show some out of the box; for the rest, see [Do I need LibreHardwareMonitor?](#temperatures)
+5. **Want temperatures?** Many NVIDIA, AMD and Intel PCs show some out of the box; for the rest, see [Do I need LibreHardwareMonitor?](#temperatures)
 
 ---
 
@@ -168,19 +168,19 @@ Double-click the widget (or pick **Show Monitor** from the right-click menu) for
 <a id="temperatures"></a>
 ## Hardware Monitoring - do I need LibreHardwareMonitor?
 
-**Utilization is always free.** CPU, GPU, RAM, and VRAM **usage** read natively through Windows performance counters and psutil - no admin, no helper, all vendors. That part just works.
+**Utilization is always free.** CPU, RAM, and VRAM **usage** read natively through Windows performance counters and psutil. GPU usage comes from your card maker's own library where it can - NVIDIA, AMD, or Intel Arc - so it matches their tool, with Windows' counter as the fallback (Intel integrated graphics stay on it). No admin, no helper, all vendors. That part just works. If a discrete NVIDIA or AMD card has to fall back to Windows' counter while hardware-accelerated GPU scheduling is on, the hover card says so - that counter can read low then.
 
 **Temperatures and power are the nuanced bit.** NetSpeedTray reads what Windows and your drivers expose on their own, and when [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (LHM) is running it prefers LHM's sensors, which are the accurate ones for CPU temperature. Whether you need LHM depends on your hardware:
 
 | Reading | Works natively (no helper, no admin) | Needs LHM (run as admin) for full coverage |
 |---|---|---|
 | CPU / GPU / RAM / VRAM **usage %** | ✅ always | - |
-| **GPU temperature** | ✅ NVIDIA (via `nvidia-smi`) | AMD & Intel discrete GPUs |
-| **GPU power** | ✅ NVIDIA + Intel iGPU | AMD GPUs |
+| **GPU temperature** | ✅ NVIDIA, AMD and Intel Arc, from the card maker's library where the driver provides it (NVIDIA falls back to `nvidia-smi`) | Older AMD cards (before Overdrive 8), and AMD or Arc GPUs in a hybrid laptop |
+| **GPU power** | ✅ NVIDIA, AMD, Intel Arc + Intel iGPU, where the driver provides it | Older AMD cards, and AMD or Arc GPUs in a hybrid laptop |
 | **CPU temperature** | ⚠️ only if your motherboard reports it to Windows | AMD Ryzen, and boards that don't |
 | **CPU power** | ✅ Intel | AMD CPUs |
 
-**In plain terms:** on a typical **NVIDIA + Intel** PC you'll see most temps and power without installing anything. If you have an **AMD CPU**, accurate CPU temperature and power realistically need LHM.
+**In plain terms:** with an **NVIDIA**, recent **AMD** or **Intel Arc** graphics card and an **Intel** CPU you'll see most temps and power without installing anything. If you have an **AMD CPU**, accurate CPU temperature and power realistically need LHM.
 
 **To turn on LHM:** **Settings → Hardware → How to set it up** walks you through it and ticks each step off.
 1. Install **[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest)** (v0.9.5 or newer) and run it **as Administrator**.
@@ -232,7 +232,7 @@ If you dragged it somewhere odd, right-click it and pick **Reset position** (it 
 <details>
 <summary><b>How do I update?</b></summary>
 
-The app checks for a new release about once a day - at startup, while it runs, and after your PC wakes - and shows a small notice by the widget when there is one; **Check for updates** in the right-click menu checks right away (if you've hidden it, turn it back on in **Settings → General**). Every download is verified before anything runs, and the portable build updates itself in place. With WinGet you can also run `winget upgrade erez-c137.NetSpeedTray`. Betas are never offered - trying one is always a manual download. To turn update checks off across many PCs, see [DEPLOYING.md](DEPLOYING.md).
+The app checks for a new release about once a day - at startup, while it runs, and after your PC wakes - and shows a small notice by the widget when there is one; **Check for updates** in the right-click menu checks right away (if you've hidden it, turn it back on in **Settings → General**). Every download is verified before anything runs, and the portable build updates itself in place. With WinGet you can also run `winget upgrade erez-c137.NetSpeedTray`. Betas are offered only if you turn on **Settings → General → Get beta versions** (off by default); turning it off never downgrades you. To turn update checks or beta versions off across many PCs, see [DEPLOYING.md](DEPLOYING.md).
 
 </details>
 
@@ -299,13 +299,13 @@ You probably grabbed an unsigned dev build. The official releases ([Setup.exe / 
 - **Per-app connections** (in the Monitor) - live connection counts and remote hosts per program, no admin needed
 
 ### Hardware Monitoring
-- **CPU & GPU utilization** on the taskbar - always native (psutil + Windows PDH), all vendors, no admin
+- **CPU & GPU utilization** on the taskbar - CPU from psutil; GPU from the card maker's own library (NVIDIA NVML, AMD ADL, Intel Level Zero for Arc) so it matches their tool, else Windows PDH - all vendors, no admin
 - **RAM & VRAM** usage, on their own or beside CPU/GPU (an integrated GPU's shared memory shows as VRAM; "N/A" instead of a fake 0 when there is no counter)
 - **GPU picker** - on a PC with two or more GPUs, choose which one the widget shows (Automatic follows the busiest); the hover card lists **every GPU** with its own usage and memory, plus temperature and power where you've turned them on
 - **Hybrid (Optimus) laptops** - the NVIDIA GPU is left to sleep: NetSpeedTray reads its temperature and power only while it's already awake, and the hover card marks it **Idle** meanwhile
 - **°C or °F**, and **Brand / Match text / Custom** colors for the CPU and GPU labels
-- **Temperatures** - CPU: LibreHardwareMonitor web server, then LHM v0.9.4/OpenHardwareMonitor (WMI), then ACPI thermal zones; GPU: LibreHardwareMonitor, then NVIDIA `nvidia-smi`
-- **Power (Watts)** - CPU (LHM, else Intel's built-in counter) and GPU (LHM, else NVIDIA, else Intel's integrated GPU); a whole-system figure on laptops running on battery. Desktops can't read true wall power in software, so the Monitor shows the CPU + GPU breakdown
+- **Temperatures** - CPU: LibreHardwareMonitor web server, then LHM v0.9.4/OpenHardwareMonitor (WMI), then ACPI thermal zones; GPU: LibreHardwareMonitor, then the card maker's library (NVIDIA, AMD, Intel Arc), then NVIDIA `nvidia-smi`
+- **Power (Watts)** - CPU (LHM, else Intel's built-in counter) and GPU (LHM, else the card maker's library - NVIDIA, AMD, Intel Arc - else NVIDIA's `nvidia-smi`, else Intel's integrated GPU); a whole-system figure on laptops running on battery. Desktops can't read true wall power in software, so the Monitor shows the CPU + GPU breakdown
 
 ### The Monitor
 - **Usage by day, month and year**, and **Check connection** - where packet loss starts, your Wi-Fi or beyond
@@ -341,9 +341,9 @@ You probably grabbed an unsigned dev build. The official releases ([Setup.exe / 
 - **Private logs** - logs scrub paths, IPs (incl. IPv6), MACs, hostnames, and adapter IDs - and network-adapter names are replaced with **stable pseudonyms**, so repeated log lines still correlate for debugging without carrying the labels you gave your adapters
 - **Latency boundary** - pings only your own router by default; a public host only after you turn it on (1.1.1.1 unless you pick another)
 - **Local metrics endpoint** - off by default; when on, it answers this PC only and sends nothing
-- **Verified updates** - the in-app updater checks every download's Windows signature, its publisher, and the release's published checksums before running it. The **portable build updates itself in place** and checks every file it installs against a manifest signed into the new exe. It checks about once a day while the app runs and shows a small notice when an update is out; the updater never offers a prerelease - trying a beta is always a deliberate download
+- **Verified updates** - the in-app updater checks every download's Windows signature, its publisher, and the release's published checksums before running it. The **portable build updates itself in place** and checks every file it installs against a manifest signed into the new exe. It checks about once a day while the app runs and shows a small notice when an update is out; it offers a prerelease only if you turn on **Get beta versions** (off by default; IT can lock it off with the `DisableBetaUpdates` policy)
 - **Support Bundle** - one-click sanitized zip of logs + config + system info for bug reports
-- **IT-friendly** - silent install, and update checks and the app's unprompted tips can be turned off machine-wide by policy ([DEPLOYING.md](DEPLOYING.md))
+- **IT-friendly** - silent install, and update checks, beta versions and the app's unprompted tips can be turned off machine-wide by policy ([DEPLOYING.md](DEPLOYING.md))
 
 ### Localization
 - **17 languages:** English, Korean, French, German, Russian, Spanish, Dutch, Polish, Slovenian, Japanese, Simplified Chinese, Traditional Chinese, Hebrew (RTL), Turkish, Italian, Hungarian, Bengali
