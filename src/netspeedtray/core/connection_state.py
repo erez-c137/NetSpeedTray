@@ -342,13 +342,14 @@ class ConnectionState(QObject):
         elif not link_down:
             self._link_down_cycles = 0
             self._link_up_cycles += 1
-            no_route = not sample.gw_sent and not sample.gw_excluded
             if self._disconnected and (
                     self._router_answered(sample) or self._router_silent(sample)
-                    or (no_route and self._link_up_cycles >= constants.network.latency.OUTAGE_MIN_CYCLES)):
+                    or self._link_up_cycles >= constants.network.latency.OUTAGE_MIN_CYCLES):
                 # Link back and the router replies, or can't be asked - or the link has been back
-                # for OUTAGE_MIN_CYCLES with no default route at all (no router to wait for): then
-                # "can't check" says what is known, never a disconnect that cannot end.
+                # for OUTAGE_MIN_CYCLES whatever the router does: then the normal rules say what is
+                # known (router lost if a router that answered stays silent, "can't check" with no
+                # route), never a disconnect that cannot end. (Until 2.3.0-alpha.2 only a missing
+                # route ended it: a link back to a dead router read "Disconnected" for good.)
                 self._disconnected = False
         self._update_outage(now)
         self._evaluate(now)

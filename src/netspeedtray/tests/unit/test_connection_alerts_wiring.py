@@ -209,6 +209,22 @@ def test_a_router_that_dies_right_after_start_notifies_once_after_the_window(rig
     assert [p["title"] for p in rig.delivery.posts] == ["Lost contact with your router"]
 
 
+def test_a_link_back_to_a_dead_router_notifies_once_not_disconnected_forever(rig):
+    """Cable out for 2 min (never notified), back in to a router that still does not answer: the
+    state leaves "Disconnected" for router lost, and a minute of that is one notification."""
+    rig.feed(good(), 120)
+    cable = LatencySample(gw_ms=None, anchor_ms=None, gw_timed_out=True, gw_sent=4, gw_lost=4,
+                          link_down=True)
+    rig.feed(cable, 120)
+    assert rig.delivery.posts == []
+    rig.feed(lost(), 9)
+    assert rig.cs.state.kind == K.ROUTER_LOST
+    rig.feed(lost(), A.MIN_DOWN_SEC - 9)
+    assert rig.delivery.posts == [], "the minute counts from router lost, not from the cable"
+    rig.feed(lost(), 60)
+    assert [p["title"] for p in rig.delivery.posts] == ["Lost contact with your router"]
+
+
 def test_an_adapter_disconnect_never_notifies(rig):
     rig.feed(good(), 120)
     cable = LatencySample(gw_ms=None, anchor_ms=None, gw_timed_out=True, gw_sent=4, gw_lost=4,

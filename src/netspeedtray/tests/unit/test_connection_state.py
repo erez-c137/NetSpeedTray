@@ -641,6 +641,32 @@ def test_disconnected_ends_when_the_link_is_back_on_a_network_without_a_router(c
     assert st.kind == K.CANT_CHECK and CS.EV_NO_ROUTE in st.evidence
 
 
+def test_disconnected_ends_when_the_link_is_back_to_a_router_that_still_does_not_answer(clock):
+    """Cable back in, the router (which answered before) still silent: after OUTAGE_MIN_CYCLES of
+    link the state follows the normal rules - router lost, the SAME outage (its start kept) - never
+    "Disconnected" for as long as the router stays dead."""
+    cs = make(clock)
+    feed(cs, clock, good())
+    start = clock.t
+    feed(cs, clock, cable_out(), cable_out(), cable_out())
+    assert cs.state.kind == K.DISCONNECTED
+    assert feed(cs, clock, lost()).kind == K.DISCONNECTED, "one cycle of link: not yet"
+    st = feed(cs, clock, lost())
+    assert st.kind == K.ROUTER_LOST and st.since_ts == start
+    st = feed(cs, clock, *[lost()] * 100)
+    assert st.kind == K.ROUTER_LOST
+    assert feed(cs, clock, good()).kind == K.OK
+
+
+def test_a_link_flap_inside_the_minimum_stays_disconnected(clock):
+    """The link must be back for OUTAGE_MIN_CYCLES in a row: up for one cycle, then down again, is
+    still the same disconnect."""
+    cs = make(clock)
+    feed(cs, clock, good(), cable_out(), cable_out(), lost(), cable_out())
+    assert cs.state.kind == K.DISCONNECTED
+    assert feed(cs, clock, lost()).kind == K.DISCONNECTED
+
+
 def test_a_failing_write_never_leaves_the_state_behind(clock, monkeypatch):
     """_on_latency steps the lost-run counter before (and apart from) persistence: a raising
     add_hardware_stat must not leave it unstepped while the state still reads it."""
