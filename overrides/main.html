@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+
+{#- Social preview card for links shared on GitHub, Reddit, chat apps, etc. -#}
+{% block extrahead %}
+  {%- set desc = page.meta.description if page and page.meta and page.meta.description else config.site_description -%}
+  {%- set ttl = page.meta.title if page and page.meta and page.meta.title else (page.title ~ " - " ~ config.site_name if page and page.title else config.site_name) -%}
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{{ config.site_name }}">
+  <meta property="og:title" content="{{ ttl }}">
+  <meta property="og:description" content="{{ desc }}">
+  {% if page and page.canonical_url %}<meta property="og:url" content="{{ page.canonical_url }}">{% endif %}
+  <meta property="og:image" content="{{ config.site_url }}assets/social-card.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="NetSpeedTray - live network speeds on the Windows taskbar">
+  <meta name="twitter:card" content="summary_large_image">
+{% endblock %}

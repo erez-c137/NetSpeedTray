@@ -8,7 +8,8 @@ NetSpeedTray is only published in three places:
 - **Microsoft Store:** https://apps.microsoft.com/detail/XP9MHWQZJPLQM8
 - **WinGet:** `winget install --id erez-c137.NetSpeedTray`
 
-Anything else using the name - another GitHub account, a GitHub Pages site, a download site with its own
+Anything else using the name - another GitHub account, a GitHub Pages site other than
+erez-c137.github.io/NetSpeedTray, a download site with its own
 installer, a "pro" or "premium" version - isn't from me. NetSpeedTray is free, has no paid version, and never
 asks you to run a script or turn off your antivirus to install it.
 
@@ -17,8 +18,9 @@ or report it to GitHub (the "..." menu on the repository → Report repository).
 
 ## Check that your copy is real
 
-Every release - the installer, the portable exe and the installed app - is signed by the **SignPath
-Foundation**. To check a file:
+The installer (`Setup.exe`) and `NetSpeedTray.exe` - installed, or inside the portable zip - are signed by
+the **SignPath Foundation**. The uninstaller and the bundled third-party libraries aren't. A `.zip` can't
+carry a signature at all, so check the zip against `checksums.txt` (below). To check a file:
 
 1. Right-click it → **Properties** → **Digital Signatures**. The signer should be **SignPath Foundation** and
    the signature should be valid.
