@@ -161,21 +161,90 @@ def test_internet_and_windows_drops_notify(rig, kind, ev):
 
 # --- quiet after start / resume / network switch --------------------------------------------------
 
-def test_a_drop_beginning_right_after_start_never_notifies():
+def _quiet_then_minute(rig, opened_at):
+    """The quiet window's end + the minute, measured from ``opened_at`` (the window's start)."""
+    return opened_at + A.QUIET_AFTER_CHANGE_SEC + A.MIN_DOWN_SEC
+
+
+def test_app_start_with_the_router_down_notifies_once_after_the_quiet_window():
+    """Started into a dead router (the VM sleep test's BUG 1, app-start variant): quiet for the
+    window, then the usual minute from its end, then exactly one notification."""
+    rig = Rig()
+    rig.state(st(K.STARTING, T0))
+    rig.run(6)
+    since = rig.drop()
+    due = _quiet_then_minute(rig, T0)
+    rig.run(due - rig.clock.t - 1)
+    assert rig.calls == [], "quiet window + minute not over yet"
+    rig.run(5)
+    assert rig.calls == [("lost", outage_tag(int(since)), K.ROUTER_LOST, round(rig.clock.t - since), True)]
+    rig.run(900)
+    assert len(rig.calls) == 1
+
+
+def test_a_drop_beginning_right_after_start_notifies_only_after_the_window():
     rig = Rig()
     rig.state(ok())
     rig.run(30)
     rig.drop()
+    rig.run(A.QUIET_AFTER_CHANGE_SEC - 30 + A.MIN_DOWN_SEC - 1)
+    assert rig.calls == []
+    rig.run(900)
+    assert len(lost_calls(rig.calls)) == 1
+
+
+@pytest.mark.parametrize("reason", [DISRUPT_RESUME, DISRUPT_NETWORK])
+def test_a_drop_beginning_inside_the_quiet_window_waits_for_its_end(rig, reason):
+    rig.settle()
+    opened = rig.clock.t
+    rig.p.on_disrupted(reason)
+    rig.run(80)
+    rig.drop()
+    rig.run(_quiet_then_minute(rig, opened) - rig.clock.t - 1)
+    assert rig.calls == [], "the window only delays: 60 s from its end, not from the drop"
+    rig.run(900)
+    assert len(lost_calls(rig.calls)) == 1 and lost_calls(rig.calls)[0][4] is True
+
+
+def test_waking_into_a_dead_router_notifies_once_a_minute_after_the_window(rig):
+    """BUG 1 of the VM sleep test (T3): the drop the state reports after the wake began inside the
+    wake's window. Before 2.3.0-alpha.2 it was never notified, however long it lasted."""
+    rig.settle()
+    rig.clock.t += 150                    # asleep
+    woke = rig.clock.t
+    rig.p.on_disrupted(DISRUPT_RESUME)
+    rig.state(st(K.CANT_CHECK, woke))
+    rig.run(21)
+    since = rig.drop()
+    rig.run(A.QUIET_AFTER_CHANGE_SEC - 21 - 1)
+    assert rig.calls == [], "quiet inside the window"
+    rig.run(_quiet_then_minute(rig, woke) - rig.clock.t - 1)
+    assert rig.calls == []
+    rig.run(5)
+    assert rig.calls == [("lost", outage_tag(int(since)), K.ROUTER_LOST, round(rig.clock.t - since), True)]
+    rig.run(600)
+    rig.state(ok())
+    rig.run(20)
+    assert [c[0] for c in rig.calls] == ["lost", "back"]
+
+
+def test_a_drop_that_recovers_inside_the_window_stays_silent(rig):
+    rig.settle()
+    rig.p.on_disrupted(DISRUPT_RESUME)
+    rig.run(20)
+    rig.drop()
+    rig.run(50)
+    rig.state(ok())
     rig.run(900)
     assert rig.calls == []
 
 
-@pytest.mark.parametrize("reason", [DISRUPT_RESUME, DISRUPT_NETWORK])
-def test_a_drop_beginning_inside_the_quiet_window_never_notifies(rig, reason):
+def test_an_adapter_down_at_wake_never_notifies(rig):
     rig.settle()
-    rig.p.on_disrupted(reason)
-    rig.run(80)
-    rig.drop()
+    rig.clock.t += 150
+    woke = rig.clock.t
+    rig.p.on_disrupted(DISRUPT_RESUME)
+    rig.state(st(K.DISCONNECTED, woke))
     rig.run(900)
     assert rig.calls == []
 
@@ -201,11 +270,33 @@ def test_a_network_switch_during_a_drop_does_not_hide_it(rig):
     assert len(lost_calls(rig.calls)) == 1
 
 
-def test_a_drop_still_pending_at_sleep_is_never_notified(rig):
+def test_a_drop_still_pending_at_sleep_is_notified_once_after_the_wakes_window(rig):
+    """Never shown before the sleep, still down after it: one notification, a minute after the wake's
+    quiet window - its duration counted from the wake, never across the sleep."""
+    rig.settle()
+    since = rig.drop()
+    rig.run(30)
+    rig.clock.t += 300                    # asleep
+    woke = rig.clock.t
+    rig.p.on_disrupted(DISRUPT_RESUME)
+    rig.run(_quiet_then_minute(rig, woke) - rig.clock.t - 1)
+    assert rig.calls == []
+    rig.run(5)
+    assert rig.calls == [("lost", outage_tag(int(since)), K.ROUTER_LOST, round(rig.clock.t - woke), True)]
+    rig.run(600)
+    assert len(rig.calls) == 1
+    rig.state(ok())
+    rig.run(20)
+    assert rig.calls[-1][0] == "back" and rig.calls[-1][2] is None, "slept: no duration"
+
+
+def test_a_drop_pending_at_sleep_that_ends_after_the_wake_is_never_notified(rig):
     rig.settle()
     rig.drop()
     rig.run(30)
     rig.p.on_disrupted(DISRUPT_RESUME)
+    rig.run(40)
+    rig.state(ok())
     rig.run(600)
     assert rig.calls == []
 
@@ -217,9 +308,12 @@ def test_a_long_silence_between_checks_reads_as_a_sleep(rig):
     rig.drop()
     rig.run(30)
     rig.clock.t += 600            # asleep: no tick
+    woke = rig.clock.t
     rig.p.tick()
     rig.run(120)
     assert rig.calls == []
+    rig.run(_quiet_then_minute(rig, woke) - rig.clock.t + 5)
+    assert len(lost_calls(rig.calls)) == 1, "still down after the window: one notification"
 
 
 # --- restore --------------------------------------------------------------------------------------

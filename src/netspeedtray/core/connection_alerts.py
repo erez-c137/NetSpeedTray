@@ -13,9 +13,13 @@ When a notification is sent (constants.network.alerts):
     "starting", "can't check" or limited internet (Windows opens the sign-in page itself).
   * Once the state has lasted MIN_DOWN_SEC (60 s) - counted from the drop's start, and only while it
     is a notifiable kind (time disconnected does not count towards it).
-  * Never for a drop that BEGAN within QUIET_AFTER_CHANGE_SEC (90 s) of app start, a resume or a
-    network switch. A drop still pending when the PC sleeps is dropped; one already notified restores
-    with no duration (the time asleep is not "down").
+  * Quiet for QUIET_AFTER_CHANGE_SEC (90 s) after app start, a resume or a network switch: a drop
+    that BEGAN inside that window is not notified while it lasts. If it is still down when the window
+    ends, its minute starts THEN (the window's end is its start for the rule above), so waking or
+    starting into a dead network gets exactly one notification; one that recovers inside the window
+    stays silent. A drop still pending when the PC sleeps waits out the wake's window the same way (it
+    was never shown, so this is its only notification). One already notified restores with no
+    duration (the time asleep is not "down"). A network switch during a drop delays nothing.
   * One outage = one notification: escalations replace it silently (same Tag + Group); "back" replaces
     it once the connection has been back RESTORE_DEBOUNCE_SEC (15 s). A Windows-only outage is never
     "back" (that would be Windows' claim): its notification is removed silently instead.
@@ -69,7 +73,8 @@ class _Episode:
     outage_id: int
     tag: str
     start: float                       # the outage's start, MONOTONIC seconds (since_ts converted once)
-    suppressed: bool                   # began inside a quiet window: never a banner
+    quiet_until: Optional[float] = None  # began inside (or slept through) a quiet window: no banner
+                                         # before it ends, and its minute counts from then (monotonic)
     phase: str = _PENDING
     alert_since: Optional[float] = None    # this stretch of a notifiable kind began (monotonic)
     seg_start: float = 0.0             # this down segment's start (a coalesced outage has several)
@@ -185,15 +190,25 @@ class AlertPolicy:
         self._quiet.append(now)
         ep = self._ep
         if reason == DISRUPT_RESUME and ep is not None:
+            ep.slept = True
+            ep.resumed_at = now
             if ep.phase == _PENDING:
-                ep.phase = _SKIPPED   # a drop from before the sleep is not news after it
-            else:
-                ep.slept = True
-                ep.resumed_at = now
+                # Never shown before the sleep: if it is still down once the wake's quiet window
+                # ends, the minute starts then - one notification, never one per side of the sleep.
+                ep.quiet_until = max(ep.quiet_until or now, now + self._c.QUIET_AFTER_CHANGE_SEC)
 
-    def _began_in_quiet(self, start: float) -> bool:
+    def _quiet_end(self, start: float) -> Optional[float]:
+        """The end of the quiet window ``start`` falls in (the latest, if several), else None."""
         q = self._c.QUIET_AFTER_CHANGE_SEC
-        return any(t <= start < t + q for t in self._quiet)
+        ends = [t + q for t in self._quiet if t <= start < t + q]
+        return max(ends) if ends else None
+
+    def _minute_from(self, ep: _Episode) -> Optional[float]:
+        """When the notifiable stretch's minute starts counting: its own start, or the quiet window's
+        end if that is later."""
+        if ep.alert_since is None:
+            return None
+        return ep.alert_since if ep.quiet_until is None else max(ep.alert_since, ep.quiet_until)
 
     def _set_open_tag(self, tag: Optional[str]) -> None:
         if self._on_open_tag is not None:
@@ -267,7 +282,7 @@ class AlertPolicy:
             outage_id = int(s.since_ts if s.since_ts is not None else self._wall())
             start = self._to_mono(s.since_ts, now)
             ep = self._ep = _Episode(outage_id=outage_id, tag=outage_tag(outage_id), start=start,
-                                     suppressed=self._began_in_quiet(start), seg_start=start)
+                                     quiet_until=self._quiet_end(start), seg_start=start)
             if ep.outage_id in self._handled:
                 ep.phase = _SKIPPED
             if alertable:
@@ -313,16 +328,13 @@ class AlertPolicy:
             return
         if ep.alert_since is None:
             ep.alert_since = now
-        if now - ep.alert_since < self._c.MIN_DOWN_SEC:
-            return
-        if ep.suppressed:
-            ep.phase = _SKIPPED
+        if now - self._minute_from(ep) < self._c.MIN_DOWN_SEC:
             return
         if not self._rate_allows(now):
             ep.phase = _SKIPPED
             return
         self._clear_orphans()
-        down = now - ep.start
+        down = now - (ep.resumed_at if ep.slept and ep.resumed_at is not None else ep.start)
         if self._sink.lost(ep.tag, ep.outage_id, s, down, True):
             ep.phase = _SHOWN
             ep.popped = True
@@ -368,7 +380,7 @@ class AlertPolicy:
                 since = ep.resumed_at if ep.slept and ep.resumed_at is not None else ep.start
                 self._sink.lost(ep.tag, ep.outage_id, s, now - since, False)
                 self._take_claim(ep, s)
-            if (not ep.popped and not ep.suppressed and now - ep.alert_since >= self._c.MIN_DOWN_SEC
+            if (not ep.popped and now - self._minute_from(ep) >= self._c.MIN_DOWN_SEC
                     and self._rate_allows(now)):
                 # A coalesced drop that lasted the minute on its own: now it is a banner too.
                 if self._sink.lost(ep.tag, ep.outage_id, s, now - ep.seg_start, True):
@@ -410,7 +422,7 @@ class AlertPolicy:
         ep.seg_start = start
         ep.alert_since = start
         ep.popped = False
-        ep.suppressed = self._began_in_quiet(start)
+        ep.quiet_until = self._quiet_end(start)
         ep.out_since = ep.back_since = ep.back_shown_at = None
         self._sink.lost(ep.tag, ep.outage_id, s, now - start, False)
         self._take_claim(ep, s)
