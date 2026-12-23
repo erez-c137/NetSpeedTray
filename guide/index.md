@@ -9,8 +9,7 @@ hide:
 
 <div class="hero" markdown>
 
-<!-- IMG: 2.3 hero GIF - the widget with Bars and Trend + bars, the graph beside the numbers, the connection drop dot, the dimmer units and the Soft palette -->
-![The NetSpeedTray widget on the Windows taskbar, next to the clock: live upload and download speeds, the mini graph, CPU and GPU stats, temperatures, split graphs, a light taskbar, and the compact layout on a side taskbar](assets/images/widget_hero_2.2.gif){ width="626" }
+![NetSpeedTray on the Windows taskbar, next to the clock, cycling through its looks: speeds only, the Trend mini graph, the mirrored Bars graph, Trend + bars, the graph beside the numbers, CPU, GPU and RAM, everything at once, and a dropped connection - a small dot in place of the upload arrow, with traffic at 0.0](assets/images/widget_hero_2.3.gif){ width="512" }
 
 <p class="tagline"><strong>Live network speeds, CPU/GPU stats, temperatures and power draw, right on your Windows taskbar.</strong></p>
 

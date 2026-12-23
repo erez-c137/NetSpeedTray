@@ -18,7 +18,7 @@ Usage history counts what was recorded while NetSpeedTray was running, for the a
 counts. Your data cap count can be higher: it also counts traffic while the app was closed. Hours show all
 recorded traffic, so they can differ from the cap count too.
 
-<!-- IMG: Usage history - the hourly view of one day -->
+![Usage history, the hourly view of one day: a bar per hour and a table of download, upload and total](assets/images/usage_history_hourly_2.3.png){ .shot }
 
 ## A monthly data cap
 

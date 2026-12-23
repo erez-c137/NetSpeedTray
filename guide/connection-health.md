@@ -66,7 +66,9 @@ the same job: a solid bar, or a tall "!" for Windows' verdict. The pause glyph w
 up, "can't check" (a router that ignores ping), and Windows' join-time "no internet" on Pi-hole or
 blocked-probe networks get no mark.
 
-<!-- IMG: the drop mark - solid dot, hollow ring, and the rail with Hide arrows on -->
+![The widget during a real drop: a solid dot in place of the upload arrow, and both speeds at 0.0](assets/images/widget_connection_dropped_2.3.png){ width="157" }
+
+<!-- IMG: the hollow ring, and the rail with Hide arrows on -->
 
 Turn it off with **Settings → Network → Connection latency → Show connection problems on the widget**.
 
@@ -104,7 +106,10 @@ Nothing is sent to show a notification. Turn them off with **Settings → Networ
 Tell me when the connection drops**, or in Windows' own notification settings. IT can turn them off for
 everyone with the `DisableConnectionAlerts` policy (see [Deploying](deploying.md)).
 
-<!-- IMG: the "Back online" Windows notification, and the portable card -->
+![The Windows notification "Lost contact with your router"](assets/images/notification_connection_lost_2.3.png){ width="364" }
+![The Windows notification "Back online: your connection was down for about 1m", with a Show history button](assets/images/notification_back_online_2.3.png){ width="364" }
+
+<!-- IMG: the portable card -->
 
 ## Connection history
 
@@ -126,7 +131,7 @@ in the notification, the history, Copy and the Statistics sheet.
 
 If your history is still being upgraded from an older version, the sheet shows a note until that's done.
 
-<!-- IMG: the Connection history sheet with a drop in each lane -->
+![The Connection history sheet over 7 days: lanes for Router, Internet, Windows' check and Adapter, a ping and packet-loss chart, and the list of drops](assets/images/connection_history_2.3.png){ .shot }
 
 ## Privacy
 

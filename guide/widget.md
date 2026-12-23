@@ -17,7 +17,11 @@ of it at once.
 | ![Everything at once, with temperatures, power, RAM and VRAM](assets/images/widget_full_2.2.png){ width="334" } | Everything at once, temperatures and power too |
 | ![Everything at once on a light taskbar](assets/images/widget_full_light_2.2.png){ width="334" } | On a light taskbar |
 
-<!-- IMG: 2.3 widget row with the dimmer units and the Soft palette, to replace widget_hardware_2.2 / widget_full_2.2 -->
+In 2.3, with the dimmer units and the Soft palette:
+
+![CPU, GPU and RAM beside the speeds, in the Soft palette](assets/images/widget_hardware_2.3.png){ width="310" }
+
+![Everything at once: the Trend graph, the speeds, and CPU, GPU and RAM](assets/images/widget_everything_2.3.png){ width="310" }
 
 ### Layouts
 
@@ -60,7 +64,9 @@ Turn it on in **Settings → Widget → Show mini graph**.
 Bars and Trend + bars draw a history shorter than the timespan right-aligned instead of stretched (in the
 first minutes after start, say); plain Trend stretches as before.
 
-<!-- IMG: the three graph styles side by side - Trend, Bars (mirrored), Trend + bars -->
+| Trend | Bars | Trend + bars |
+|---|---|---|
+| ![The Trend graph style](assets/images/widget_trend_2.3.png){ width="157" } | ![The Bars graph style, upload and download mirrored around a center line](assets/images/widget_bars_2.3.png){ width="157" } | ![The Trend + bars graph style](assets/images/widget_trendbars_2.3.png){ width="157" } |
 
 ### Graph position
 
@@ -69,7 +75,9 @@ widget grows by a narrow strip. Left and right are the physical sides in every l
 taskbar, or with separate upload/download graphs, the graph stays behind the numbers and the setting
 grays out.
 
-<!-- IMG: the graph beside the numbers, Left and Right -->
+![The Trend graph beside the numbers, on the right](assets/images/widget_right_2.3.png){ width="201" }
+
+<!-- IMG: the graph on the Left, to sit beside the Right capture above -->
 
 ### Separate graphs, scale and colors
 
@@ -110,7 +118,9 @@ Most of this is on **Settings → Appearance**, with a live preview at the botto
 - **Swap upload/download order**, and **Line spacing** between the two rows, up to 4 px tighter or looser
   than the default.
 
-<!-- IMG: dimmer units close-up, dark and light taskbar -->
+| Dark taskbar | Light taskbar |
+|---|---|
+| ![Speeds with dimmer units on a dark taskbar](assets/images/widget_speeds_2.3.png){ width="157" } | ![Speeds with dimmer units on a light taskbar](assets/images/widget_speeds_light_2.3.png){ width="157" } |
 
 ### Hardware label palettes
 
@@ -125,7 +135,7 @@ Soft, Muted and Pastel clear 4.5:1 contrast on every reference taskbar. You can 
 color** or **Custom**, and color-code CPU and GPU by load. Upgrading doesn't change your colors: a saved
 brand color keeps meaning Vivid.
 
-<!-- IMG: the four palettes, Soft / Vivid / Muted / Pastel -->
+![Settings, Hardware page, with the Indicator color list open: Brand colors Soft, Vivid, Muted and Pastel, Match text color, and Custom](assets/images/settings_hardware_palettes_2.3.png){ .shot }
 
 ### Wi-Fi band and name
 
