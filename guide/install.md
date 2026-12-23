@@ -1,3 +1,7 @@
+---
+description: "Install NetSpeedTray from the Microsoft Store, WinGet or GitHub, use the portable build, update it, or uninstall it."
+---
+
 # Install
 
 NetSpeedTray is free and comes four ways. They all install the same signed app.
@@ -9,7 +13,7 @@ NetSpeedTray is free and comes four ways. They all install the same signed app.
 ## Microsoft Store
 
 The easiest: get it from the [**Microsoft Store**](https://apps.microsoft.com/detail/XP9MHWQZJPLQM8).
-One click, and it updates like any other app. Store apps with similar names aren't this project.
+One click, and the app keeps itself up to date like the other installs. Store apps with similar names aren't this project.
 
 ## WinGet
 
@@ -53,8 +57,8 @@ tampered with since it left the build server.
 
 ## Updates
 
-NetSpeedTray checks GitHub for a new release about once a day - shortly after it starts, every 3 hours
-while it runs, and after your PC wakes. When there is one, a small notice appears by the widget; it waits
+NetSpeedTray checks GitHub for a new release at most once a day: shortly after it starts, and while it
+runs it looks every 3 hours (and after your PC wakes) whether a check is due. When there is one, a small notice appears by the widget; it waits
 while you're in a fullscreen app, away from the PC or the screen is locked. **Check for updates** in the
 right-click menu checks right away (if you've hidden it, turn it back on in **Settings → General**).
 

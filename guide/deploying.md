@@ -1,3 +1,7 @@
+---
+description: "Deploy NetSpeedTray to many PCs: silent install and uninstall, Group Policy settings, and every network connection the app makes."
+---
+
 # Deploying
 
 For admins and power users installing NetSpeedTray on more than one PC. The full reference is
@@ -38,7 +42,7 @@ organization".
 | `DisableUpdateCheck` | All update checks, manual ones included |
 | `DisableBetaUpdates` | Get beta versions |
 | `DisableConnectionAlerts` | Drop notifications |
-| `DisableTips` | The app's unprompted cards: the first-run tip, "what's new", the one-time support card and the temperature setup that opens on its own |
+| `DisableTips` | The app's unprompted cards: the first-run tip, "what's new", the one-time support card, the Monitor's "Also check your internet" offer and the temperature setup that opens on its own |
 
 ```
 reg add "HKLM\SOFTWARE\Policies\NetSpeedTray" /v DisableUpdateCheck /t REG_DWORD /d 1 /f

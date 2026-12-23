@@ -1,3 +1,7 @@
+---
+description: "Every NetSpeedTray setting explained, page by page: General, Widget, Appearance, Hardware, Network and Advanced."
+---
+
 # Settings reference
 
 Right-click the widget → **Settings**. Six pages: **General · Widget · Appearance · Hardware · Network ·
@@ -17,7 +21,7 @@ A setting shown as **Managed by your organization** is locked by an IT policy (s
 | Setting | What it does |
 |---|---|
 | **Language** | Auto-detect (follows Windows) or one of 17 languages. |
-| **Update interval** | Real-time (0.5 s), Standard (1 s, recommended), Balanced (2 s), Efficient (5 s) or Power saver (10 s). 0.5 s uses more CPU; history is still saved once a second. |
+| **Update interval** | Real-time (0.5s), Standard (1s), Balanced (2s), Efficient (5s) or Power saver (10s). Standard is the default. 0.5 s uses more CPU; history is still saved once a second. |
 | **Start with Windows** | Starts NetSpeedTray when you sign in. On by default. |
 | **Check for updates automatically** | About once a day. See [Install → Updates](install.md#updates). |
 | **Get beta versions** | Offers betas too. Off by default; turning it off never downgrades. |
@@ -101,7 +105,7 @@ A setting shown as **Managed by your organization** is locked by an IT policy (s
 | **Keep history for** | 1, 3 or 6 months, 1 year (default), 2 or 5 years, or keep everything. |
 | **Record hardware history** | Only for the hardware stats you turn on. |
 | **Back up history** | Saves a verified copy of your history to a file. |
-| **Delete all history** | Speed, hardware and connection history, backups included. Settings are kept. |
+| **Delete all history** | Speed, hardware and connection history, including the backup kept from the 2.2 upgrade (not files you saved with **Back up history**). Settings are kept. |
 | **Reduce motion (fewer animations)** | App-wide. |
 | **Keep Settings and Monitor windows on top** | Above other windows. |
 | **Local metrics endpoint**, **Port** | Off by default. See [Power users](power-users.md#prometheus-and-grafana). |

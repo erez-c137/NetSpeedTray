@@ -1,6 +1,6 @@
 # NetSpeedTray
 
-> NetSpeedTray is a free, open-source (GPLv3) Windows app that shows live upload and download speeds docked inside the Windows taskbar, with optional CPU/GPU usage, temperatures, power, RAM and VRAM. It also has a Monitor window with history and per-app connections, a monthly data cap with alerts, and a connection check that tells a Wi-Fi or router problem from an ISP outage. No ads, no telemetry, no paid tier, no admin rights needed. Windows 11 first, Windows 10 best-effort, 64-bit.
+> NetSpeedTray is a free, open-source (GPLv3) Windows app that shows live upload and download speeds docked inside the Windows taskbar, with optional CPU/GPU usage, temperatures, power, RAM and VRAM. It also has a Monitor window with history and per-app connections, a monthly data cap with alerts, and a connection check that tells a Wi-Fi or router problem from an ISP outage. No ads, no telemetry, no paid tier, no admin rights to run it (Setup needs admin once to install). Windows 11 first, Windows 10 best-effort, 64-bit.
 
 Official sources are only GitHub Releases, the Microsoft Store and WinGet; anything else using the name is not NetSpeedTray. It is built and maintained by one person (erez-c137). Version 2.3 is in testing; features marked "New in 2.3" in the guide are in the 2.3 test builds.
 

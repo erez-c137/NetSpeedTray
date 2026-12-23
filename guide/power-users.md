@@ -1,3 +1,7 @@
+---
+description: "For power users: headless CSV export, Prometheus and Grafana metrics, the SQLite history database, silent installs and policies."
+---
+
 # Power users
 
 ## The database
@@ -21,8 +25,14 @@ the raw CSV. Usage history has its own **Export CSV**, for days, months, years o
 For scripts and automation, export without opening a window:
 
 ```powershell
-NetSpeedTray.exe --export-csv
+Start-Process -Wait "C:\Program Files\NetSpeedTray\NetSpeedTray.exe" `
+  -ArgumentList '--export-csv','--period','24h','--out',"$env:USERPROFILE\Documents"
 ```
+
+`--period` is one of `session`, `30m`, `1h`, `4h`, `8h`, `12h`, `24h` (the default), `48h`, `week`,
+`month` or `all`. `--out` is the folder for the files (default: the current folder). `Start-Process -Wait`
+matters: the app has no console window, so PowerShell wouldn't wait for it otherwise. For the portable
+build, use the path to its `NetSpeedTray.exe`.
 
 ## Prometheus and Grafana
 

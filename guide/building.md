@@ -1,3 +1,7 @@
+---
+description: "Build NetSpeedTray from source on Windows: Python setup, running from source, the tests and the build scripts."
+---
+
 # Building from source
 
 ## Prerequisites

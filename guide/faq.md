@@ -1,3 +1,7 @@
+---
+description: "Answers to common NetSpeedTray questions: accuracy, CPU use, admin rights, updates, languages and more."
+---
+
 # FAQ
 
 ## Will it slow down my PC?

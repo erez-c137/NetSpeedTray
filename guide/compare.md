@@ -46,7 +46,7 @@ speed, CPU and RAM in a floating window, and can embed the same in the taskbar.
   1.86 added the taskbar window on secondary monitors and more languages
   ([1.86 release notes](https://github.com/zhongyang219/TrafficMonitor/releases/tag/V1.86)).
 - **Community.** Around 47,000 stars on GitHub - one of the most popular tools of its kind.
-- **The details:** free and open source under the Anti 996 License
+- **The details:** free and source-available under the Anti 996 License (not an OSI-approved license)
   ([LICENSE](https://github.com/zhongyang219/TrafficMonitor/blob/master/LICENSE)). Portable zips for
   x86, x64 and ARM64EC; latest release 1.86, March 2026
   ([releases](https://github.com/zhongyang219/TrafficMonitor/releases/latest)). It needs the Microsoft
@@ -74,7 +74,7 @@ Microsoft Store app. Everything below is from its Store listing.
   sharing, network tools (ping, traceroute, DNS and IP lookup), widget layouts and a mini graph, and
   removes promotional ads.
 - **The details:** Windows 10 (version 17763) or later, on x86, x64 and ARM64; English. The listing says
-  no telemetry. Rated 3.8 from 412 ratings in the US Store, last updated November 2026.
+  no telemetry.
 
 **Pick it if** you want a speed test, Wi-Fi and network info in the same app as your speed meter, and
 you're happy with the Store's install and updates.
@@ -95,7 +95,7 @@ of it, and moves with it - top, bottom, side, Small taskbar, multiple monitors
   data cap with alerts, CSV/JSON export ([The Monitor](monitor.md), [Data usage](data-usage.md)).
 - **The details:** free, GPLv3, no paid tier, no ads, no telemetry. A signed installer or portable zip
   from GitHub, the Microsoft Store or WinGet ([Install](install.md)). Windows 11 first, Windows 10
-  best-effort, x64. 17 languages. No admin rights.
+  best-effort, x64. 17 languages. No admin rights to run (Setup needs admin once to install).
 
 What it doesn't do: no skins or plugins, no speed test, and no per-app *speeds* (per-app connections
 only - see the [FAQ](faq.md#does-it-show-per-app-speeds)).
@@ -113,7 +113,7 @@ alongside them, or want to know whether a drop is your Wi-Fi or your ISP
 | Shows on | Desktop + taskbar | Desktop + taskbar | Taskbar |
 | Skins, plugins | Yes | Not listed | No |
 | Speed test | Not built in | Yes | No |
-| Temperatures | Standard edition or plugin | Not listed | Yes |
+| Temperatures | Standard edition or plugin | Not listed | Yes (AMD CPUs need LibreHardwareMonitor) |
 | Loss / Wi-Fi vs ISP | Ping plugin | Loss on the dashboard | Built in |
 
 ## What about NetSpeedMonitor and Windows 11's speed test?

@@ -1,3 +1,7 @@
+---
+description: "The NetSpeedTray Monitor window: speed history charts, per-app connections, hardware graphs and exportable statistics."
+---
+
 # The Monitor
 
 Double-click the widget (or pick **Show Monitor** from the right-click menu) for the whole story behind

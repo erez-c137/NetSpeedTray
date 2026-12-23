@@ -1,3 +1,7 @@
+---
+description: "NetSpeedTray has no telemetry: what stays on your PC, and the only network connections the app makes."
+---
+
 # Privacy
 
 **NetSpeedTray doesn't collect, store or send any personal data or network traffic content.** No

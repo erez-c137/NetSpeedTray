@@ -1,3 +1,7 @@
+---
+description: "Tell a Wi-Fi or router problem from an internet outage: the router check, Check connection, drop notifications and connection history."
+---
+
 # Connection health and notifications
 
 "Is it me or the internet?" NetSpeedTray answers that with a light, local check of your connection, a

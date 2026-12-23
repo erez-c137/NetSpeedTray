@@ -1,3 +1,7 @@
+---
+description: "Show CPU and GPU usage, temperatures, power, RAM and VRAM on the taskbar, for NVIDIA, AMD and Intel."
+---
+
 # Hardware and temperatures
 
 NetSpeedTray can show CPU and GPU use beside your network speeds, with optional temperature (°C or °F),

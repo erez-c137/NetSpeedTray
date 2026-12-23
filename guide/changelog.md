@@ -1,3 +1,7 @@
+---
+description: "What changed in each NetSpeedTray release, with links to the full changelog."
+---
+
 # Changelog
 
 Every release, with what changed and why, is in

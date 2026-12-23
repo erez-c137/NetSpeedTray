@@ -1,5 +1,6 @@
 ---
-title: NetSpeedTray User Guide
+description: "NetSpeedTray shows live upload and download speeds docked inside the Windows 11 and 10 taskbar. Free, open source, no telemetry."
+title: Live network speeds on the Windows taskbar
 hide:
   - navigation
   - toc
@@ -9,7 +10,10 @@ hide:
 
 <div class="hero" markdown>
 
-![NetSpeedTray on the Windows taskbar, next to the clock, cycling through its looks: speeds only, the Trend mini graph, the mirrored Bars graph, Trend + bars, the graph beside the numbers, CPU, GPU and RAM, everything at once, and a dropped connection - a small dot in place of the upload arrow, with traffic at 0.0](assets/images/widget_hero_2.3.gif){ width="512" }
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/images/widget_everything_2.3.png">
+  <img src="assets/images/widget_hero_2.3.gif" width="512" alt="NetSpeedTray on the Windows taskbar, next to the clock, cycling through its looks: speeds only, the Trend mini graph, the mirrored Bars graph, Trend + bars, the graph beside the numbers, CPU, GPU and RAM, everything at once, and a dropped connection - a small dot in place of the upload arrow, with traffic at 0.0">
+</picture>
 
 <p class="tagline"><strong>Live network speeds, CPU/GPU stats, temperatures and power draw, right on your Windows taskbar.</strong></p>
 

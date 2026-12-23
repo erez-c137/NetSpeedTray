@@ -1,3 +1,7 @@
+---
+description: "Track how much data you use by day, month and year, set a monthly data cap with alerts, and export your usage history."
+---
+
 # Data usage and caps
 
 NetSpeedTray keeps exact bytes, as measured, in a local history file. Hover over the widget for today's

@@ -1,3 +1,7 @@
+---
+description: "The NetSpeedTray taskbar widget: speeds, units, colors, the mini graph, layouts and positioning on any taskbar."
+---
+
 # The widget
 
 The widget is docked into the taskbar itself, so it stays put through the Start menu, Quick Settings and
@@ -111,7 +115,7 @@ Most of this is on **Settings → Appearance**, with a live preview at the botto
   automatic **Kbps · Mbps · Gbps**, in bits or bytes, decimal or binary (MiB/s). Mbps matches internet
   plans, MB/s matches download apps. Automatic units never drop to B/s or bps: 300 B/s reads 0.3 KB/s, and
   idle reads 0.0 KB/s. **Decimal places**, **Hide unit suffix** and **Short unit labels** (Mb) are here too.
-- **Dimmer units** - the unit ("KB/s", "Mbps") is drawn a step dimmer than the number, in the default
+- Units are dimmer (2.3, in testing; automatic, no switch) - the unit ("KB/s", "Mbps") is drawn a step dimmer than the number, in the default
   color and the speed-band colors, on dark and light taskbars. Each unit color keeps at least 4.5:1
   contrast against its taskbar and falls back to the number's color where it wouldn't (an opaque or accent
   background). Custom text colors and High Contrast are left as they are.

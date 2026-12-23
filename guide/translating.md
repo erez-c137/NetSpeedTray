@@ -1,3 +1,7 @@
+---
+description: "Help translate NetSpeedTray: the translation thread, how locale files work, and how to send a fix."
+---
+
 # Translating
 
 NetSpeedTray's interface is in 17 languages: English, Korean, French, German, Russian, Spanish, Dutch,

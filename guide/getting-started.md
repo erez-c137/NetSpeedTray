@@ -1,3 +1,7 @@
+---
+description: "Getting started with NetSpeedTray: the five things worth knowing, opening it from Start, starting with Windows and updates."
+---
+
 # Getting started
 
 Once NetSpeedTray is running, the widget sits on your taskbar next to the tray, showing your upload and
