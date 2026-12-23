@@ -141,7 +141,7 @@ Process" no longer shows up as an app holding connections.
   asks for a restart, since `/NORESTART` is gone.
 - The user guide now lives on GitHub Pages (https://erez-c137.github.io/NetSpeedTray/, [#707]), and
   SECURITY.md lists the official download sources and how to check a copy is real ([#708]).
-- Tests: 12,101 passed, 84 skipped (48 of them machine-specific pixel hashes, opt-in) - the full suite
+- Tests: 12,103 passed, 84 skipped (48 of them machine-specific pixel hashes, opt-in) - the full suite
   on the release commit.
 
 [#707]: https://github.com/erez-c137/NetSpeedTray/pull/707
