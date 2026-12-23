@@ -1,0 +1,28 @@
+/* Small additions to the Zensical theme. */
+
+/* Screenshots: never wider than the column, a soft frame for window captures. */
+.md-typeset img.shot {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
+}
+
+/* Taskbar crops sit on their own, centered, at their real size. */
+.md-typeset figure.widget img {
+  image-rendering: auto;
+}
+
+/* The home page hero. */
+.md-typeset .hero {
+  text-align: center;
+  margin: 1rem 0 2rem;
+}
+.md-typeset .hero img {
+  max-width: 100%;
+  height: auto;
+}
+.md-typeset .hero .tagline {
+  font-size: 1.15rem;
+  margin-top: 0.75rem;
+}

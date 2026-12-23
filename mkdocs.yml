@@ -1,0 +1,85 @@
+# The NetSpeedTray user guide, built with Zensical (reads this file) and published to GitHub Pages
+# by .github/workflows/docs.yml. Pages live in guide/ - not docs/, because the repo ignores Docs/ and
+# Windows paths are case-insensitive. Build locally:
+#   pip install -r requirements-docs.txt
+#   zensical serve        # live preview at http://localhost:8000
+#   zensical build --clean
+site_name: NetSpeedTray User Guide
+site_description: Live network speeds, CPU/GPU stats and temperatures on your Windows taskbar - how to install, use and set up NetSpeedTray.
+site_author: erez-c137
+site_url: https://erez-c137.github.io/NetSpeedTray/
+repo_url: https://github.com/erez-c137/NetSpeedTray
+repo_name: erez-c137/NetSpeedTray
+edit_uri: edit/main/guide/
+docs_dir: guide
+copyright: NetSpeedTray is free software under the GNU GPL v3.0.
+
+theme:
+  name: material
+  custom_dir: overrides
+  logo: assets/logo.png
+  favicon: assets/favicon.png
+  # System fonts: the guide makes no requests to Google Fonts (or any other third party).
+  font: false
+  language: en
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.instant
+    - search.highlight
+    - toc.follow
+    - content.code.copy
+    - content.action.edit
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: lucide/sun
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: lucide/moon
+        name: Switch to light mode
+
+extra_css:
+  - assets/extra.css
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.keys
+  - pymdownx.emoji:
+      emoji_index: !!python/name:zensical.extensions.emoji.twemoji
+      emoji_generator: !!python/name:zensical.extensions.emoji.to_svg
+
+nav:
+  - Home: index.md
+  - Get started:
+      - Install: install.md
+      - Getting started: getting-started.md
+  - Using it:
+      - The widget: widget.md
+      - The Monitor: monitor.md
+      - Connection health: connection-health.md
+      - Data usage & caps: data-usage.md
+      - Hardware & temperatures: hardware.md
+      - Settings reference: settings.md
+  - Help:
+      - FAQ: faq.md
+      - Troubleshooting: troubleshooting.md
+      - Privacy: privacy.md
+  - More:
+      - Power users: power-users.md
+      - Deploying: deploying.md
+      - Translating: translating.md
+      - Building from source: building.md
+      - Changelog: changelog.md

@@ -1,0 +1,11 @@
+{% extends "main.html" %}
+
+{% block content %}
+  <h1>Page not found</h1>
+  <p>That page isn't here. It may have moved when the guide was reorganized.</p>
+  <ul>
+    <li><a href="{{ config.site_url }}">Go to the guide's home page</a></li>
+    <li><a href="{{ config.site_url }}faq/">Check the FAQ</a></li>
+    <li><a href="https://github.com/erez-c137/NetSpeedTray/discussions/categories/q-a">Ask in Q&amp;A on GitHub</a></li>
+  </ul>
+{% endblock %}
