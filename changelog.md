@@ -75,6 +75,269 @@ ALSO
 
 ---
 
+## [2.3.0-alpha.1] - December 23, 2026
+
+*A test build. Install it by hand from the release page, or let the app offer it if **Get beta
+versions** (Settings → General) is on. WinGet and the Store never offer prereleases.*
+
+The first build of 2.3, "Is it me or the internet?": the widget shows a mark when your connection
+drops, a notification tells you when it's down and when it's back, and a new Connection history sheet
+shows when it dropped, where, and for how long. Plus a new Bars graph style, the mini graph beside the
+numbers, dimmer units, an hourly view in Usage history, a Lock position that stays put, and a much
+faster Monitor on long histories.
+
+> **Upgrading:** a few things look or behave differently, on purpose.
+>
+> - **Notifications are on.** Installed builds send a Windows notification when the connection has
+>   been down for a minute and when it's back (never for a plain cable or Wi-Fi disconnect). Turn it off
+>   in Settings → Network → Connection latency → **Tell me when the connection drops**.
+> - **The widget marks a dropped connection** with a small dot in the upload arrow's place and dims the
+>   numbers. Settings → Network → Connection latency → **Show connection problems on the widget** turns
+>   it off.
+> - **Detailed graph is now Trend + bars.** If you picked the Detailed graph style, you get the new
+>   Trend + bars instead - nothing to change, but it looks different.
+> - **Automatic speed units never drop to B/s or bps.** 300 B/s reads 0.3 KB/s, idle reads 0.0 KB/s.
+>   The fixed Mbps · Gbps entries are unchanged.
+> - **Closing Settings with unsaved changes asks first** instead of quietly undoing them.
+> - **Lock position keeps the widget where you put it**, instead of a fixed distance from the tray.
+> - **Your label colors don't change.** The new Soft palette is only the default for new installs.
+
+### Added
+
+- **A mark on the widget when the connection drops.** A small dot replaces the upload arrow and the
+  speeds dim while something's wrong, and nothing changes while everything's fine. A **solid dot** is
+  what NetSpeedTray measured itself (disconnected, can't reach the router, or the router answers but the
+  internet doesn't); a **hollow ring** is Windows' own verdict (no internet, or limited internet - a
+  sign-in page). Solid vs hollow tells them apart, so color is only a second cue; the soft rose and warm
+  amber clear 4.8:1 on every taskbar shade and follow the taskbar's own theme. The mark sits in the
+  arrow's cell, so the widget never changes size, in any layout or language. With **Hide arrows** on
+  (or a side taskbar too narrow for arrows), a thin rail in the left margin does the same job: a solid
+  bar, or a tall "!" for Windows' verdict. The pause glyph wins over both. Starting up, "can't check"
+  (a router that ignores ping) and Windows' join-time "no internet" on Pi-hole or blocked-probe
+  networks get no mark. ([#675])
+- **The hover card says how the connection is**: "Router: OK" (or "Router and internet: OK") in quiet
+  text while it's fine, and while it isn't, what's wrong and since when ("since 14:02"), with a caption
+  for Windows' verdicts and an **Also check your internet** link that offers to turn on the internet
+  check. A real problem opens the card on its own even with every other section off, and closes it when
+  it clears; "Router: OK" never does. Narrator reads the state as the widget's name while a problem
+  holds. ([#675])
+- **Notifications when the connection drops and when it's back.** "Lost contact with your router" or
+  "Can't reach the internet" once a drop has lasted 60 seconds, then **Back online** with how long it
+  was down. Windows' "no internet" / "limited" verdict notifies only when it really changes, and clears
+  silently. Never for a plain cable or Wi-Fi disconnect; quiet for 90 seconds after start, wake, a
+  network switch or turning the checks on; at most 3 an hour, then one "keeps dropping" notice, and a
+  re-drop within 2 minutes updates the open notification instead of adding one. Durations never count
+  sleep. Installed builds use a native Windows notification, so Windows' own per-app switch and Do Not
+  Disturb win; **Show history** opens the connection history. Settings → Network → Connection latency →
+  **Tell me when the connection drops** (on), and IT can turn it off with the `DisableConnectionAlerts`
+  policy ([DEPLOYING.md](DEPLOYING.md)). ([#683])
+
+  *Under the hood: the installer registers the app's notification identity
+  (`HKLM\Software\Classes\AppUserModelId\NetSpeedTray.NetSpeedTray`) and a `netspeedtray:` protocol
+  for the notification's buttons; uninstall removes both and clears the app's notifications from Action
+  Center (via the system PowerShell, capped at 15 s), so a leftover one can't open Windows' "Get an app
+  for this link". The protocol only opens the app or its connection history: everything after the link
+  on the command line is dropped before any flag is read, and the URI is checked against a strict ASCII
+  allow-list. Every toast object is released on quit. ([#683], [#688])*
+- **Portable builds show the alert as a small card next to the widget**, since the notification API
+  needs the installer's identity. The card waits for you: while the PC is locked, idle or in Do not
+  disturb it's held back and shown when you return (a newer alert replaces a held one), its timer only
+  runs while it's on screen, hovering pauses it, and "down for 3 min" is worked out when you see it.
+  ([#683], [#690])
+- **Connection history**: a sheet that shows when the connection dropped, where, and for how long -
+  what you'd send your ISP. Lanes for Router, Internet, Windows' check and Adapter: gray is "checked and
+  fine" (never green), hatched is "not checked", cross-hatched is "NetSpeedTray wasn't running";
+  Windows' verdict has its own lane and never counts as a drop. A ping chart per hop shows packet loss at
+  its worst moment, never averaged. The list has every counted drop, works with a screen reader, and
+  **Copy** puts it on the clipboard for a support ticket (times with their UTC offset, no addresses but
+  your own test server). Open it from the notification, the Overview's health line (on the same period,
+  so the counts match), the pinned hover card, the Network tab, or a double-click on the widget while it
+  shows a mark (when double-click opens the Monitor) - the hover card teaches that last one, once. Older
+  (v7) history files show a note until the history upgrade finishes. ([#687])
+- **One length for one outage.** The notification, the history's rows and summary, Copy and the Stats
+  sheet all format an outage's length the same way, rounded to the nearest minute - "Back online" said
+  "about 3m" where the history said "2m" for the same 163 s drop. ([#688])
+- **Bars**, a new mini graph style (Settings → Widget → Graph style: **Trend** / **Bars** / **Trend +
+  bars**). One bar per time slot, mirrored around a thin center line: the top row's direction grows up
+  and the bottom row's grows down, so each half sits behind its own number, each on its own scale - a
+  1 Mbps upload stays readable next to a 100 Mbps download. Each bar is the slot's average, so a
+  one-second spike can't paint a full-height bar, and bars sit on wall-clock slots, so they hold still
+  as the graph scrolls (only the newest one grows). Gaps from sleep stay gaps. Bars are already split,
+  so **Separate upload/download graphs** grays out while Bars is picked (your choice is kept). ([#703])
+
+  *Under the hood: a 3 px slot (2 px bar + 1 px gap) at 100 %, snapped to whole device pixels at other
+  scales and filled without antialiasing, so the gaps stay sharp at 125 % and 175 %. All numbers are
+  `BAR_*` in `constants/renderer.py`.*
+- **Graph position: the mini graph beside the numbers.** Settings → Widget → **Graph position**: Behind
+  the numbers (the default, as before), Left or Right. Beside the numbers the widget grows by a narrow
+  strip. Side taskbars and separate upload/download graphs keep the graph behind, and the setting grays
+  out there. Left and right are the physical sides in every language. ([#691], thanks
+  [@zillbugger]; [#699])
+- **An hourly view in Usage history.** Double-click a day (or select it and press Enter, or click
+  **Usage by hour**) to see that day's hours as a chart and a table, with its own CSV export; Esc or
+  **Back to days** goes back. Works in High Contrast. ([#682], thanks [@Zogar89]; [#701])
+- **Four label color palettes** for the CPU and GPU labels (Settings → Hardware): **Soft**, the new
+  default for new installs - each vendor keeps its hue, calmer and evenly bright, so no label is louder
+  than the one next to it (NVIDIA goes from #76B900 to #93C170 on a dark taskbar); **Vivid**, the 2.2
+  colors exactly; and **Muted** and **Pastel** in between and softer still. Soft, Muted and Pastel clear
+  4.5:1 on every reference taskbar. A saved brand color keeps meaning Vivid, so nobody's widget changes
+  on its own. ([#684])
+
+### Changed
+
+- **Speed units are a step dimmer than the number** ("KB/s", "Mbps") in the default text color and the
+  three speed-band colors, on dark and light taskbars. Every unit color keeps at least 4.5:1 against its
+  taskbar and falls back to the number's color on an opaque or accent background where it wouldn't.
+  Custom text colors and High Contrast are left as they are, and the widget's size doesn't change.
+  ([#692], thanks [@zillbugger]; [#699])
+- **Trend + bars replaces the Detailed graph**: the bars of both directions on one shared scale, with
+  the Trend lines on top, lined up in time with their bars. A saved Detailed choice just becomes Trend +
+  bars. Bars and Trend + bars draw a history shorter than the timespan right-aligned instead of
+  stretched (the first minutes after start, or 1 s polling with a 2 h timespan); plain Trend stretches as
+  before. ([#703])
+- **Closing Settings with unsaved changes asks "Save your changes?"** (Save / Don't save / Cancel).
+  Settings applies switches live while it's open, and closing it with X, Alt+F4 or Esc used to undo all
+  of it without a word - that's how a Lock turned on and closed with X came back off. Nothing changed →
+  it closes as before. The footer's Cancel still discards without asking, and a close from the app
+  itself (quit, update, sign-out) never asks, so it can't block a shutdown. ([#647], thanks
+  [@hamedkeder94100]; [#689])
+- **Lock position keeps the widget where you put it.** It used to stop dragging only, and with Free move
+  off the widget slid whenever a tray icon came or went. A locked widget now keeps its spot on screen,
+  one per taskbar layout (edge, size, scale): if the tray or the Widgets button grows into it, it steps
+  aside just enough and goes back when the tray shrinks; if the spot no longer fits it falls back to
+  normal placement until it does; "Hide while app buttons cover the widget" still hides it. The spot is
+  recorded once the taskbar has settled, and a Settings preview of Lock off never drops it. ([#647],
+  [#689], [#705])
+- **Times follow your language's own clock** (3:05 PM / 15:05 / 오후 3:05) everywhere they appear - the
+  widget's "since …", the Monitor and the notifications. ([#683])
+
+### Fixed
+
+- **"Slow" in the already-running panel now says why.** Right after an outage the panel could read
+  "Router: Slow · 0 ms" with nothing slow about the delay - the loss behind it was only on the
+  Overview. It now adds the loss, as the Overview does ("· 20% loss"). ([#705])
+- **Automatic speed units showed B/s and bps.** The automatic entries say "KB/s · MB/s · GB/s" (or
+  "Kbps · Mbps · Gbps", and the KiB ones), but anything under one kilo-unit dropped to the base unit.
+  Now 300 B/s reads 0.3 KB/s and idle reads 0.0 KB/s, in the widget, the side taskbar's compact readout
+  and every Monitor readout. A trickle below the last decimal reads zero (1 B/s is "0.0 Kbps"). The
+  fixed entries don't change. ([#693], thanks [@pota2dev], analysis by [@Vobank]; [#700])
+- **After standby on a scaled screen the widget landed in the middle of the taskbar.** On a 4K screen
+  at 175 %, Qt could keep reporting 100 % for the screen after a wake while Windows said 175 %, so the
+  widget was placed ~40 % across the bar with no way to drag it further right. When the two stay out of
+  step for 5 seconds the widget is now placed by the scale Qt actually uses, and the drag limit, Lock
+  position and the side-taskbar and app-button checks follow it. The widget can still draw small until
+  Qt picks the scale up again (a restart fixes that). ([#695], thanks [@Bobmorton-TX], analysis by
+  [@Vobank]; [#702])
+
+  *Under the hood: `PositionCalculator.placement_scale()` uses the taskbar's scale normally and Qt's
+  ratio once they've disagreed for `QT_SCALE_MISMATCH_GRACE_MS` (`constants/timeouts.py`); the grace
+  covers a live scale change, where Qt lags the OS for a moment and the OS is right. No Lock spot is
+  recorded inside the grace. Qt has no public API to re-read a screen's DPI, so the size isn't
+  forced.*
+- **The Monitor's Hardware tab froze for seconds at a time.** Every refresh rebuilt the chart and drew
+  it twice, and dense windows plotted every sample. Charts now keep their axes between updates, Qt
+  merges draws, and dense hardware lines are reduced per time slot with gaps kept (hover still reads the
+  full series); fragmented network traces draw as one batch. A 4-hour combined Hardware graph went from
+  1.4 s to 0.15 s a frame, and a ten-year view from 4.7 s to 0.33 s. ([#672], thanks [@Zogar89])
+- **The Monitor's process lists did redundant work** on every refresh: they reapplied identical styles
+  and re-inserted every row. Now only rows that change are touched - a 156-row Hardware list refreshes
+  in 8 ms instead of 47 ms; the Overview's Most connections card benefits too. ([#673], thanks
+  [@Zogar89])
+- **Closing the Monitor could hold the widget and its menu for up to 1.5 s** per process feed while a
+  sample finished. It closes at once now and the sampler finishes on its own thread. ([#674], thanks
+  [@Zogar89])
+- **The Network chart's coverage read slowed down with years of history** (one SQL statement per
+  flagged minute or hour). It's one statement per tier now: a ten-year history went from 1.45 s to
+  47 ms with identical results. ([#676], thanks [@Zogar89])
+- **The Monitor re-read the whole period every second**, and slow reads queued up behind period or
+  adapter changes. Minute-resolution history now re-reads every 5 s and hour/day windows every 30 s
+  (Session and raw windows stay at 1 s), a tick is skipped while a read is running, and stale replies
+  are dropped. Eight quick adapter changes on a five-year history settled in 0.9 s instead of 6.3 s.
+  ([#677], thanks [@Zogar89])
+- **The Monitor ignored High Contrast** - the window, tabs, Overview, Network, Hardware, charts, menus,
+  and the graph settings, Usage history, Stats and Check connection sheets now use the system colors,
+  with Highlight fills for hover, focus and selection. This was missing in 2.2.x too. Light and Dark are
+  unchanged. ([#688], [#687])
+
+### Localization
+
+- About 90 new or changed strings for the connection mark, notifications and connection history, plus the
+  palettes, graph style and position, the Settings prompt, Lock position and the hourly view, in all 17
+  languages. Hungarian connection history wording is from [@cscsanaki], and Bengali wording for the
+  connection states, alerts and history from [@Askeleid] ([#697]). The rest are machine-drafted, and
+  corrections in [#680] are very welcome. Hebrew keeps its bidi marks: hover-card lines start with an
+  RLM, and times are embedded left-to-right.
+
+### Developer notes
+
+- **One connection state** (`core/connection_state.py`) feeds the widget mark, the notifications and
+  the connection history, so they can't disagree about when the connection dropped. A drop is the
+  history's drop: the state reads the same lost-run counter the `latency_*_lost_run` metric is written
+  from, and splits and joins on the same thresholds as `monitor_outages` (a gap over 31 s splits; an
+  internet drop joins a router drop that started up to 11 s after the router's last lost row). A cycle
+  that wasn't measured now neither ends nor extends a lost run, so every tier counts "lost, not
+  measured, lost" the same way. ([#671])
+- **Windows' verdict** (`utils/connectivity_watcher.py`) is the internet profile's connectivity level,
+  read on the stats worker with its own `NetworkStatusChanged` subscription; it sends nothing on the
+  network, is only ever a one-way hint, and is ignored when Windows' probing is off. While it says "no
+  internet" or "limited", a `conn_windows_no_internet` / `conn_windows_limited` row is written per probe
+  cycle - no schema change, never a loss series ([DATABASE.md](DATABASE.md)). ([#671], [#687])
+- **The stats worker is an MTA again.** pywin32's `pythoncom` initializes COM as STA on whichever thread
+  imports it first, so the worker's later `CoInitializeEx(MULTITHREADED)` failed silently and WinRT's
+  subscription with it. `com_utils.import_pythoncom(multithreaded)` does the first import with the right
+  `sys.coinit_flags`, and the worker warns once if its apartment isn't MTA. The suite never saw it,
+  because `tests/conftest.py` imports pythoncom on the main thread first. ([#678])
+- New dependencies: `winrt-Windows.UI.Notifications` and `winrt-Windows.Data.Xml.Dom` 3.2.1 (MIT),
+  pinned and asserted in the spec. nvidia-ml-py 13.615.71 -> 13.620.70 and pyzes 0.1.4 -> 0.1.5 (Windows
+  DLL loading unchanged in both), pytest-xdist 3.9.0 (dev), all by hand to keep the win32 pins.
+  THIRD-PARTY-NOTICES.txt regenerated. ([#683], [#698])
+- GUI-stall dumps always carry the GUI thread's stack: a Python 3.13 quirk could leave it as
+  "<freed thread state>", and a small sampler fills it in only then. ([#688])
+- Tests hold one COM apartment open for the session (pywinrt caches factories per process and crashes
+  once every apartment is gone), and widgets added with `qtbot.addWidget` are held until pytest-qt
+  closes them (a dropped Settings dialog was freed mid-paint and crashed a worker). ([#671], [#699])
+- Tests: 11,955 passed, 84 skipped (48 of them machine-specific pixel hashes, opt-in) - the full suite on the release commit (2.2.3: 10,394 passed, 46 skipped).
+
+[#647]: https://github.com/erez-c137/NetSpeedTray/issues/647
+[#671]: https://github.com/erez-c137/NetSpeedTray/pull/671
+[#672]: https://github.com/erez-c137/NetSpeedTray/pull/672
+[#673]: https://github.com/erez-c137/NetSpeedTray/pull/673
+[#674]: https://github.com/erez-c137/NetSpeedTray/pull/674
+[#675]: https://github.com/erez-c137/NetSpeedTray/pull/675
+[#676]: https://github.com/erez-c137/NetSpeedTray/pull/676
+[#677]: https://github.com/erez-c137/NetSpeedTray/pull/677
+[#678]: https://github.com/erez-c137/NetSpeedTray/pull/678
+[#680]: https://github.com/erez-c137/NetSpeedTray/issues/680
+[#682]: https://github.com/erez-c137/NetSpeedTray/pull/682
+[#683]: https://github.com/erez-c137/NetSpeedTray/pull/683
+[#684]: https://github.com/erez-c137/NetSpeedTray/pull/684
+[#687]: https://github.com/erez-c137/NetSpeedTray/pull/687
+[#688]: https://github.com/erez-c137/NetSpeedTray/pull/688
+[#689]: https://github.com/erez-c137/NetSpeedTray/pull/689
+[#690]: https://github.com/erez-c137/NetSpeedTray/pull/690
+[#691]: https://github.com/erez-c137/NetSpeedTray/issues/691
+[#692]: https://github.com/erez-c137/NetSpeedTray/issues/692
+[#693]: https://github.com/erez-c137/NetSpeedTray/issues/693
+[#695]: https://github.com/erez-c137/NetSpeedTray/issues/695
+[#697]: https://github.com/erez-c137/NetSpeedTray/pull/697
+[#698]: https://github.com/erez-c137/NetSpeedTray/pull/698
+[#699]: https://github.com/erez-c137/NetSpeedTray/pull/699
+[#700]: https://github.com/erez-c137/NetSpeedTray/pull/700
+[#701]: https://github.com/erez-c137/NetSpeedTray/pull/701
+[#702]: https://github.com/erez-c137/NetSpeedTray/pull/702
+[#703]: https://github.com/erez-c137/NetSpeedTray/pull/703
+[#705]: https://github.com/erez-c137/NetSpeedTray/pull/705
+[@Askeleid]: https://github.com/Askeleid
+[@Bobmorton-TX]: https://github.com/Bobmorton-TX
+[@cscsanaki]: https://github.com/cscsanaki
+[@hamedkeder94100]: https://github.com/hamedkeder94100
+[@pota2dev]: https://github.com/pota2dev
+[@Vobank]: https://github.com/Vobank
+[@Zogar89]: https://github.com/Zogar89
+[@zillbugger]: https://github.com/zillbugger
+
+---
+
 ## [2.2.3] - December 22, 2026
 
 "Right readings": the GPU number comes from the card maker's own driver library, so it matches

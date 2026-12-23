@@ -21,7 +21,7 @@ numpy==2.5.5
     #   -r requirements.in
     #   contourpy
     #   matplotlib
-nvidia-ml-py==13.615.71 ; sys_platform == "win32"
+nvidia-ml-py==13.620.70 ; sys_platform == "win32"
     # via -r requirements.in
 packaging==26.3
     # via matplotlib
@@ -53,7 +53,7 @@ pywin32==312 ; sys_platform == "win32"
     # via
     #   -r requirements.in
     #   wmi
-pyzes==0.1.4 ; sys_platform == "win32"
+pyzes==0.1.5 ; sys_platform == "win32"
     # via -r requirements.in
 six==1.17.0
     # via python-dateutil
