@@ -166,12 +166,16 @@ def _quiet_then_minute(rig, opened_at):
     return opened_at + A.QUIET_AFTER_CHANGE_SEC + A.MIN_DOWN_SEC
 
 
-def test_app_start_with_the_router_down_notifies_once_after_the_quiet_window():
-    """Started into a dead router (the VM sleep test's BUG 1, app-start variant): quiet for the
-    window, then the usual minute from its end, then exactly one notification."""
+def test_a_router_that_dies_right_after_start_notifies_once_after_the_quiet_window():
+    """The router answered after start, then died inside the start's window (the VM sleep test's
+    BUG 1, app-start variant): quiet for the window, then the usual minute from its end, then exactly
+    one notification. (A router that never answered at all is "can't check", never a drop - see
+    test_connection_alerts_wiring.)"""
     rig = Rig()
     rig.state(st(K.STARTING, T0))
-    rig.run(6)
+    rig.run(3)
+    rig.state(ok())
+    rig.run(9)
     since = rig.drop()
     due = _quiet_then_minute(rig, T0)
     rig.run(due - rig.clock.t - 1)
@@ -272,11 +276,14 @@ def test_a_network_switch_during_a_drop_does_not_hide_it(rig):
 
 def test_a_drop_still_pending_at_sleep_is_notified_once_after_the_wakes_window(rig):
     """Never shown before the sleep, still down after it: one notification, a minute after the wake's
-    quiet window - its duration counted from the wake, never across the sleep."""
+    quiet window - its duration counted from the wake, never across the sleep. A SHORT sleep: the
+    real state holds router lost only across a gap the history does not split (<= 31 s; a longer
+    one reads "can't check" at the wake and the post-wake drop is a new episode - the wiring tests
+    replay that)."""
     rig.settle()
     since = rig.drop()
     rig.run(30)
-    rig.clock.t += 300                    # asleep
+    rig.clock.t += 5                      # asleep
     woke = rig.clock.t
     rig.p.on_disrupted(DISRUPT_RESUME)
     rig.run(_quiet_then_minute(rig, woke) - rig.clock.t - 1)
@@ -308,12 +315,9 @@ def test_a_long_silence_between_checks_reads_as_a_sleep(rig):
     rig.drop()
     rig.run(30)
     rig.clock.t += 600            # asleep: no tick
-    woke = rig.clock.t
     rig.p.tick()
     rig.run(120)
     assert rig.calls == []
-    rig.run(_quiet_then_minute(rig, woke) - rig.clock.t + 5)
-    assert len(lost_calls(rig.calls)) == 1, "still down after the window: one notification"
 
 
 # --- restore --------------------------------------------------------------------------------------

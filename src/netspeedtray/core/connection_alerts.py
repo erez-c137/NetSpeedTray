@@ -15,10 +15,12 @@ When a notification is sent (constants.network.alerts):
     is a notifiable kind (time disconnected does not count towards it).
   * Quiet for QUIET_AFTER_CHANGE_SEC (90 s) after app start, a resume or a network switch: a drop
     that BEGAN inside that window is not notified while it lasts. If it is still down when the window
-    ends, its minute starts THEN (the window's end is its start for the rule above), so waking or
-    starting into a dead network gets exactly one notification; one that recovers inside the window
-    stays silent. A drop still pending when the PC sleeps waits out the wake's window the same way (it
-    was never shown, so this is its only notification). One already notified restores with no
+    ends, its minute starts THEN (the window's end is its start for the rule above): one
+    notification. That covers waking back onto a router that has stopped answering, and a router that
+    answered after start and then died inside the window. A router that has NEVER answered since start
+    or a network switch is not a drop at all - the state says "can't check" (F6), so nothing is sent.
+    A drop that recovers inside the window stays silent. A drop still pending when the PC sleeps
+    waits out the wake's window the same way (it was never shown, so this is its only notification). One already notified restores with no
     duration (the time asleep is not "down"). A network switch during a drop delays nothing.
   * One outage = one notification: escalations replace it silently (same Tag + Group); "back" replaces
     it once the connection has been back RESTORE_DEBOUNCE_SEC (15 s). A Windows-only outage is never

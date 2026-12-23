@@ -129,6 +129,86 @@ def test_twenty_sleep_resume_cycles_never_notify(rig):
     assert rig.delivery.posts == []
 
 
+def silent():
+    """A router that has never answered since start / the network changed (F6): not measured."""
+    return LatencySample(gw_ms=None, anchor_ms=None, gw_timed_out=True, gw_sent=4, gw_lost=4,
+                         gw_answered=False)
+
+
+def _sleep_and_wake(rig, asleep):
+    rig.clock.t += asleep
+    woke = rig.clock.t
+    rig.cs.note_resume()
+    rig.feed(quiet(), 21)                 # the probe's wake-up quiet window
+    return woke
+
+
+def _kinds(rig):
+    seen = []
+    rig.cs.changed.connect(lambda s: seen.append((rig.clock.t, s.kind)))
+    return seen
+
+
+def test_t3_replay_drop_pending_at_sleep_still_down_after_wake_notifies_once(rig):
+    """The VM sleep test's T3, end to end: the router stops answering 30 s before the sleep (a drop
+    still pending), the PC sleeps 150 s, wakes with the router still dead for ~5 min. Before the fix:
+    no notification at all. Now: one "lost" a minute after the wake's quiet window, one "back"."""
+    rig.feed(good(), 120)
+    rig.feed(lost(), 30)
+    kinds = _kinds(rig)
+    woke = _sleep_and_wake(rig, 150)
+    rig.feed(lost(), A.QUIET_AFTER_CHANGE_SEC + A.MIN_DOWN_SEC - 21 - 6)
+    assert rig.delivery.posts == [], "quiet window + minute not over yet"
+    rig.feed(lost(), 290 - (A.QUIET_AFTER_CHANGE_SEC + A.MIN_DOWN_SEC - 21 - 6))
+    assert [p["title"] for p in rig.delivery.posts] == ["Lost contact with your router"]
+    assert all(k != K.OK for _t, k in kinds), kinds
+    rig.feed(good(), 60)
+    assert [p["title"] for p in rig.delivery.posts] == ["Lost contact with your router", "Back online"]
+    assert rig.delivery.posts[0]["tag"] == rig.delivery.posts[1]["tag"]
+    assert woke < rig.delivery.posts[0]["id"], "the post-wake drop, dated after the wake"
+
+
+def test_waking_into_a_dead_router_notifies_once_after_the_window(rig):
+    rig.feed(good(), 120)
+    woke = _sleep_and_wake(rig, 150)
+    rig.feed(lost(), A.QUIET_AFTER_CHANGE_SEC + A.MIN_DOWN_SEC - 21 - 6)
+    assert rig.delivery.posts == []
+    rig.feed(lost(), 200)
+    assert [p["title"] for p in rig.delivery.posts] == ["Lost contact with your router"]
+    rig.feed(good(), 30)
+    assert [p["title"] for p in rig.delivery.posts] == ["Lost contact with your router", "Back online"]
+    assert "down for about" in rig.delivery.posts[1]["body"], "post-wake time only, never the sleep"
+    assert rig.clock.t - woke < 600
+
+
+def test_t2_replay_an_outage_shown_before_sleep_is_one_lost_and_one_back(rig):
+    rig.feed(good(), 120)
+    rig.feed(lost(), 140)
+    assert len(rig.delivery.posts) == 1
+    kinds = _kinds(rig)
+    _sleep_and_wake(rig, 224)
+    rig.feed(lost(), 20)
+    assert all(k != K.OK for _t, k in kinds), kinds
+    rig.feed(good(), 60)
+    assert [p["title"] for p in rig.delivery.posts] == ["Lost contact with your router", "Back online"]
+
+
+def test_starting_into_a_router_that_never_answers_is_cant_check_and_silent(rig):
+    """Honest about what is known: a router that has not answered once since start is "can't check"
+    (F6), never a drop - so no notification, however long."""
+    rig.feed(silent(), 400)
+    assert rig.cs.state.kind == K.CANT_CHECK
+    assert rig.delivery.posts == []
+
+
+def test_a_router_that_dies_right_after_start_notifies_once_after_the_window(rig):
+    rig.feed(good(), 6)
+    rig.feed(lost(), A.QUIET_AFTER_CHANGE_SEC + A.MIN_DOWN_SEC - 6 - 6)
+    assert rig.delivery.posts == []
+    rig.feed(lost(), 200)
+    assert [p["title"] for p in rig.delivery.posts] == ["Lost contact with your router"]
+
+
 def test_an_adapter_disconnect_never_notifies(rig):
     rig.feed(good(), 120)
     cable = LatencySample(gw_ms=None, anchor_ms=None, gw_timed_out=True, gw_sent=4, gw_lost=4,

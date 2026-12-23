@@ -100,8 +100,9 @@ NetSpeedTray tells you when the connection drops and when it's back:
 It's careful not to nag:
 
 - Never for a plain cable or Wi-Fi disconnect.
-- Quiet for 90 seconds after start, a wake from sleep, a network switch, or turning the checks on; if
-  it's still down after that, you get one notice.
+- Quiet for 90 seconds after start, a wake from sleep, a network switch, or turning the checks on. A
+  drop that's still going after that gets one notice. A router that hasn't answered at all since start
+  or a network switch reads "can't check" instead.
 - At most 3 an hour, then one "keeps dropping" notice. A re-drop within 2 minutes updates the open
   notification instead of adding one.
 - Windows' "no internet" / "limited" verdict notifies only when it really changes, and clears silently.
