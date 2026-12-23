@@ -131,7 +131,8 @@ def installed_from_store() -> bool:
     ``InstalledFrom = "Store"`` under ``HKLM\SOFTWARE\NetSpeedTray`` (HKCU is read too). Only such a
     user can rate: the Store lets a user rate only apps "that you have downloaded and are in your
     library", so a Setup.exe / winget / portable user is never sent to a page that refuses them.
-    Activates only once the Store payload's installerParameters carry /STORE. Read-only; any failure
+    The Store payload's installerParameters carry /STORE since 2.3 (store-submit.yml); a Store
+    install made before that has no record and is offered Star alone. Read-only; any failure
     reads as False (Star is still offered)."""
     try:
         import winreg

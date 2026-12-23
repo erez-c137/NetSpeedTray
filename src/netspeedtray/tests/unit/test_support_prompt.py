@@ -188,7 +188,7 @@ def test_installed_from_store_reads_setups_record(fake_registry):
 
 def test_setup_records_a_store_install_only_with_the_store_switch():
     """setup.iss writes the same key / value the app reads, only under /STORE, and removes it on
-    uninstall. The Store payload's installerParameters are NOT changed here (owner, Partner Center)."""
+    uninstall. The Store payload passing /STORE is pinned in test_support_dialog_store.py."""
     root = Path(__file__).resolve().parents[4]
     iss = (root / "build" / "setup.iss").read_text(encoding="utf-8")
     line = next(l for l in iss.splitlines() if "InstalledFrom" in l and l.startswith("Root:"))
@@ -200,9 +200,7 @@ def test_setup_records_a_store_install_only_with_the_store_switch():
                      iss, re.S)
     payload = (root / ".github" / "workflows" / "store-submit.yml").read_text(encoding="utf-8")
     params = re.search(r'"installerParameters": "([^"]*)"', payload).group(1)
-    assert len(params) <= 40
-    # With /NORESTART traded for /STORE the payload would still fit the 40-character cap.
-    assert len("/VERYSILENT /SUPPRESSMSGBOXES /STORE") <= 40
+    assert len(params) <= 40 and "/STORE" in params.split()
 
 
 # --- the moment ------------------------------------------------------------------------------------

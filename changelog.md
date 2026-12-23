@@ -75,6 +75,82 @@ ALSO
 
 ---
 
+## [2.3.0-alpha.2] - December 23, 2026
+
+*A test build. Install it by hand from the release page, or let the app offer it if **Get beta
+versions** (Settings → General) is on. WinGet and the Store never offer prereleases.*
+
+Fixes from a real-sleep test of alpha.1 and from the capture run for the new user guide: waking up into
+a dead network now gets its notice, the Monitor follows a live dark/light switch, and "System Idle
+Process" no longer shows up as an app holding connections.
+
+> **Upgrading:** one rule changes on purpose. The 90-second quiet period after start, a wake from
+> sleep or a network switch now only *delays* a notice. If the connection is still down when it ends,
+> you get one "Lost contact" notice after the usual minute. A drop that recovers inside the window
+> stays silent, and a plain cable or Wi-Fi disconnect still never notifies.
+
+### Changed
+
+- **The quiet window after start, wake or a network switch delays a notice instead of cancelling it.**
+  In alpha.1 a drop that began in the 90 seconds after start or a wake was never notified, so waking
+  the PC into a dead router stayed silent for as long as it lasted. Now, if it's still down when the
+  window ends, the usual 60 seconds count from there and you get exactly one notice, then **Back
+  online**. A router that hasn't answered at all since start or a network switch still reads "can't
+  check", not a drop, so it never notifies. The 3-an-hour cap, the "keeps dropping" notice, re-drop
+  merging, Do Not Disturb and the portable card are unchanged. ([#713])
+- **Store installs can rate the app.** The Store's install command now passes `/STORE`, so a Store
+  install records where it came from, and **Support this project** gets a **Rate it in the Store** row
+  next to **Star it on GitHub** on Store installs. It's only shown when you open that dialog; the
+  one-month card is unchanged. Rating opens the Store's own review page, and nothing is offered in
+  return. This takes effect for Store installs made after the next final release reaches the Store.
+  ([#709])
+
+### Fixed
+
+- **A fully lost check right after waking read as OK.** Waking resets the lost-ping streak, and a
+  one-check streak counted as "answering", so the first check after a wake read "Router: OK" even with
+  every ping lost. That also split one outage into two drops. A lost check with no reply before it (the
+  first after start, a wake or a gap) now reads "can't check" until the second lost check makes it a
+  drop; a single lost ping on a healthy connection still reads OK. ([#713])
+- **"Disconnected" no longer sticks** when the cable or Wi-Fi comes back to a router that still doesn't
+  answer. It now moves on after two checks with a link, to "can't reach your router" (same outage, same
+  start time) or "can't check". A normal replug, Wi-Fi reconnect or roam still never notifies. ([#713])
+- **"Checking connection…"** instead of "your router doesn't answer pings" for the brief "can't check"
+  right after a wake, when there's no evidence yet that the router ignores pings; the connection
+  history's router-silent note now needs the same evidence. ([#713])
+- **The Monitor follows a live dark/light switch.** Switching Windows between dark and light with the
+  Monitor open left it half-themed until you reopened it. The whole window now re-themes - all three
+  tabs, cards, graphs and the graph's hover box - and keeps your period, adapter, Live/Paused, CPU/GPU
+  toggle, scroll position and open app detail. If a sheet or dialog is open (say a running Check
+  connection), it waits until you close it instead of interrupting it. High Contrast on/off takes the
+  same path. ([#712])
+- **"System Idle Process" no longer ranks in Most connections or the Network tab.** Windows reports
+  leftover sockets of apps that already closed them under PID 0; they were counted as an app. PID 0 is
+  never listed now. System (PID 4) stays in the connection lists, since its sockets are real (file
+  sharing, HTTP.sys), and stays out of the Hardware list, as before; both lists share one rule. ([#711])
+
+### Developer notes
+
+- `constants.hardware.processes` holds the per-app PID rule (`HARDWARE_SKIP_PIDS`,
+  `CONNECTION_SKIP_PIDS`). `MonitorWindow.on_system_theme_changed()` is the Monitor's single re-theme
+  entry point (debounced, deferred while busy, retired pages swept from the main loop only);
+  `GraphHost.retheme()` re-themes the graph engine in place. New end-to-end tests drive the real
+  `ConnectionState` into the real `ConnectionAlerts` across sleeps (`test_connection_alerts_wiring.py`).
+- The Store payload changed (`installerParameters`: `/VERYSILENT /SUPPRESSMSGBOXES /STORE`, 36 of 40
+  characters); run `store-preflight.yml` before the next final release. A test pins that Setup never
+  asks for a restart, since `/NORESTART` is gone.
+- The user guide now lives on GitHub Pages (https://erez-c137.github.io/NetSpeedTray/, [#707]), and
+  SECURITY.md lists the official download sources and how to check a copy is real ([#708]).
+- Tests: 12,103 passed, 84 skipped (48 of them machine-specific pixel hashes, opt-in) - the full suite
+  on the release commit.
+
+[#707]: https://github.com/erez-c137/NetSpeedTray/pull/707
+[#708]: https://github.com/erez-c137/NetSpeedTray/pull/708
+[#709]: https://github.com/erez-c137/NetSpeedTray/pull/709
+[#711]: https://github.com/erez-c137/NetSpeedTray/pull/711
+[#712]: https://github.com/erez-c137/NetSpeedTray/pull/712
+[#713]: https://github.com/erez-c137/NetSpeedTray/pull/713
+
 ## [2.3.0-alpha.1] - December 23, 2026
 
 *A test build. Install it by hand from the release page, or let the app offer it if **Get beta
