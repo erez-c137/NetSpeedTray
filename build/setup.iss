@@ -143,8 +143,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 ; once disabled it there. Uninstall only, like the line above.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueType: none; ValueName: "{#MyAppName}"; Flags: uninsdeletevalue
 ; 2.2.2 D8: a Microsoft Store install. The Store runs this same Setup silently with its payload's
-; installerParameters; when they carry /STORE (deferred - the payload is changed in the owner's Partner
-; Center session; the API caps the parameters at 40 characters) Setup records it here, and the app
+; installerParameters; they carry /STORE since 2.3 (store-submit.yml: "/VERYSILENT /SUPPRESSMSGBOXES
+; /STORE", 36 of the API's 40 characters), so Setup records it here, and the app
 ; then offers "Rate it in the Store" - the Store only lets users who have the app in their library
 ; rate it. Written only with /STORE and never cleared by a later non-Store upgrade (the in-app
 ; updater, winget): the user still owns it in the Store. Removed on uninstall. Must match
