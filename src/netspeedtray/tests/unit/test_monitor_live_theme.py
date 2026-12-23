@@ -5,15 +5,18 @@ cards and backgrounds, light bar tracks, a white graph rule, a near-black "Inter
 the window was closed and reopened. Every Monitor surface computes its colors once, at construction;
 only a few followed Qt's own palette. Now one entry point (MonitorWindow.on_system_theme_changed,
 reached by Qt's theme events, colorSchemeChanged and the widget's theme_changed) re-makes the shell,
-the tab bar, every built tab and the graph engine, and closes what floats over the window.
+the tab bar and every built tab, and re-themes the graph engine in place. It never runs under an open
+sheet, popup or native dialog (it waits for it to close), keeps what the user set up, and never deletes
+a retired page from inside a nested event loop.
 """
 from unittest.mock import MagicMock
 
 import pytest
-from PyQt6.QtCore import QCoreApplication, QEvent
-from PyQt6.QtGui import QPalette
+from PyQt6 import sip
+from PyQt6.QtCore import QCoreApplication, QEvent, QEventLoop, QThread, QTimer
+from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QDialog, QWidget
+from PyQt6.QtWidgets import QApplication, QDialog, QSplitter, QWidget
 
 from netspeedtray import constants
 from netspeedtray.constants.i18n import I18nStrings
@@ -39,6 +42,8 @@ def _window():
     from netspeedtray.views.monitor.window import MonitorWindow
     mw = MagicMock()
     mw.config = {}
+    mw.get_unified_interface_list.return_value = ["Ethernet", "Wi-Fi"]
+    mw.session_start_time = None   # the graph engine then uses now()
     return MonitorWindow(mw, dict(constants.config.defaults.DEFAULT_CONFIG), I18nStrings("en_US"))
 
 
@@ -70,10 +75,46 @@ def _tokens_in(css: str, toks) -> set:
     return {t.lower() for t in toks if t.lower() in css}
 
 
+def _settle(w, timeout_ms=10000):
+    """Until the re-theme ran (or was deferred) - a condition, not a fixed sleep (a cold matplotlib
+    load can take a while)."""
+    for _ in range(timeout_ms // 10):
+        if not w._retheme_timer.isActive() or getattr(w, "_retheme_pending", False):
+            break
+        QTest.qWait(10)
+    QCoreApplication.processEvents()
+
+
 def _flip(w):
     """What Windows' broadcast does to the window: Qt's ThemeChange, then let the debounce run."""
     QCoreApplication.sendEvent(w, QEvent(QEvent.Type(_THEME_CHANGE)))
-    QTest.qWait(200)
+    _settle(w)
+
+
+def _count_rebuilds(monkeypatch):
+    from netspeedtray.views.monitor.window import MonitorWindow
+    calls = []
+    orig = MonitorWindow._rebuild_pages
+
+    def spy(self):
+        calls.append(self)
+        return orig(self)
+    monkeypatch.setattr(MonitorWindow, "_rebuild_pages", spy)
+    return calls
+
+
+def _graph_split(page) -> QSplitter:
+    """The tab's graph/list splitter (the vertical one)."""
+    from PyQt6.QtCore import Qt
+    return next(x for x in page.findChildren(QSplitter) if x.orientation() == Qt.Orientation.Vertical)
+
+
+def _wait_for(cond, timeout_ms=5000) -> bool:
+    for _ in range(timeout_ms // 10):
+        if cond():
+            return True
+        QTest.qWait(10)
+    return cond()
 
 
 def _graph_bg(w) -> str:
@@ -153,28 +194,182 @@ def test_no_theme_change_rebuilds_nothing(q_app, monkeypatch):
         w.close()
 
 
-def test_open_sheets_and_the_settings_flyout_close(q_app, monkeypatch):
-    """Built in the old theme, they close as Esc would; the next open builds them in the new one."""
+def test_an_accent_change_waits_for_an_open_sheet_then_rebuilds_once(q_app, monkeypatch):
+    """Auto accent + a wallpaper slideshow changes the accent often: an open sheet (a running Check
+    connection) must never be closed or rebuilt under the user. The re-theme waits for it."""
     _theme(monkeypatch, True)
+    monkeypatch.setattr(su, "get_accent_color", lambda: QColor("#0078d4"))
+    calls = _count_rebuilds(monkeypatch)
     w = _window()
     try:
+        page = w._descriptors[0].page
         sheet = QDialog(w)
         sheet.show()
-        w._open_settings_flyout()
-        fly = w._settings_flyout
-        assert fly is not None and fly.isVisible()
-        _theme(monkeypatch, False)
+        monkeypatch.setattr(su, "get_accent_color", lambda: QColor("#d40078"))
         _flip(w)
-        assert not sheet.isVisible()
-        assert w._settings_flyout is None
-        unrelated = QDialog()   # not the Monitor's: left alone
-        unrelated.show()
-        _theme(monkeypatch, True)
-        _flip(w)
-        assert unrelated.isVisible()
-        unrelated.close()
+        QTest.qWait(700)   # past a retry
+        assert sheet.isVisible()
+        assert w._descriptors[0].page is page and calls == []
+        assert w._retheme_pending
+        sheet.close()
+        assert _wait_for(lambda: len(calls) == 1)
+        assert w._descriptors[0].page is not page
+        QTest.qWait(700)
+        assert len(calls) == 1 and not w._retheme_pending
     finally:
         w.close()
+
+
+def test_the_settings_flyout_defers_and_is_rebuilt_after(q_app, monkeypatch):
+    _theme(monkeypatch, True)
+    calls = _count_rebuilds(monkeypatch)
+    w = _window()
+    try:
+        w._open_settings_flyout()
+        fly = w._settings_flyout
+        assert fly.isVisible()
+        _theme(monkeypatch, False)
+        _flip(w)
+        assert calls == [] and fly.isVisible() and w._settings_flyout is fly
+        fly.hide()
+        assert _wait_for(lambda: len(calls) == 1)
+        assert w._settings_flyout is None   # the next open builds it in the new theme
+    finally:
+        w.close()
+
+
+def test_a_native_dialog_over_the_window_defers(q_app, monkeypatch):
+    """The Export save dialog is native: Qt sees no modal widget, but Windows disables the owner
+    (_native_window_disabled reads IsWindowEnabled; the test platform has no real HWND)."""
+    _theme(monkeypatch, True)
+    calls = _count_rebuilds(monkeypatch)
+    w = _window()
+    disabled = [True]
+    monkeypatch.setattr(w, "_native_window_disabled", lambda: disabled[0])
+    try:
+        _theme(monkeypatch, False)
+        _flip(w)
+        QTest.qWait(600)
+        assert calls == [] and w._retheme_pending
+        disabled[0] = False
+        assert _wait_for(lambda: len(calls) == 1)
+    finally:
+        w.close()
+
+
+def test_what_the_user_set_up_survives_a_rebuild(q_app, monkeypatch):
+    from netspeedtray.tests.unit.test_monitor_network_detail import _payload
+    _theme(monkeypatch, True)
+    w = _window()
+    w.resize(700, 450)   # short enough that the Overview scrolls
+    w.show()
+    QTest.qWait(50)
+    try:
+        ov = w._descriptors[0].page
+        sb = ov._scroll.verticalScrollBar()
+        assert _wait_for(lambda: sb.maximum() > 40)
+        sb.setValue(40)
+        _build_all(w)
+        net, hw = w._descriptors[1].page, w._descriptors[2].page
+        host = w._graph_host
+        net._header._select_iface("Ethernet", "Ethernet")
+        host.set_live(False)
+        _graph_split(net).setSizes([250, 150])
+        split = _graph_split(net).sizes()
+        net._on_payload(_payload())
+        net._app_list._on_row_clicked("chrome.exe")
+        assert not net._detail.isHidden()
+        hw._cpu_gpu.setValue("gpu")
+        assert hw._toggle_role == "gpu"
+        w._on_tab_changed(0)
+
+        _theme(monkeypatch, False)
+        _flip(w)
+        ov2 = w._descriptors[0].page
+        assert ov2 is not ov
+        assert _wait_for(lambda: ov2._scroll.verticalScrollBar().value() == 40)
+        assert w._graph_host is host   # the engine is kept: period, filter and Live/Paused with it
+        assert host.interface_filter == "Ethernet" and host.is_live is False
+        w._on_tab_changed(1)            # rebuilt lazily, with its state
+        net2 = w._descriptors[1].page
+        assert net2 is not net
+        assert net2._header._iface_value == "Ethernet"
+        assert _graph_split(net2).sizes() == split
+        net2._on_payload(_payload())    # the feed lists the app again: its detail reopens
+        assert net2._app_list.selected_key() == "chrome.exe" and not net2._detail.isHidden()
+        w._on_tab_changed(2)
+        hw2 = w._descriptors[2].page
+        assert hw2 is not hw and hw2._toggle_role == "gpu" and hw2._cpu_gpu.value() == "gpu"
+    finally:
+        w.close()
+
+
+def test_a_second_flip_inside_a_nested_loop_deletes_no_page(q_app, monkeypatch):
+    """Overview Export -> a native save dialog runs a loop while the page's frame is on the stack;
+    two theme changes inside it must not delete that page."""
+    _theme(monkeypatch, True)
+    w = _window()
+    w.show()
+    QTest.qWait(50)
+    page = w._descriptors[0].page
+    seen = {}
+
+    def nested():
+        loop = QEventLoop()
+
+        def flip_to(dark):
+            _theme(monkeypatch, dark)
+            QCoreApplication.sendEvent(w, QEvent(QEvent.Type(_THEME_CHANGE)))
+        QTimer.singleShot(10, lambda: flip_to(False))
+        QTimer.singleShot(300, lambda: flip_to(True))
+        QTimer.singleShot(700, loop.quit)
+        loop.exec()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+        seen["deleted"] = sip.isdeleted(page)
+        seen["parked"] = len(w._retired_pages)
+    try:
+        QTimer.singleShot(0, nested)
+        assert _wait_for(lambda: "deleted" in seen, 5000)
+        assert seen["deleted"] is False and seen["parked"] == 2
+        _theme(monkeypatch, False)   # back in the main loop: the next re-theme sweeps them
+        _flip(w)
+        assert len(w._retired_pages) == 1
+    finally:
+        w.close()
+
+
+def test_retired_pages_are_quiet_on_a_shown_window(q_app, monkeypatch):
+    _theme(monkeypatch, True)
+    w = _window()
+    w.show()
+    QTest.qWait(50)
+    try:
+        _build_all(w)
+        w._on_tab_changed(1)
+        _theme(monkeypatch, False)
+        _flip(w)
+        QTest.qWait(300)
+        assert len(w._retired_pages) == 3
+        for page in w._retired_pages:
+            active = [t for t in page.findChildren(QTimer) if t.isActive()]
+            running = [t for t in page.findChildren(QThread) if t.isRunning()]
+            assert active == [] and running == [], (type(page).__name__, active, running)
+            assert not page.isVisible()
+    finally:
+        w.close()
+
+
+def test_close_while_a_retheme_is_pending(q_app, monkeypatch):
+    _theme(monkeypatch, True)
+    calls = _count_rebuilds(monkeypatch)
+    w = _window()
+    w.show()
+    QTest.qWait(50)
+    _theme(monkeypatch, False)
+    w.on_system_theme_changed()
+    w.close()
+    QTest.qWait(300)
+    assert calls == []
 
 
 def test_the_widget_theme_signal_reaches_the_monitor(q_app, monkeypatch):

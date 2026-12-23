@@ -14,10 +14,10 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QGuiApplication, QPalette
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QStackedWidget, QApplication, QToolButton, QDialog,
+    QWidget, QVBoxLayout, QHBoxLayout, QStackedWidget, QApplication, QToolButton,
 )
 
 from netspeedtray import constants
@@ -34,6 +34,7 @@ _POS_KEY = "monitor_window_pos"
 # Qt's theme events: ThemeChange (210; not every PyQt6 names it) and the app palette following Windows.
 _THEME_EVENTS = frozenset((210, QEvent.Type.ApplicationPaletteChange.value))
 _RETHEME_DEBOUNCE_MS = 50
+_RETHEME_RETRY_MS = 500   # while deferred: recheck whether the sheet / dialog has closed
 
 
 class MonitorWindow(QWidget):
@@ -80,7 +81,11 @@ class MonitorWindow(QWidget):
         # new theme. Every surface computes its colors once, at construction - patching them one by one
         # is what left the Monitor half-themed (dark cards, light bar tracks, a black "Internet:" label).
         self._theme_sig = None
-        self._retired_pages: List[QWidget] = []   # torn-down pages from the last re-theme (see _rebuild_pages)
+        self._retired_pages: List[QWidget] = []   # torn-down pages from re-themes (see _sweep_retired)
+        self._carried_state: Dict[str, Dict[str, Any]] = {}   # tab_id -> view_state, until rebuilt
+        self._retheme_pending = False   # a theme change waits for a sheet / dialog to close (_busy)
+        self._base_loop_level: Optional[int] = None
+        self._note_loop_level()
         self._retheme_timer = QTimer(self)
         self._retheme_timer.setSingleShot(True)
         self._retheme_timer.setInterval(_RETHEME_DEBOUNCE_MS)   # one pass per flip, however many events
@@ -221,8 +226,11 @@ class MonitorWindow(QWidget):
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
         try:
-            if event.type().value in _THEME_EVENTS:
+            t = event.type()
+            if t.value in _THEME_EVENTS:
                 self.on_system_theme_changed()
+            elif t == QEvent.Type.ActivationChange and self._retheme_pending and self.isActiveWindow():
+                self._retheme_timer.start(0)   # back from a sheet / dialog: run the deferred re-theme
         except Exception:
             pass
 
@@ -231,18 +239,71 @@ class MonitorWindow(QWidget):
         the burst of events one flip sends; _retheme does nothing if the colors did not change."""
         if self._is_closing or getattr(self, "_theme_sig", None) is None:
             return   # (None until __init__ has built the window)
-        self._retheme_timer.start()
+        self._note_loop_level()
+        self._retheme_timer.start(_RETHEME_DEBOUNCE_MS)
+
+    def _note_loop_level(self) -> None:
+        """The lowest event-loop level seen: the app's main loop (a menu or sheet runs a nested one)."""
+        level = QThread.currentThread().loopLevel()
+        if self._base_loop_level is None or level < self._base_loop_level:
+            self._base_loop_level = level
+
+    def _owns(self, w: QWidget) -> bool:
+        p = w.parentWidget()
+        while p is not None:
+            if p is self:
+                return True
+            p = p.parentWidget()
+        return False
+
+    def _busy(self) -> bool:
+        """Something is open over the window: a sheet or box of ours, a popup / menu / the settings
+        flyout, or a native dialog (the Export save dialog disables this window). A re-theme never
+        runs under one - it would rebuild the page the dialog belongs to, mid-use."""
+        modal = QApplication.activeModalWidget()
+        if modal is not None and modal is not self and self._owns(modal):
+            return True
+        for w in QApplication.topLevelWidgets():
+            try:
+                if w is not self and w.isVisible() and self._owns(w):
+                    return True
+            except RuntimeError:
+                continue
+        return self._native_window_disabled()
+
+    def _native_window_disabled(self) -> bool:
+        """Windows disables the owner while a native modal dialog (the Export save dialog) is up."""
+        if not self.isVisible() or QGuiApplication.platformName() != "windows":
+            return False   # a never-shown window reads as disabled; offscreen has no real HWND
+        try:
+            import ctypes
+            return not ctypes.windll.user32.IsWindowEnabled(int(self.winId()))
+        except Exception:
+            return False
 
     def _retheme(self) -> None:
-        """Re-make the whole window in the current theme - what closing and reopening it did."""
+        """Re-make the whole window in the current theme - what closing and reopening it did. Deferred
+        while anything is open over the window (_busy): it runs when that closes."""
         if self._is_closing:
             return
+        self._note_loop_level()
         sig = self._theme_signature()
         if sig == self._theme_sig:
+            self._retheme_pending = False
             return
+        if self._busy():
+            self._retheme_pending = True   # rechecked on activation, and every so often until then
+            self._retheme_timer.start(_RETHEME_RETRY_MS)
+            return
+        self._retheme_pending = False
         self._theme_sig = sig
         self.logger.info("Windows theme changed; re-theming the Monitor.")
-        self._close_transients()
+        if self._settings_flyout is not None:   # closed (else _busy): the next open builds it anew
+            fly, self._settings_flyout = self._settings_flyout, None
+            try:
+                fly.deleteLater()
+            except RuntimeError:
+                pass
         self._apply_window_theme()
         self._style_gear()
         try:
@@ -260,63 +321,45 @@ class MonitorWindow(QWidget):
         except Exception:
             pass
 
-    def _owns(self, w: QWidget) -> bool:
-        p = w.parentWidget()
-        while p is not None:
-            if p is self:
-                return True
-            p = p.parentWidget()
-        return False
-
-    def _close_transients(self) -> None:
-        """Close what floats over the window - the open sheet (and any box over it), popups, the
-        settings flyout - as Esc would. They were built in the old theme; the next open builds them in
-        the new one (the taskbar widget does the same with its hover card)."""
-        if self._settings_flyout is not None:
-            fly, self._settings_flyout = self._settings_flyout, None
-            try:
-                fly.hide()
-                fly.deleteLater()
-            except RuntimeError:
-                pass
-        owned = []
-        for w in QApplication.topLevelWidgets():
-            try:
-                if w is not self and w.isVisible() and self._owns(w):
-                    depth, p = 0, w.parentWidget()
-                    while p is not None:
-                        depth, p = depth + 1, p.parentWidget()
-                    owned.append((depth, w))
-            except RuntimeError:
-                continue
-        for _depth, w in sorted(owned, key=lambda t: -t[0]):   # the topmost (a box over a sheet) first
-            try:
-                if isinstance(w, QDialog):
-                    w.reject()
-                else:
-                    w.close()
-            except RuntimeError:
-                pass
-
-    def _rebuild_pages(self) -> None:
-        """Tear down every built tab and the shared graph engine, then rebuild the shown tab (the
-        others rebuild lazily, as on a fresh open). An old page is parked, not deleted: a closed sheet's
-        exec() may still be returning into it. Parked pages go at the next re-theme or with the window."""
-        for old in self._retired_pages:
+    def _sweep_retired(self) -> None:
+        """Delete the pages earlier re-themes parked - only from the main loop. Inside a nested loop
+        (a menu, or a native dialog started from a page) a parked page may still have a frame on the
+        stack; they wait for the next sweep or go with the window."""
+        if QThread.currentThread().loopLevel() > (self._base_loop_level or 0):
+            return
+        retired, self._retired_pages = self._retired_pages, []
+        for old in retired:
             try:
                 old.deleteLater()
             except RuntimeError:
                 pass
-        self._retired_pages = []
+
+    def _rebuild_pages(self) -> None:
+        """Rebuild every built tab in the new theme: the shown one now, the others lazily on their next
+        activation (as on a fresh open). What the user set up - scroll position, splitter sizes, the open
+        app detail, the CPU/GPU toggle - is carried over (view_state / restore_view_state); the shared
+        graph engine (period, interface filter, Live/Paused) is kept and re-themed in place. An old page
+        is torn down and parked rather than deleted at once (_sweep_retired)."""
+        self._sweep_retired()
         focus = QApplication.focusWidget()
         lost_focus = False
         current = self._stack.currentIndex()
+        if self._graph_host is not None:
+            try:
+                self._graph_host.park_canvas()   # out of the tab about to be retired
+            except Exception as e:
+                self.logger.debug("Graph canvas park failed: %s", e)
         for i, d in enumerate(self._descriptors):
             if d.page is None:
                 continue
             page, d.page = d.page, None
             if focus is not None and (focus is page or page.isAncestorOf(focus)):
                 lost_focus = True
+            if hasattr(page, "view_state"):
+                try:
+                    self._carried_state[d.tab_id] = page.view_state()
+                except Exception as e:
+                    self.logger.debug("Monitor page view state not kept: %s", e)
             if hasattr(page, "teardown"):
                 try:
                     page.teardown()
@@ -327,11 +370,10 @@ class MonitorWindow(QWidget):
             page.hide()
             self._retired_pages.append(page)
         if self._graph_host is not None:
-            host, self._graph_host = self._graph_host, None
             try:
-                host.teardown()
+                self._graph_host.retheme()
             except Exception as e:
-                self.logger.debug("Graph host teardown on re-theme failed: %s", e)
+                self.logger.debug("Graph re-theme failed: %s", e)
         if 0 <= current < len(self._descriptors):
             self._on_tab_changed(current)
         if lost_focus:
@@ -371,6 +413,12 @@ class MonitorWindow(QWidget):
             except Exception as e:
                 self.logger.error("Failed to build Monitor tab '%s': %s", d.tab_id, e, exc_info=True)
                 return
+            carried = self._carried_state.pop(d.tab_id, None)   # rebuilt after a theme change
+            if carried and hasattr(real, "restore_view_state"):
+                try:
+                    real.restore_view_state(carried)
+                except Exception as e:
+                    self.logger.debug("Monitor page view state not restored: %s", e)
             d.page = real
             old = self._stack.widget(index)
             self._stack.insertWidget(index, real)   # real now at `index`, old shifted to index+1

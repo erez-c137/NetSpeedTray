@@ -101,6 +101,7 @@ class HardwareTab(QWidget):
 
         splitter = QSplitter(Qt.Orientation.Vertical)
         splitter.setChildrenCollapsible(False)
+        self._splitter = splitter
         self._plot_slot = QWidget()           # the shared canvas mounts here on show
         QVBoxLayout(self._plot_slot).setContentsMargins(0, 0, 0, 0)
         splitter.addWidget(self._plot_slot)
@@ -145,6 +146,20 @@ class HardwareTab(QWidget):
                 self._host.update_graph(show_loading=False)
         except Exception:
             pass
+
+    # --- view state carried across a live theme change (MonitorWindow._rebuild_pages) ---------
+    def view_state(self) -> Dict[str, Any]:
+        return {"toggle_role": self._toggle_role, "split": self._splitter.sizes()}
+
+    def restore_view_state(self, state: Dict[str, Any]) -> None:
+        role = state.get("toggle_role")
+        if role in ("cpu", "gpu"):
+            self._toggle_role = role
+            self._cpu_gpu.blockSignals(True)
+            self._cpu_gpu.setValue(role)
+            self._cpu_gpu.blockSignals(False)
+        if state.get("split"):
+            self._splitter.setSizes(list(state["split"]))
 
     def _on_cpu_gpu_toggle(self, role) -> None:
         self._toggle_role = str(role)

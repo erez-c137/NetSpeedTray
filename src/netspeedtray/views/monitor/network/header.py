@@ -376,9 +376,12 @@ class NetworkHeader(QWidget):
     def set_period_key(self, period_key: str) -> None:
         self._timeline.set_period_index(_period_value(period_key), emit=False)
 
-    def set_interfaces(self, names) -> None:
-        """Rebuild the NIC menu ('All Interfaces' + each name), preserving the current selection."""
+    def set_interfaces(self, names, selected: Optional[str] = None) -> None:
+        """Rebuild the NIC menu ('All Interfaces' + each name), preserving the current selection - or
+        selecting ``selected`` (no interface_changed: the caller already holds that filter)."""
         names = sorted(names or [])
+        if selected is not None:
+            self._iface_value = str(selected)
         if self._iface_value != "all" and self._iface_value not in names:
             self._iface_value = "all"   # the selected NIC disappeared -> fall back to all
         self._iface_menu.clear()

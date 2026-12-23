@@ -10,7 +10,7 @@ the graph engine enters only when GraphHost.attach_to() runs on showEvent.
 """
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QSplitter
@@ -53,7 +53,11 @@ class NetworkTab(QWidget):
         self._host.network_totals_ready.connect(self._on_totals)
         # Populate the NIC dropdown from the unified (live + historical) interface list.
         try:
-            self._header.set_interfaces(self._main_widget.get_unified_interface_list())
+            # The host's filter is the tab-shared state: a tab rebuilt after a theme change keeps it.
+            self._header.set_interfaces(self._main_widget.get_unified_interface_list(),
+                                        selected=getattr(self._host, "interface_filter", None) or "all")
+            if self._header._iface_value == "all" and getattr(self._host, "interface_filter", None):
+                self._host.set_interface_filter("all")   # that NIC is gone: header and graph agree
         except Exception:
             pass
         root.addWidget(self._header)
@@ -65,6 +69,9 @@ class NetworkTab(QWidget):
         # Graph (top) + per-app list (bottom), user-resizable.
         splitter = QSplitter(Qt.Orientation.Vertical)
         splitter.setChildrenCollapsible(False)
+        self._splitter = splitter
+        self._pending_select: Optional[str] = None      # restore_view_state: reopen this app's detail
+        self._pending_bottom: Optional[List[int]] = None
         self._plot_slot = QWidget()           # the shared canvas mounts here on show
         QVBoxLayout(self._plot_slot).setContentsMargins(0, 0, 0, 0)
         splitter.addWidget(self._plot_slot)
@@ -98,12 +105,31 @@ class NetworkTab(QWidget):
         # Feed the list, then keep the open detail panel live: re-read the selected app from the fresh
         # payload (its connections change every tick) or, if it dropped off, show it as inactive.
         self._app_list.set_payload(payload)
+        if self._pending_select is not None and self._app_list.get_row(self._pending_select) is not None:
+            key, self._pending_select = self._pending_select, None
+            self._app_list._on_row_clicked(key)   # selects it and opens the detail (_on_row_selected)
+            if self._pending_bottom:
+                self._bottom.setSizes(self._pending_bottom)
+            self._pending_bottom = None
         key = self._app_list.selected_key()
         # isHidden() (not isVisible()) tracks the panel's own open/closed state independent of whether
         # the Monitor window happens to be shown - so the live refresh is correct + unit-testable.
         if key and not self._detail.isHidden():
             row = self._app_list.get_row(key)
             self._detail.set_row(row) if row else self._detail.mark_inactive()
+
+    # --- view state carried across a live theme change (MonitorWindow._rebuild_pages) ---------
+    def view_state(self) -> Dict[str, Any]:
+        detail_open = not self._detail.isHidden()
+        return {"split": self._splitter.sizes(),
+                "bottom": self._bottom.sizes() if detail_open else None,
+                "selected": self._app_list.selected_key() if detail_open else None}
+
+    def restore_view_state(self, state: Dict[str, Any]) -> None:
+        if state.get("split"):
+            self._splitter.setSizes(list(state["split"]))
+        self._pending_select = state.get("selected")   # reopened once the feed lists that app again
+        self._pending_bottom = list(state["bottom"]) if state.get("bottom") else None
 
     def _on_row_selected(self, key: str) -> None:
         row = self._app_list.get_row(key)
