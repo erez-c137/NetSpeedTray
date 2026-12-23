@@ -599,3 +599,21 @@ def test_base_reader_answers_none_for_the_new_calls():
     for n in names:
         fn = getattr(HistoryReader, n)
         assert fn.__qualname__.startswith("HistoryReader."), n
+
+
+@pytest.mark.parametrize("evidence,silent", [(("router_silent",), True), (("no_route",), True), ((), False)])
+def test_the_router_silent_note_needs_a_reason(tmp_path, evidence, silent):
+    """"Your router doesn't answer pings" only when the state says so (or there is no route) - never
+    for "can't check" with no reason yet (the one lost cycle right after a start or a wake)."""
+    path = tmp_path / "silent.db"
+    db = F.ConnHistoryDB(path, NOW)
+    db.sessions([(NOW - DAY, None)])
+    db.probe(NOW - DAY, NOW - 60, anchor_from=NOW - DAY)
+    db.close()
+    reader, conn = F.reader_for(path, NOW)
+    try:
+        state = ConnState(ConnKind.CANT_CHECK, since_ts=NOW - 3, evidence=evidence)
+        h = CH.read_connection_history(F.FakeWS(reader), *_window(1), CFG, state=state, now=NOW)
+    finally:
+        conn.close()
+    assert h.router_silent is silent

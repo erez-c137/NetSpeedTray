@@ -120,6 +120,10 @@ class _Run:
     start_ts: Optional[int] = None       # the run's first lost row
     last_bad_ts: Optional[int] = None    # its latest lost row
     last_row_ts: Optional[int] = None    # this hop's latest row of any value
+    # The run began right after a measured, answered row of this hop (no history gap between them).
+    # False for a run that opened the series - the first row ever, or the first after a gap split
+    # (a sleep, the app off, checks off): its lost cycles then have no reply before them to lean on.
+    follows_reply: bool = False
 
 
 class LostRuns:
@@ -156,17 +160,32 @@ class LostRuns:
             return r.count
         t = int(ts)
         lat = constants.network.latency
-        if r.last_row_ts is not None and t - r.last_row_ts > _gap_sec():
-            r.count = 0   # nothing recorded for too long: the history splits here
+        fresh = r.last_row_ts is not None and t - r.last_row_ts <= _gap_sec()
+        if not fresh:
+            r.count = 0   # nothing recorded for too long (or ever): the history splits here
         r.last_row_ts = t
         if float(loss) >= lat.OUTAGE_LOST_FRACTION:
             if r.count == 0:
                 r.start_ts = t
+                r.follows_reply = fresh   # count 0 with a fresh row before: that row answered
             r.count += 1
             r.last_bad_ts = t
         else:
             r.count = 0
         return r.count
+
+    def answering(self, stat: str, now: float) -> bool:
+        """The hop reads as answering: its latest row answered, or it has lost fewer than
+        OUTAGE_MIN_CYCLES in a row right after one that did (a blip, not yet a drop). A lost row with
+        no answered row before it - the first after a start, a wake or any history gap - is never
+        "answering": that hop has no reply to vouch for it yet (the VM sleep test, 2026-12-23: the
+        first post-wake cycle, 100% lost, read "ok (router_ok)" for one cycle)."""
+        if self.expired(stat, now):
+            return False
+        r = self.run(stat)
+        if r.count == 0:
+            return True
+        return r.follows_reply and r.count < constants.network.latency.OUTAGE_MIN_CYCLES
 
     def expired(self, stat: str, now: float) -> bool:
         """No row for longer than the history's gap slack: a run open now is over (its next row,
@@ -323,13 +342,14 @@ class ConnectionState(QObject):
         elif not link_down:
             self._link_down_cycles = 0
             self._link_up_cycles += 1
-            no_route = not sample.gw_sent and not sample.gw_excluded
             if self._disconnected and (
                     self._router_answered(sample) or self._router_silent(sample)
-                    or (no_route and self._link_up_cycles >= constants.network.latency.OUTAGE_MIN_CYCLES)):
+                    or self._link_up_cycles >= constants.network.latency.OUTAGE_MIN_CYCLES):
                 # Link back and the router replies, or can't be asked - or the link has been back
-                # for OUTAGE_MIN_CYCLES with no default route at all (no router to wait for): then
-                # "can't check" says what is known, never a disconnect that cannot end.
+                # for OUTAGE_MIN_CYCLES whatever the router does: then the normal rules say what is
+                # known (router lost if a router that answered stays silent, "can't check" with no
+                # route), never a disconnect that cannot end. (Until 2.3.0-alpha.2 only a missing
+                # route ended it: a link back to a dead router read "Disconnected" for good.)
                 self._disconnected = False
         self._update_outage(now)
         self._evaluate(now)
@@ -453,13 +473,11 @@ class ConnectionState(QObject):
         stat = _hop_stats()[HOP_GATEWAY]
         # A cycle with no default route at all is not "router OK", however fresh its last row.
         no_route = s is not None and not s.gw_sent and not s.gw_excluded
-        return (s is not None and not no_route and not self._runs.expired(stat, now)
-                and self._runs.count(stat) < constants.network.latency.OUTAGE_MIN_CYCLES)
+        return s is not None and not no_route and self._runs.answering(stat, now)
 
     def _anchor_fresh_good(self, now: float) -> bool:
         stat = _hop_stats()[HOP_ANCHOR]
-        return (self._public and not self._runs.expired(stat, now)
-                and self._runs.count(stat) < constants.network.latency.OUTAGE_MIN_CYCLES)
+        return self._public and self._runs.answering(stat, now)
 
     def _starting(self) -> bool:
         if self._starting_since is None:

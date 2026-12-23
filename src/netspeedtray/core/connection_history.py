@@ -341,7 +341,7 @@ def read_connection_history(ws, start: datetime, end: datetime, config: Mapping[
     ``ConnState`` when the read was asked for - the live edge (an outage it still holds is "ongoing",
     and one whose rows have not reached the database yet is listed from it). Never raises for a read
     that fails: ``ok`` False instead."""
-    from netspeedtray.core.connection_state import ConnKind, EV_ROUTER_SILENT, OUTAGE_KINDS
+    from netspeedtray.core.connection_state import ConnKind, EV_NO_ROUTE, EV_ROUTER_SILENT, OUTAGE_KINDS
     from netspeedtray.utils import summaries as S
     st, et = start.timestamp(), end.timestamp()
     now = float(now if now is not None else et)
@@ -490,7 +490,8 @@ def read_connection_history(ws, start: datetime, end: datetime, config: Mapping[
         if st < floor.timestamp() - hcon.REACH_NOTE_MIN_SEC:
             reach = floor
     router_silent = bool(state is not None and latency_enabled and (
-        state.kind == ConnKind.CANT_CHECK or EV_ROUTER_SILENT in (state.evidence or ())))
+        EV_ROUTER_SILENT in (state.evidence or ())
+        or (state.kind == ConnKind.CANT_CHECK and EV_NO_ROUTE in (state.evidence or ()))))
     has_data = bool(entries or any(ln.measured for ln in lanes if ln.key in (LANE_ROUTER, LANE_INTERNET))
                     or gw_rows or an_rows)
     internet = next((ln for ln in lanes if ln.key == LANE_INTERNET), None)
