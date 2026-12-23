@@ -63,18 +63,24 @@ class GraphHoverTooltip(QObject):
         canvas = getattr(self._host.renderer, "canvas", None)
         if canvas is None:
             return
-        c = su.monitor_colors()
         self._label = QLabel(canvas)
         self._label.setObjectName("graphHover")
         self._label.setVisible(False)
         self._label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self._label.setStyleSheet(
-            f"#graphHover {{ background: {c['card_bg']}; color: {c['text_primary']};"
-            f" border: 1px solid {c['card_stroke']}; border-radius: 6px; padding: 4px 8px; }}")
+        self.restyle()
         self._label.setFont(su.font(tokens.TYPE_CAPTION))
         self._cid_move = canvas.mpl_connect("motion_notify_event", self._on_move)
         self._cid_leave = canvas.mpl_connect("axes_leave_event", lambda _e: self._hide())
         self._attached = True
+
+    def restyle(self) -> None:
+        """The tooltip's colors from the current theme (at attach, and on a live theme change)."""
+        if self._label is None:
+            return
+        c = su.monitor_colors()
+        self._label.setStyleSheet(
+            f"#graphHover {{ background: {c['card_bg']}; color: {c['text_primary']};"
+            f" border: 1px solid {c['card_stroke']}; border-radius: 6px; padding: 4px 8px; }}")
 
     def detach(self) -> None:
         canvas = getattr(self._host.renderer, "canvas", None)

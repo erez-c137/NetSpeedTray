@@ -339,6 +339,10 @@ class AppBarList(QWidget):
 
     # --- selection --------------------------------------------------------------
     def _on_row_clicked(self, key: str) -> None:
+        self.select(key)
+
+    def select(self, key: str) -> None:
+        """Select ``key``'s row (as a click does): highlight it, bring it into view, emit row_selected."""
         self._selected_key = key
         self._scroll_pending = True   # next relayout pins this row to the top + scrolls it into view
         for k, w in self._rows.items():
