@@ -120,6 +120,10 @@ class _Run:
     start_ts: Optional[int] = None       # the run's first lost row
     last_bad_ts: Optional[int] = None    # its latest lost row
     last_row_ts: Optional[int] = None    # this hop's latest row of any value
+    # The run began right after a measured, answered row of this hop (no history gap between them).
+    # False for a run that opened the series - the first row ever, or the first after a gap split
+    # (a sleep, the app off, checks off): its lost cycles then have no reply before them to lean on.
+    follows_reply: bool = False
 
 
 class LostRuns:
@@ -156,17 +160,32 @@ class LostRuns:
             return r.count
         t = int(ts)
         lat = constants.network.latency
-        if r.last_row_ts is not None and t - r.last_row_ts > _gap_sec():
-            r.count = 0   # nothing recorded for too long: the history splits here
+        fresh = r.last_row_ts is not None and t - r.last_row_ts <= _gap_sec()
+        if not fresh:
+            r.count = 0   # nothing recorded for too long (or ever): the history splits here
         r.last_row_ts = t
         if float(loss) >= lat.OUTAGE_LOST_FRACTION:
             if r.count == 0:
                 r.start_ts = t
+                r.follows_reply = fresh   # count 0 with a fresh row before: that row answered
             r.count += 1
             r.last_bad_ts = t
         else:
             r.count = 0
         return r.count
+
+    def answering(self, stat: str, now: float) -> bool:
+        """The hop reads as answering: its latest row answered, or it has lost fewer than
+        OUTAGE_MIN_CYCLES in a row right after one that did (a blip, not yet a drop). A lost row with
+        no answered row before it - the first after a start, a wake or any history gap - is never
+        "answering": that hop has no reply to vouch for it yet (the VM sleep test, 2026-12-23: the
+        first post-wake cycle, 100% lost, read "ok (router_ok)" for one cycle)."""
+        if self.expired(stat, now):
+            return False
+        r = self.run(stat)
+        if r.count == 0:
+            return True
+        return r.follows_reply and r.count < constants.network.latency.OUTAGE_MIN_CYCLES
 
     def expired(self, stat: str, now: float) -> bool:
         """No row for longer than the history's gap slack: a run open now is over (its next row,
@@ -453,13 +472,11 @@ class ConnectionState(QObject):
         stat = _hop_stats()[HOP_GATEWAY]
         # A cycle with no default route at all is not "router OK", however fresh its last row.
         no_route = s is not None and not s.gw_sent and not s.gw_excluded
-        return (s is not None and not no_route and not self._runs.expired(stat, now)
-                and self._runs.count(stat) < constants.network.latency.OUTAGE_MIN_CYCLES)
+        return s is not None and not no_route and self._runs.answering(stat, now)
 
     def _anchor_fresh_good(self, now: float) -> bool:
         stat = _hop_stats()[HOP_ANCHOR]
-        return (self._public and not self._runs.expired(stat, now)
-                and self._runs.count(stat) < constants.network.latency.OUTAGE_MIN_CYCLES)
+        return self._public and self._runs.answering(stat, now)
 
     def _starting(self) -> bool:
         if self._starting_since is None:

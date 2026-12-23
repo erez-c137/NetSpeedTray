@@ -290,6 +290,93 @@ def test_resume_quiet_window_is_starting_never_a_drop(clock):
     assert feed(cs, clock, lost()).kind == K.ROUTER_LOST
 
 
+def _wake_with_router_still_lost(cs, clock, asleep=224.0):
+    """The VM sleep test (2026-12-23, T2/T3): asleep for ``asleep`` s (no rows), a resume, then the
+    probe's wake-up quiet window (not measured) - and the router is still unreachable."""
+    clock.t += asleep
+    cs.note_resume()
+    start = clock.t
+    while clock.t - start < LAT.RESUME_QUIET_SEC:
+        feed(cs, clock, quiet())
+    return len(cs.seen)
+
+
+@pytest.mark.parametrize("lost_before", [48, 2, 1])
+def test_a_fully_lost_cycle_right_after_waking_is_never_ok(clock, lost_before):
+    """T2 (a drop held for minutes before the sleep), T3 (just entered it) and a blip: the sleep is a
+    gap, so the lost-run counter restarts at 1 on the first post-wake row. That row is 100% lost - it
+    must never read "ok (router_ok)" (it did for one 3 s cycle, opening and closing a phantom
+    "back" between two drops). The second lost cycle is the drop, dated from the first."""
+    cs = make(clock)
+    feed(cs, clock, good(), *[lost()] * lost_before)
+    mark = _wake_with_router_still_lost(cs, clock)
+    first = clock.t
+    st = feed(cs, clock, lost())
+    assert cs.runs.count(LAT.STAT_GW_TIMEOUT) == 1, "the sleep split the run, as the history does"
+    assert st.kind == K.CANT_CHECK and CS.EV_ROUTER_OK not in st.evidence
+    feed(cs, clock, *[lost()] * 20)
+    after = cs.seen[mark:]
+    assert all(s.kind != K.OK for s in after), [s.kind for s in after]
+    assert all(CS.EV_ROUTER_OK not in s.evidence for s in after)
+    entered = [s for i, s in enumerate(after)
+               if s.kind == K.ROUTER_LOST and (i == 0 or after[i - 1].kind != K.ROUTER_LOST)]
+    assert len(entered) == 1, "one drop after the wake, never split by an OK cycle"
+    assert cs.state.kind == K.ROUTER_LOST and cs.state.drop[0] == first
+    assert feed(cs, clock, good()).kind == K.OK, "the first reply still ends it"
+
+
+def test_a_lone_lost_cycle_right_after_waking_reads_cant_check_then_ok(clock):
+    cs = make(clock)
+    feed(cs, clock, good(), lost(), lost())
+    _wake_with_router_still_lost(cs, clock)
+    assert feed(cs, clock, lost()).kind == K.CANT_CHECK
+    assert feed(cs, clock, good()).kind == K.OK
+
+
+def test_a_lost_first_cycle_after_start_is_not_ok(clock):
+    """App start with the router already down: no reply yet, so nothing to call OK."""
+    cs = make(clock)
+    st = feed(cs, clock, lost())
+    assert st.kind == K.CANT_CHECK and CS.EV_ROUTER_OK not in st.evidence
+    assert feed(cs, clock, lost()).kind == K.ROUTER_LOST
+
+
+def test_a_lost_internet_cycle_right_after_waking_is_not_internet_ok(clock):
+    cs = make(clock, public=True)
+    feed(cs, clock, good("good"), *[good("lost")] * 5)
+    assert cs.state.kind == K.INTERNET_LOST
+    _wake_with_router_still_lost(cs, clock)
+    st = feed(cs, clock, good("lost"))
+    assert st.kind == K.OK and CS.EV_ROUTER_OK in st.evidence, "the router answers"
+    assert CS.EV_INTERNET_OK not in st.evidence
+    assert feed(cs, clock, good("lost")).kind == K.INTERNET_LOST
+
+
+def test_a_blip_while_awake_still_reads_ok(clock):
+    """The fix only refuses a lost cycle with no reply before it: one lost cycle right after an
+    answered one is still a blip under OK (the 2-cycle drop rule)."""
+    cs = make(clock)
+    feed(cs, clock, good())
+    st = feed(cs, clock, lost())
+    assert st.kind == K.OK and CS.EV_ROUTER_OK in st.evidence
+
+
+def test_lost_runs_know_whether_a_run_follows_a_reply():
+    stat = LAT.STAT_GW_TIMEOUT
+    gap = CONN.RAW_ROW_SPAN_SEC + LAT.OUTAGE_GAP_SLACK_SEC
+    runs = CS.LostRuns()
+    runs.step(stat, 0.0, T0)
+    runs.step(stat, 1.0, T0 + 3)
+    assert runs.answering(stat, T0 + 3), "one lost after a reply: a blip"
+    runs.step(stat, 1.0, T0 + 6)
+    assert not runs.answering(stat, T0 + 6), "two in a row: a drop"
+    runs.step(stat, 1.0, T0 + 6 + gap + 1)
+    assert runs.count(stat) == 1 and not runs.answering(stat, T0 + 6 + gap + 1), "after a gap"
+    fresh = CS.LostRuns()
+    fresh.step(stat, 1.0, T0)
+    assert not fresh.answering(stat, T0), "the series' first row"
+
+
 def test_the_probes_own_sleep_detector_also_starts(clock):
     """No resume message: the sample's quiet_window flag alone is enough."""
     cs = make(clock)
@@ -429,7 +516,9 @@ def test_latency_off_mid_outage_is_not_checked(clock):
     assert cs.state.kind == K.NOT_CHECKED and cs.state.drop is None
     cs.set_config(True, False, "1.1.1.1")
     assert cs.state.kind == K.STARTING, "back on: nothing carried over from before"
-    assert feed(cs, clock, lost()).kind == K.OK, "the old run did not survive"
+    st = feed(cs, clock, lost())
+    assert st.kind == K.CANT_CHECK, "the old run did not survive - and one lost cycle is never OK"
+    assert CS.EV_ROUTER_OK not in st.evidence
 
 
 def test_changed_fires_only_on_change(clock):
