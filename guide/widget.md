@@ -49,6 +49,9 @@ Turn it on in **Settings → Widget → Show mini graph**.
 
 ### Graph styles
 
+!!! tip "New in 2.3 - in testing"
+    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases/tag/v2.3.0-alpha.1) or with **Settings → General → Get beta versions**.
+
 **Graph style** has three choices:
 
 - **Trend** (the default) - a calm, smoothed line.
@@ -69,6 +72,9 @@ first minutes after start, say); plain Trend stretches as before.
 | ![The Trend graph style](assets/images/widget_trend_2.3.png){ width="157" } | ![The Bars graph style, upload and download mirrored around a center line](assets/images/widget_bars_2.3.png){ width="157" } | ![The Trend + bars graph style](assets/images/widget_trendbars_2.3.png){ width="157" } |
 
 ### Graph position
+
+!!! tip "New in 2.3 - in testing"
+    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases/tag/v2.3.0-alpha.1) or with **Settings → General → Get beta versions**.
 
 **Graph position**: **Behind the numbers** (the default), **Left** or **Right**. Beside the numbers, the
 widget grows by a narrow strip. Left and right are the physical sides in every language. On a side
@@ -123,6 +129,9 @@ Most of this is on **Settings → Appearance**, with a live preview at the botto
 | ![Speeds with dimmer units on a dark taskbar](assets/images/widget_speeds_2.3.png){ width="157" } | ![Speeds with dimmer units on a light taskbar](assets/images/widget_speeds_light_2.3.png){ width="157" } |
 
 ### Hardware label palettes
+
+!!! tip "New in 2.3 - in testing"
+    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases/tag/v2.3.0-alpha.1) or with **Settings → General → Get beta versions**.
 
 The CPU and GPU labels come in four brand-color palettes (Settings → Hardware → **Indicator color**):
 

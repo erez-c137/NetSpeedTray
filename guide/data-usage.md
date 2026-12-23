@@ -8,7 +8,7 @@ and this month's usage; open **Usage history** for the rest.
 Open it from the right-click menu (add **Usage history** in Settings → General → Right-click menu items)
 or the **Usage by day** link on the Monitor's data usage card. It shows usage by **day, month and year**, as a chart and a table.
 
-- **By hour:** double-click a day (or select it and press Enter, or click **Usage by hour**) to see that
+- **By hour** (new in 2.3, in testing): double-click a day (or select it and press Enter, or click **Usage by hour**) to see that
   day's hours as a chart and a table, with its own CSV export. **Back to days** or Esc goes back. It works
   in High Contrast.
 - **Export CSV** saves what you're looking at.

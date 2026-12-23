@@ -50,11 +50,11 @@ winget install --id erez-c137.NetSpeedTray
 
 More in the guide: [Getting started →](https://erez-c137.github.io/NetSpeedTray/getting-started/)
 
-## What's new in 2.3
+## Coming in 2.3 - try the test build
 
 > **"Is it me or the internet?"** When your connection drops, a small mark replaces the upload arrow, a notification tells you when it's down and when it's back, and a new **Connection history** shows when it dropped, where, and for how long - the thing you'd send your ISP. Plus a **Bars** and a **Trend + bars** graph style, the mini graph **beside the numbers**, and an **hourly view** in Usage history.
 >
-> [Connection health in the guide →](https://erez-c137.github.io/NetSpeedTray/connection-health/) · [Release notes →](https://github.com/erez-c137/NetSpeedTray/releases/latest)
+> It's in testing now: grab [2.3.0-alpha.1](https://github.com/erez-c137/NetSpeedTray/releases/tag/v2.3.0-alpha.1), or turn on **Settings → General → Get beta versions**, and tell me how it goes on the [testers thread](https://github.com/erez-c137/NetSpeedTray/issues/706). [Connection health in the guide →](https://erez-c137.github.io/NetSpeedTray/connection-health/)
 
 ## Features
 
