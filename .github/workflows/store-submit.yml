@@ -100,13 +100,20 @@ jobs:
               "isSilentInstall": False,
               # The submission API caps this at 40 characters (the Partner Center UI accepted the
               # 45-character "... /SP-"; the API rejects it). /SP- only suppresses Inno's startup
-              # prompt, which never shows under /VERYSILENT - same install. Exactly 40 characters.
-              "installerParameters": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+              # prompt, which never shows under /VERYSILENT - same install.
+              # /STORE (2.3): Setup records HKLM\SOFTWARE\NetSpeedTray InstalledFrom=Store, so the
+              # one-time card offers "Rate it in the Store" (the Store accepts a rating only from a
+              # user who has the app in their library). It takes /NORESTART's place: Setup never asks
+              # for a restart (no restartreplace, no AlwaysRestart / NeedRestart, RestartIfNeededByRun=no
+              # - pinned by test_support_prompt.py), so the switch was a no-op. 36 characters.
+              "installerParameters": "/VERYSILENT /SUPPRESSMSGBOXES /STORE",
               "genericDocUrl": "https://github.com/erez-c137/NetSpeedTray",
               "errorDetails": [{"errorScenario": s, "errorScenarioDetails": []} for s in scenarios],
               "packageType": "exe",
           }]}, separators=(",", ":")))
           PY
+          # The API refuses parameters over 40 characters; fail here, before Partner Center does.
+          python3 -c "import json,sys;p=json.load(open('product-update.json'))['packages'][0]['installerParameters'];sys.exit(0 if len(p)<=40 else 'installerParameters is %d characters (cap 40)'%len(p))"
           echo "PRODUCT_UPDATE=$(cat product-update.json)" >> "$GITHUB_ENV"
           python3 -c "import json;p=json.load(open('product-update.json'))['packages'][0];p.pop('errorDetails');print(json.dumps(p,indent=2))"
 

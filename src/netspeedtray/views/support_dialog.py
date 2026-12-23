@@ -4,10 +4,16 @@ Support dialog - a calm, Windows 11-styled way to support the project.
 Replaces the old plain QMessageBox: a dark, rounded dialog (native Win11 chrome via DWM) with the
 app icon, a warm line, and one styled option row per support channel (each opens in the browser and
 leaves the dialog open, so a user can star *and* sponsor). All copy reuses existing i18n keys.
+
+On a Microsoft Store install (support_prompt.installed_from_store) a "Rate it in the Store" row joins
+the free options: the Store accepts a rating only from a user who has the app in their library, so
+nobody else sees it. It opens the Store's own review page (Store policy 10.7/10.8: no in-app rating
+UI, nothing offered in return) - the same link as the one-time card. Opened by the user from the
+menu, never shown by itself, so it is not a second ask.
 """
 from __future__ import annotations
 
-from typing import Optional
+from typing import Callable, Optional
 
 from PyQt6.QtCore import Qt, QSize
 from PyQt6.QtGui import QIcon
@@ -15,7 +21,9 @@ from PyQt6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButt
 
 from netspeedtray.utils import styles as su
 from netspeedtray.utils.dwm import apply_win11_chrome
+from netspeedtray.core import support_prompt
 from netspeedtray.utils.helpers import open_external
+from netspeedtray.views.monitor.support_card import open_store_review
 
 _SPONSORS_URL = "https://github.com/sponsors/erez-c137"
 _KOFI_URL = "https://ko-fi.com/erezc137"
@@ -66,6 +74,9 @@ class SupportDialog(QDialog):
         root.addWidget(self._option(i18n.SUPPORT_GITHUB_SPONSORS, 0xEB51, _SPONSORS_URL, accent=True))
         root.addWidget(self._option(i18n.SUPPORT_KOFI, 0xEC32, _KOFI_URL))
         root.addWidget(self._option(i18n.SUPPORT_BMC, 0xEC32, _BMC_URL))
+        if support_prompt.installed_from_store():
+            root.addWidget(self._option(getattr(i18n, "SUPPORT_PROMPT_RATE_BUTTON", "Rate it in the Store"),
+                                        0xE719, None, action=open_store_review))
         root.addWidget(self._option(i18n.SUPPORT_STAR_GITHUB, 0xE735, _STAR_URL))
 
         # Footer - Close
@@ -81,8 +92,10 @@ class SupportDialog(QDialog):
         foot.addWidget(close_btn)
         root.addLayout(foot)
 
-    def _option(self, text: str, codepoint: int, url: str, *, accent: bool = False) -> QPushButton:
-        """A full-width, left-aligned Win11 'card' row: a Fluent glyph + the label, opens ``url``."""
+    def _option(self, text: str, codepoint: int, url: Optional[str], *, accent: bool = False,
+                action: Optional[Callable[[], None]] = None) -> QPushButton:
+        """A full-width, left-aligned Win11 'card' row: a Fluent glyph + the label, opens ``url``
+        (or runs ``action``)."""
         c = self._c
         btn = QPushButton("  " + text, self)
         btn.setIcon(su.fluent_icon(codepoint, 18, c['accent'] if accent else c['text_primary']))
@@ -94,7 +107,8 @@ class SupportDialog(QDialog):
             f" background: {c['subtle_fill']}; color: {c['text_primary']}; border: 1px solid {border}; }}"
             f" QPushButton:hover {{ border-color: {c['accent']}; background: {c['card_bg']}; }}")
         # Open the link but keep the dialog open, so a user can star AND tip.
-        btn.clicked.connect(lambda: open_external(url))
+        # Never connect `action` directly: clicked(bool) would pass `checked` as its first argument.
+        btn.clicked.connect(lambda: action() if action is not None else open_external(url))
         return btn
 
     def showEvent(self, event) -> None:  # type: ignore[override]
