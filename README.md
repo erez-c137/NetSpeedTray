@@ -36,7 +36,7 @@ winget install --id erez-c137.NetSpeedTray
 **Or download it** from [Releases](https://github.com/erez-c137/NetSpeedTray/releases/latest): **Setup.exe** installs it for you; **Portable.zip** runs from any folder and updates itself in place. Both are signed by the SignPath Foundation, so Windows shows a verified publisher instead of an "unknown publisher" warning. WinGet and the Store install the same signed Setup.
 
 > [!WARNING]
-> **Official downloads are only here, in the Microsoft Store and in WinGet.** Copies of this page with their own download buttons exist on other GitHub accounts and Pages sites - they aren't NetSpeedTray. A real download is signed by the **SignPath Foundation** ([how to check](https://erez-c137.github.io/NetSpeedTray/is-my-copy-real/)).
+> **Official downloads are only here, in the Microsoft Store and in WinGet.** Copies of this page with their own download buttons exist on other GitHub accounts and Pages sites - they aren't NetSpeedTray. A real download is signed by the **SignPath Foundation** ([how to check](SECURITY.md#check-that-your-copy-is-real)).
 
 **Requirements:** Windows 11 or 10 (64-bit), no admin rights for the widget. Windows 11 is the main target, Windows 10 is best-effort. Deploying to several PCs? Silent install, policies and every network connection the app makes are in [DEPLOYING.md](DEPLOYING.md).
 
