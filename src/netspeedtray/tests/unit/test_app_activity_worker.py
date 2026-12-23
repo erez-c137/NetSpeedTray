@@ -152,6 +152,60 @@ def test_access_denied_falls_back_and_sets_limited():
     assert payload["rows"][0]["pids"] == [777]
 
 
+def test_system_idle_process_never_ranks_as_an_app():
+    # Windows reports orphaned sockets (TIME_WAIT leftovers whose owner already closed them) under
+    # PID 0. Their remotes are off-box, so they used to rank "System Idle Process" as an active app
+    # in the Overview's "Most connections" card and the Network tab's list.
+    conns = [_conn(0, f"20.42.65.{i}", status="TIME_WAIT") for i in range(1, 9)]
+    conns.append(_conn(111, "93.184.216.34"))
+    payload = _run(conns, {0: "System Idle Process", 111: "chrome.exe"})
+    assert [r["display_name"] for r in payload["rows"]] == ["chrome.exe"]
+    assert payload["app_count"] == 1
+    assert payload["active_app_count"] == 1
+    assert payload["total_conn_count"] == 1
+
+
+def test_system_pid_4_sockets_are_kept():
+    # System (PID 4) owns real kernel endpoints - SMB to a NAS, HTTP.sys - so it stays listed.
+    conns = [_conn(4, "192.168.1.20", remote_port=445), _conn(4, None, status="LISTEN", local_port=445)]
+    payload = _run(conns, {4: "System"})
+    row = _row(payload, "System")
+    assert row["pids"] == [4]
+    assert row["conn_count"] == 2
+
+
+def test_system_idle_process_skipped_in_access_limited_fallback():
+    worker = AppActivityWorker()
+    payloads = []
+    worker.data_ready.connect(payloads.append)
+
+    class FallbackProc:
+        def __init__(self, pid):
+            self.pid = pid
+        def net_connections(self, kind):
+            return [_conn(self.pid, "1.1.1.1", status="TIME_WAIT")]
+
+    with (
+        patch("netspeedtray.views.app_activity.worker.psutil.net_connections", side_effect=psutil.AccessDenied()),
+        patch("netspeedtray.views.app_activity.worker.psutil.process_iter",
+              return_value=[FallbackProc(0), FallbackProc(777)]),
+        patch("netspeedtray.views.app_activity.worker.psutil.Process",
+              side_effect=lambda pid: SimpleNamespace(name=lambda: "allowed.exe")),
+    ):
+        worker.sample()
+
+    assert [r["pids"] for r in payloads[0]["rows"]] == [[777]]
+
+
+def test_pid_rule_shared_with_hardware_list():
+    from netspeedtray import constants
+    from netspeedtray.views.app_activity import worker as app_worker
+    from netspeedtray.views.monitor.hardware import worker as hw_worker
+    procs = constants.hardware.processes
+    assert app_worker._SKIP_PIDS == procs.CONNECTION_SKIP_PIDS == frozenset({0})
+    assert hw_worker._SKIP_PIDS == procs.HARDWARE_SKIP_PIDS == frozenset({0, 4})
+
+
 # --- pure formatters (unchanged) --------------------------------------------
 
 def test_get_protocol_name():

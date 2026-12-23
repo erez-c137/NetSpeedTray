@@ -23,6 +23,14 @@ from typing import Any, Dict, List, Optional, Tuple
 import psutil
 from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
 
+from netspeedtray import constants
+
+# Sockets Windows reports under these PIDs are not an app's connections: PID 0 (System Idle
+# Process) only carries orphans, mostly TIME_WAIT leftovers whose owner already closed them.
+# System (PID 4) stays - its sockets are real kernel endpoints (SMB, HTTP.sys). The rule is shared
+# with the Hardware tab's list: see constants.hardware.processes.
+_SKIP_PIDS = constants.hardware.processes.CONNECTION_SKIP_PIDS
+
 
 class AppActivityWorker(QObject):
     """Collects live network connections grouped by application identity. No byte estimates."""
@@ -44,6 +52,8 @@ class AppActivityWorker(QObject):
             # Aggregate connections by application identity (roll up all PIDs of one program).
             agg: Dict[str, Dict[str, Any]] = defaultdict(self._new_agg)
             for pid, conns in pid_conns.items():
+                if pid in _SKIP_PIDS:
+                    continue
                 name = self._process_name(pid)
                 key = name.casefold()
                 a = agg[key]
