@@ -45,6 +45,13 @@ exactly what's sent and who sees it before it's turned on. **Check connection** 
 router, and to the public host only if that opt-in is on or you tick the box that names it, just for that
 check. Nothing about your network is sent anywhere else, and there's no telemetry of any kind.
 
+## My connection keeps dropping - is it my Wi-Fi or my ISP?
+
+NetSpeedTray's router check and **Check connection** tell the two apart: loss at your router points to
+Wi-Fi or the local network, a router that answers while the internet doesn't points past it. The full
+walk-through, including checks that don't need the app and how to collect evidence for your ISP, is
+[Is it me or the internet?](is-it-me-or-the-internet.md)
+
 ## Do the connection notifications send anything?
 
 No. They're built from the checks NetSpeedTray already runs (and Windows' own verdict, which Windows works
@@ -75,6 +82,12 @@ keeps your old history file as a backup.
 No. NetSpeedTray never runs as admin and never ships a kernel driver. Only the Setup needs admin, once, to
 install into Program Files. For full CPU temperatures on some PCs, *LibreHardwareMonitor* runs as admin -
 see [Hardware & temperatures](hardware.md).
+
+## How is it different from TrafficMonitor or Net Speed Meter?
+
+TrafficMonitor has skins and plugins and a floating window; Net Speed Meter bundles a speed test and
+network tools, with an optional paid Premium. NetSpeedTray docks into the taskbar itself, with hardware
+stats and a Wi-Fi-vs-ISP connection check. An honest side-by-side: [Compared with other apps](compare.md).
 
 ## Is it really free?
 

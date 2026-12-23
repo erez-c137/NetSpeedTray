@@ -67,7 +67,9 @@ whether a problem is your Wi-Fi or your internet. It never sends your data anywh
 - [Data usage & caps](data-usage.md) - usage by day, month, year and hour, and monthly cap alerts.
 - [Hardware & temperatures](hardware.md) - what works out of the box, and when you need LibreHardwareMonitor.
 - [Settings reference](settings.md) - every page of Settings, one by one.
+- [Is it me or the internet?](is-it-me-or-the-internet.md) - when the connection keeps dropping: your Wi-Fi, your router or your ISP, and evidence for a support ticket.
 - [FAQ](faq.md) and [Troubleshooting](troubleshooting.md) - the questions people actually ask.
+- [Compared with other apps](compare.md) - NetSpeedTray, TrafficMonitor and Net Speed Meter, and when to pick each.
 - [Power users](power-users.md) and [Deploying](deploying.md) - the database, CSV/JSON export, Prometheus, silent installs and policies.
 
 !!! tip "Found a gap in this guide?"

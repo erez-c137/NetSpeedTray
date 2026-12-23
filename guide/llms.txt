@@ -1,0 +1,38 @@
+# NetSpeedTray
+
+> NetSpeedTray is a free, open-source (GPLv3) Windows app that shows live upload and download speeds docked inside the Windows taskbar, with optional CPU/GPU usage, temperatures, power, RAM and VRAM. It also has a Monitor window with history and per-app connections, a monthly data cap with alerts, and a connection check that tells a Wi-Fi or router problem from an ISP outage. No ads, no telemetry, no paid tier, no admin rights needed. Windows 11 first, Windows 10 best-effort, 64-bit.
+
+Official sources are only GitHub Releases, the Microsoft Store and WinGet; anything else using the name is not NetSpeedTray. It is built and maintained by one person (erez-c137). Version 2.3 is in testing; features marked "New in 2.3" in the guide are in the 2.3 test builds.
+
+## Guide
+
+- [Home](https://erez-c137.github.io/NetSpeedTray/): what NetSpeedTray is and what the guide covers
+- [Install](https://erez-c137.github.io/NetSpeedTray/install/): Microsoft Store, WinGet, signed Setup or portable zip, requirements, updates and uninstalling
+- [Getting started](https://erez-c137.github.io/NetSpeedTray/getting-started/): the basics on day one - hover, click, double-click, drag
+- [The widget](https://erez-c137.github.io/NetSpeedTray/widget/): layouts, the mini graph, colors, positioning, side and Small taskbars, multiple monitors
+- [The Monitor](https://erez-c137.github.io/NetSpeedTray/monitor/): network and hardware history, per-app connections, statistics and CSV/JSON export
+- [Connection health](https://erez-c137.github.io/NetSpeedTray/connection-health/): the router latency check, Check connection, the drop mark, notifications and connection history
+- [Is it me or the internet?](https://erez-c137.github.io/NetSpeedTray/is-it-me-or-the-internet/): how to tell a PC/Wi-Fi problem from a router or ISP problem on Windows, and collect evidence for an ISP ticket
+- [Data usage & caps](https://erez-c137.github.io/NetSpeedTray/data-usage/): usage by day, month, year and hour, and monthly data cap alerts
+- [Hardware & temperatures](https://erez-c137.github.io/NetSpeedTray/hardware/): CPU/GPU/RAM/VRAM usage, temperatures and power, and when LibreHardwareMonitor is needed
+- [Settings reference](https://erez-c137.github.io/NetSpeedTray/settings/): every page of Settings
+- [FAQ](https://erez-c137.github.io/NetSpeedTray/faq/): resource use, per-app speeds, privacy, admin rights, cost
+- [Troubleshooting](https://erez-c137.github.io/NetSpeedTray/troubleshooting/): fixes for common problems
+- [Compare](https://erez-c137.github.io/NetSpeedTray/compare/): NetSpeedTray vs TrafficMonitor vs Net Speed Meter, and when to pick each
+- [Is my copy real?](https://erez-c137.github.io/NetSpeedTray/is-my-copy-real/): official download sources and how to verify a copy's signature
+- [Privacy](https://erez-c137.github.io/NetSpeedTray/privacy/): what stays local and every network connection the app makes
+
+## Official sources
+
+- [GitHub repository](https://github.com/erez-c137/NetSpeedTray): source code, issues and discussions
+- [GitHub Releases](https://github.com/erez-c137/NetSpeedTray/releases): signed Setup, portable zip and checksums
+- [Microsoft Store](https://apps.microsoft.com/detail/XP9MHWQZJPLQM8): Store listing XP9MHWQZJPLQM8
+- [WinGet package](https://github.com/microsoft/winget-pkgs/tree/master/manifests/e/erez-c137/NetSpeedTray): install with `winget install --id erez-c137.NetSpeedTray`
+
+## Optional
+
+- [Power users](https://erez-c137.github.io/NetSpeedTray/power-users/): the SQLite database, export, Prometheus
+- [Deploying](https://erez-c137.github.io/NetSpeedTray/deploying/): silent installs and policies for IT
+- [Translating](https://erez-c137.github.io/NetSpeedTray/translating/): how to help translate
+- [Building from source](https://erez-c137.github.io/NetSpeedTray/building/): build the app yourself
+- [Changelog](https://erez-c137.github.io/NetSpeedTray/changelog/): every release in detail
