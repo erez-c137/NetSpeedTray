@@ -16,7 +16,7 @@ A setting shown as **Managed by your organization** is locked by an IT policy (s
 
 ## General
 
-![Settings, General page](assets/images/settings_general_2.2.2.png){ .shot }
+![Settings, General page](assets/images/settings_general_2.3.png){ .shot }
 
 | Setting | What it does |
 |---|---|
@@ -54,7 +54,7 @@ A setting shown as **Managed by your organization** is locked by an IT policy (s
 
 ## Appearance
 
-![Settings, Appearance page](assets/images/settings_appearance_2.2.2.png){ .shot }
+![Settings, Appearance page](assets/images/settings_appearance_2.3.png){ .shot }
 
 | Setting | What it does |
 |---|---|

@@ -87,7 +87,7 @@ grays out.
 
 ![The Trend graph beside the numbers, on the right](assets/images/widget_right_2.3.png){ width="201" }
 
-<!-- IMG: the graph on the Left, to sit beside the Right capture above -->
+![The Trend graph beside the numbers, on the left](assets/images/widget_left_2.3.png){ width="201" }
 
 ### Separate graphs, scale and colors
 

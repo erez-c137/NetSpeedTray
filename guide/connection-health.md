@@ -50,7 +50,7 @@ to the next - it matters most for calls and games) and a plain verdict:
 Some routers never answer pings. The sheet says so, and that alone isn't packet loss. The check's results
 aren't saved; they stay on screen until you copy them or close the sheet.
 
-<!-- IMG: Check connection sheet with a verdict -->
+![The Check connection sheet after a run: a plain verdict at the top, then the router and internet hops with their ping times and packet loss, and the adapter, address and DNS details below](assets/images/check_connection_2.3.png){ width="441" }
 
 ## On the widget
 
@@ -75,7 +75,7 @@ blocked-probe networks get no mark.
 
 ![The widget during a real drop: a solid dot in place of the upload arrow, and both speeds at 0.0](assets/images/widget_connection_dropped_2.3.png){ width="157" }
 
-<!-- IMG: the hollow ring, and the rail with Hide arrows on -->
+![The same drop with Hide arrows on: a solid red rail at the left edge of the widget, both speeds at 0.0](assets/images/widget_rail_2.3.png){ width="146" }
 
 Turn it off with **Settings → Network → Connection latency → Show connection problems on the widget**.
 
@@ -119,7 +119,7 @@ everyone with the `DisableConnectionAlerts` policy (see [Deploying](deploying.md
 ![The Windows notification "Lost contact with your router"](assets/images/notification_connection_lost_2.3.png){ width="364" }
 ![The Windows notification "Back online: your connection was down for about 1m", with a Show history button](assets/images/notification_back_online_2.3.png){ width="364" }
 
-<!-- IMG: the portable card -->
+![The portable build's card above the taskbar: "Lost contact with your router - No reply for about 1m. Your Wi-Fi or local network may be down.", with a Show history button, next to the widget's red dot and 0.0 Mbps](assets/images/connection_drop_card_2.3.png){ width="750" }
 
 ## Connection history
 

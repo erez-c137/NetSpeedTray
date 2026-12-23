@@ -9,17 +9,15 @@ the numbers: one window, three tabs - **Overview, Network, Hardware** - on one s
 
 ## Overview
 
-![The Monitor's Overview tab](assets/images/monitor_overview_2.2.2.png){ .shot }
+![The Monitor's Overview tab over 24 hours: live download and upload with a history graph, the health line "Internet: Good - 17 ms", CPU, GPU and RAM cards, data usage for today and this month, and the apps holding the most connections](assets/images/monitor_overview_2.3.png){ .shot }
 
 Live network, CPU, GPU and memory at a glance, your data usage, your connection's health, and which apps
 hold the most connections. Click any card for details. The health line opens the
 [connection history](connection-health.md#connection-history) for the same period, so the counts match.
 
-<!-- IMG: 2.3 Overview with the health line and a drop counted -->
-
 ## Network
 
-![The Monitor's Network tab](assets/images/monitor_network_2.2.2.png){ .shot }
+![The Monitor's Network tab](assets/images/monitor_network_2.3.png){ .shot }
 
 Your up/down history over a live per-app **connection** list: how many connections each program holds and
 how many are active (click one for the hosts it reaches). An adapter filter scopes the graph and the
@@ -32,7 +30,7 @@ totals. No admin needed.
 
 ## Hardware
 
-![The Monitor's Hardware tab](assets/images/monitor_hardware_2.2.2.png){ .shot }
+![The Monitor's Hardware tab](assets/images/monitor_hardware_2.3.png){ .shot }
 
 A combined CPU + GPU + RAM history graph (separate axes or one at a time, optional smoothing, fixed or
 auto scale) over a live per-process **CPU / RAM / GPU%** list, plus a band of temperatures, power and

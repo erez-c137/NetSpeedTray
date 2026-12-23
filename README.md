@@ -11,7 +11,7 @@ The feature Windows forgot.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/widget_hero_2.3.gif" />
-  <source media="(prefers-color-scheme: light)" srcset="screenshots/widget_hero_light_2.3.png" />
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/widget_hero_light_2.3.gif" />
   <img src="screenshots/widget_hero_2.3.gif" width="640" alt="NetSpeedTray on the Windows taskbar, next to the clock, cycling through its looks: upload and download speeds only, the Trend mini graph behind the numbers, the mirrored Bars graph, Trend + bars, the graph beside the numbers, CPU, GPU and RAM beside the speeds, everything at once, and a dropped connection - a small dot in place of the upload arrow, with traffic at 0.0" />
 </picture>
 
@@ -73,9 +73,8 @@ More in the guide: [Getting started →](https://erez-c137.github.io/NetSpeedTra
   <img src="screenshots/settings_widget_graph_2.3.png" width="31%" alt="Settings, Widget page, Mini graph section, with the Graph style list open on Trend, Bars and Trend + bars, and a live preview at the bottom" />
 </p>
 
-<!-- RECAPTURE: staged history -->
 <p align="center">
-  <img src="screenshots/monitor_overview_2.2.2.png" width="80%" alt="The Monitor's Overview tab: live network, CPU, GPU and memory, data usage, connection health, and the apps holding the most connections" />
+  <img src="screenshots/monitor_overview_2.3.png" width="80%" alt="The Monitor's Overview tab: live network, CPU, GPU and memory, data usage, connection health, and the apps holding the most connections" />
 </p>
 
 ## Why NetSpeedTray?
