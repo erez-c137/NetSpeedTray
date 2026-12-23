@@ -30,6 +30,15 @@ GPU use, temperatures, power, RAM and VRAM. Behind it there's a Monitor window w
 per-app connections and statistics, a data cap with alerts, and a connection check that tells you
 whether a problem is your Wi-Fi or your internet. It never sends your data anywhere.
 
+## See it in a minute
+
+<video controls muted playsinline preload="none" poster="assets/demo-poster.jpg" width="100%" aria-label="A one-minute tour of NetSpeedTray with captions, no sound: the speeds on the taskbar, the Trend, Bars and Trend + bars graph styles, the graph beside the numbers, CPU, GPU and RAM, a dropped connection with its notice and Connection history, the Monitor, usage by day and by hour, and the Settings live preview">
+  <source src="assets/demo-720p.mp4" type="video/mp4">
+  <a href="assets/demo-720p.mp4">Watch the one-minute tour (MP4, 2.5 MB)</a>
+</video>
+
+*Captions only, no sound.*
+
 ## Start here
 
 !!! warning "Official downloads only: GitHub Releases, Microsoft Store, WinGet"
