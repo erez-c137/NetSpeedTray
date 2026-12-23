@@ -12,7 +12,8 @@ import pytest
 
 from netspeedtray import constants
 from netspeedtray.constants.i18n import I18nStrings
-from netspeedtray.core.connection_state import (ConnKind, ConnState, EV_INTERNET_OK, EV_ROUTER_OK)
+from netspeedtray.core.connection_state import (ConnKind, ConnState, EV_INTERNET_OK, EV_NO_ROUTE,
+                                                EV_ROUTER_OK, EV_ROUTER_SILENT)
 from netspeedtray.views.widget import conn_state_ui as ui
 from netspeedtray.views.widget.main import NetworkSpeedWidget as NSW
 
@@ -53,6 +54,8 @@ DETAIL_LIMITED = ("This network may need you to sign in - Windows usually opens 
 
 def _st(kind, **kw):
     kw.setdefault("since_ts", SINCE)
+    if kind == ConnKind.CANT_CHECK:
+        kw.setdefault("evidence", (EV_ROUTER_SILENT,))   # the reason the real state gives
     return ConnState(kind, **kw)
 
 
@@ -81,6 +84,17 @@ def test_hover_row_wording_per_kind(kind):
     assert row.detail == {ConnKind.WINDOWS_NO_INTERNET: DETAIL_NO_ROUTER,
                           ConnKind.WINDOWS_LIMITED: DETAIL_LIMITED}.get(kind)
     assert row.offer is False and row.teach is False
+
+
+def test_cant_check_names_the_router_only_with_a_reason():
+    """A router that never answers (or no route) says so; can't check with no reason yet - the one
+    lost cycle with no reply before it, right after a start or a wake - is still "Checking"."""
+    silent = _st(ConnKind.CANT_CHECK, evidence=(EV_ROUTER_SILENT,))
+    no_route = _st(ConnKind.CANT_CHECK, evidence=(EV_NO_ROUTE,))
+    settling = _st(ConnKind.CANT_CHECK, evidence=())
+    assert ui.hover_row(silent, ON, EN).text == EXPECTED_LABEL[ConnKind.CANT_CHECK]
+    assert ui.hover_row(no_route, ON, EN).text == EXPECTED_LABEL[ConnKind.CANT_CHECK]
+    assert ui.hover_row(settling, ON, EN).text == EXPECTED_LABEL[ConnKind.STARTING]
 
 
 def test_ok_names_what_was_measured():

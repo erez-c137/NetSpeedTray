@@ -21,8 +21,9 @@ from datetime import datetime
 from typing import Any, Callable, Dict, NamedTuple, Optional
 
 from netspeedtray import constants
-from netspeedtray.core.connection_state import (ConnKind, ConnState, EV_INTERNET_OK, EV_ROUTER_OK,
-                                                OUTAGE_KINDS, WINDOWS_KINDS)
+from netspeedtray.core.connection_state import (ConnKind, ConnState, EV_INTERNET_OK, EV_NO_ROUTE,
+                                                EV_ROUTER_OK, EV_ROUTER_SILENT, OUTAGE_KINDS,
+                                                WINDOWS_KINDS)
 
 _R = constants.renderer
 
@@ -104,6 +105,11 @@ def state_label(state: ConnState, i18n: Any) -> str:
         if EV_INTERNET_OK in state.evidence:
             return _tr(i18n, "CONN_STATE_OK_BOTH", "Router and internet: OK")
         return _tr(i18n, "CONN_STATE_OK_ROUTER", "Router: OK")
+    if (state.kind == ConnKind.CANT_CHECK
+            and not ({EV_ROUTER_SILENT, EV_NO_ROUTE} & set(state.evidence or ()))):
+        # Can't check with no reason yet (a lost cycle with no reply before it - the first after a
+        # start or a wake): still settling, never "your router doesn't answer pings".
+        return _tr(i18n, *_LABELS[ConnKind.STARTING])
     key, default = _LABELS.get(state.kind, _LABELS[ConnKind.STARTING])
     return _tr(i18n, key, default)
 
