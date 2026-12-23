@@ -69,11 +69,38 @@ class TemperatureConstants:
                 raise ValueError("temperature tables must cover exactly celsius and fahrenheit")
 
 
+class ProcessConstants:
+    """Windows pseudo-process PIDs the per-app lists (Monitor Hardware tab, connections) reason about.
+
+    The rule both lists share: a PID is listed only when the number shown is really that process's.
+    - PID 0, System Idle Process, is never an app. Its "CPU" is idle time, and the sockets
+      Windows reports under it are orphans (mostly TIME_WAIT leftovers whose owner already closed
+      them). Neither list shows it.
+    - PID 4, System, is the kernel. Its CPU is driver interrupt/DPC time, so the Hardware list
+      leaves it out (as Task Manager's app view does). Its sockets are real endpoints the kernel
+      owns - SMB file sharing, HTTP.sys, NetBIOS - so the connection lists keep it.
+    """
+    IDLE_PID: Final[int] = 0
+    SYSTEM_PID: Final[int] = 4
+    #: Never listed by the Hardware tab's per-process CPU/RAM/GPU list.
+    HARDWARE_SKIP_PIDS: Final[frozenset] = frozenset({IDLE_PID, SYSTEM_PID})
+    #: Never listed as an app holding connections (Overview "Most connections", Network tab).
+    CONNECTION_SKIP_PIDS: Final[frozenset] = frozenset({IDLE_PID})
+
+    def __init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
+        if self.IDLE_PID not in self.HARDWARE_SKIP_PIDS or self.IDLE_PID not in self.CONNECTION_SKIP_PIDS:
+            raise ValueError("the System Idle Process must be skipped by every per-app list")
+
+
 class HardwareConstants:
     """Container for hardware-related constant groups."""
     def __init__(self) -> None:
         self.power = PowerConstants()
         self.temperature = TemperatureConstants()
+        self.processes = ProcessConstants()
 
 # Singleton instance for easy access
 hardware = HardwareConstants()

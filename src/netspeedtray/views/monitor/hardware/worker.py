@@ -33,6 +33,7 @@ try:
 except ImportError:  # pragma: no cover - non-Windows / missing pywin32
     win32pdh = None
 
+from netspeedtray import constants
 from netspeedtray.utils import pdh_counters
 
 _PID_RE = re.compile(r"pid_(\d+)_")
@@ -41,7 +42,8 @@ _GPU_COUNTER_PATH = r"\GPU Engine(*)\Utilization Percentage"
 # Pseudo-processes Task Manager keeps out of the normal per-app list: the Idle process reports idle
 # time as "CPU"; System (PID 4) is kernel DPC/ISR time; Memory Compression / Registry / Secure System
 # are rolled into System. Including any of them distorts the list order and the CPU/RAM totals.
-_SKIP_PIDS = {0, 4}
+# The PID rule is shared with the connection lists - see constants.hardware.processes.
+_SKIP_PIDS = constants.hardware.processes.HARDWARE_SKIP_PIDS
 _SKIP_NAMES = {"system idle process", "system", "secure system", "registry",
                "memcompression", "memory compression"}
 
