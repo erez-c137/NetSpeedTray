@@ -29,6 +29,10 @@ whether a problem is your Wi-Fi or your internet. It never sends your data anywh
 
 ## Start here
 
+!!! warning "Official downloads only: GitHub Releases, Microsoft Store, WinGet"
+    Anything else using the name isn't NetSpeedTray. It's free, has no paid version, and never asks you
+    to run a script or turn off your antivirus. [Is my copy real?](is-my-copy-real.md)
+
 <div class="grid cards" markdown>
 
 -   :lucide-download:{ .lg .middle } __Install it__

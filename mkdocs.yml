@@ -76,6 +76,7 @@ nav:
   - Help:
       - FAQ: faq.md
       - Troubleshooting: troubleshooting.md
+      - Is my copy real?: is-my-copy-real.md
       - Privacy: privacy.md
   - More:
       - Power users: power-users.md

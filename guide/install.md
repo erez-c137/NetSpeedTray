@@ -2,6 +2,10 @@
 
 NetSpeedTray is free and comes four ways. They all install the same signed app.
 
+!!! warning "Official downloads only: GitHub Releases, Microsoft Store, WinGet"
+    Anything else using the name isn't NetSpeedTray. It's free, has no paid version, and never asks you
+    to run a script or turn off your antivirus. [Is my copy real?](is-my-copy-real.md)
+
 ## Microsoft Store
 
 The easiest: get it from the [**Microsoft Store**](https://apps.microsoft.com/detail/XP9MHWQZJPLQM8).
