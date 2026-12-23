@@ -90,6 +90,9 @@ class MonitorWindow(QWidget):
         self._retheme_timer.setSingleShot(True)
         self._retheme_timer.setInterval(_RETHEME_DEBOUNCE_MS)   # one pass per flip, however many events
         self._retheme_timer.timeout.connect(self._retheme)
+        self._sweep_timer = QTimer(self)
+        self._sweep_timer.setSingleShot(True)
+        self._sweep_timer.timeout.connect(self._sweep_retired)
         self._apply_window_theme()
 
         self._descriptors: List[LazyTabDescriptor] = self._build_descriptors()
@@ -322,10 +325,14 @@ class MonitorWindow(QWidget):
             pass
 
     def _sweep_retired(self) -> None:
-        """Delete the pages earlier re-themes parked - only from the main loop. Inside a nested loop
-        (a menu, or a native dialog started from a page) a parked page may still have a frame on the
-        stack; they wait for the next sweep or go with the window."""
+        """Delete the pages earlier re-themes parked - only from the main loop. A re-theme never runs
+        under an open sheet or native dialog (_busy), but it can run inside some other nested loop
+        (a QEventLoop a page started), where a parked page may still have a frame on the stack: then
+        they wait, rechecked shortly, or go with the window."""
+        if not self._retired_pages:
+            return
         if QThread.currentThread().loopLevel() > (self._base_loop_level or 0):
+            self._sweep_timer.start(_RETHEME_RETRY_MS)
             return
         retired, self._retired_pages = self._retired_pages, []
         for old in retired:
@@ -368,6 +375,12 @@ class MonitorWindow(QWidget):
             self._stack.insertWidget(i, self._placeholder())   # the page shifts to i + 1
             self._stack.removeWidget(page)
             page.hide()
+            try:
+                from netspeedtray.views.monitor.live_toggle import LiveToggle
+                for toggle in page.findChildren(LiveToggle):
+                    toggle.release()   # the shared host outlives this page
+            except Exception:
+                pass
             self._retired_pages.append(page)
         if self._graph_host is not None:
             try:
@@ -376,6 +389,7 @@ class MonitorWindow(QWidget):
                 self.logger.debug("Graph re-theme failed: %s", e)
         if 0 <= current < len(self._descriptors):
             self._on_tab_changed(current)
+        self._sweep_timer.start(0)   # delete the parked pages once back in the event loop
         if lost_focus:
             btn = self._tab_bar.current_button()
             if btn is not None:
@@ -554,6 +568,7 @@ class MonitorWindow(QWidget):
     def closeEvent(self, event) -> None:
         self._is_closing = True
         self._retheme_timer.stop()
+        self._sweep_timer.stop()   # parked pages go with the window
         if getattr(self, "_color_scheme_connected", False):
             try:
                 QGuiApplication.styleHints().colorSchemeChanged.disconnect(self.on_system_theme_changed)

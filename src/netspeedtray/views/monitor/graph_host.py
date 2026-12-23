@@ -473,7 +473,11 @@ class GraphHost(QObject):
         self.renderer.apply_theme(su.is_dark_mode())
         if self._history_notice is not None:
             self._history_notice.reset()
-        self.update_graph(show_loading=False)
+        if self._hover is not None:
+            self._hover.restyle()
+        canvas = getattr(self.renderer, "canvas", None)
+        if canvas is not None and canvas.parentWidget() is not self._canvas_container:
+            self.update_graph(show_loading=False)   # parked (no chart tab shown): the next attach renders
 
     def park_canvas(self) -> None:
         """Move the shared canvas out of the tab that holds it (back into its own hidden container),

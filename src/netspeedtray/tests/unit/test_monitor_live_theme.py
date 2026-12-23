@@ -82,7 +82,13 @@ def _settle(w, timeout_ms=10000):
         if not w._retheme_timer.isActive() or getattr(w, "_retheme_pending", False):
             break
         QTest.qWait(10)
+    sweep = getattr(w, "_sweep_timer", None)
+    for _ in range(100):   # the parked pages' prompt sweep (a 0 ms timer)
+        if sweep is None or not sweep.isActive():
+            break
+        QTest.qWait(10)
     QCoreApplication.processEvents()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
 
 
 def _flip(w):
@@ -123,6 +129,12 @@ def _graph_bg(w) -> str:
     return "#%02x%02x%02x" % tuple(round(v * 255) for v in bg[:3])
 
 
+def _hover_css(w) -> str:
+    """The graph's hover readout (styled once at attach - it must follow a theme change too)."""
+    w._ensure_graph_host().ensure_loaded()
+    return w._graph_host._hover._label.styleSheet()
+
+
 @pytest.mark.parametrize("start_dark", [True, False], ids=["dark_to_light", "light_to_dark"])
 def test_a_live_dark_light_switch_rethemes_every_tab(q_app, monkeypatch, start_dark):
     # The reference: a Monitor opened fresh in the target theme (what closing + reopening gave).
@@ -132,6 +144,7 @@ def test_a_live_dark_light_switch_rethemes_every_tab(q_app, monkeypatch, start_d
         _build_all(fresh)
         want_css = _css(fresh)
         want_bg = _graph_bg(fresh)
+        want_hover = _hover_css(fresh)
     finally:
         fresh.close()
     old, new = (DARK, LIGHT) if start_dark else (LIGHT, DARK)
@@ -142,6 +155,7 @@ def test_a_live_dark_light_switch_rethemes_every_tab(q_app, monkeypatch, start_d
     try:
         _build_all(w)
         assert _tokens_in(_css(w), old) - allowed_old   # built in the start theme
+        assert _hover_css(w) != want_hover               # the graph engine loaded in the start theme
         _theme(monkeypatch, not start_dark)
         _flip(w)
         css = _css(w)
@@ -153,6 +167,7 @@ def test_a_live_dark_light_switch_rethemes_every_tab(q_app, monkeypatch, start_d
         target = tokens.CARD_BG_DARK if not start_dark else tokens.CARD_BG_LIGHT
         assert w.palette().color(QPalette.ColorRole.Window).name().lower() == target.lower()
         assert _graph_bg(w) == want_bg
+        assert _hover_css(w) == want_hover
         assert w._tab_bar.styleSheet().lower().count(su.monitor_colors()["text_secondary"].lower())
     finally:
         w.close()
@@ -331,14 +346,30 @@ def test_a_second_flip_inside_a_nested_loop_deletes_no_page(q_app, monkeypatch):
         QTimer.singleShot(0, nested)
         assert _wait_for(lambda: "deleted" in seen, 5000)
         assert seen["deleted"] is False and seen["parked"] == 2
-        _theme(monkeypatch, False)   # back in the main loop: the next re-theme sweeps them
+        assert _wait_for(lambda: w._retired_pages == [])   # back in the main loop: swept
+    finally:
+        w.close()
+
+
+def test_retired_pages_are_swept_promptly(q_app, monkeypatch):
+    _theme(monkeypatch, True)
+    w = _window()
+    w.show()
+    QTest.qWait(50)
+    try:
+        page = w._descriptors[0].page
+        _theme(monkeypatch, False)
         _flip(w)
-        assert len(w._retired_pages) == 1
+        assert _wait_for(lambda: w._retired_pages == [])
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+        assert sip.isdeleted(page)
     finally:
         w.close()
 
 
 def test_retired_pages_are_quiet_on_a_shown_window(q_app, monkeypatch):
+    from netspeedtray.views.monitor.window import MonitorWindow
+    monkeypatch.setattr(MonitorWindow, "_sweep_retired", lambda self: None)   # keep them to inspect
     _theme(monkeypatch, True)
     w = _window()
     w.show()
@@ -346,15 +377,45 @@ def test_retired_pages_are_quiet_on_a_shown_window(q_app, monkeypatch):
     try:
         _build_all(w)
         w._on_tab_changed(1)
+        old_toggle = w._descriptors[1].page._header._live
         _theme(monkeypatch, False)
         _flip(w)
         QTest.qWait(300)
         assert len(w._retired_pages) == 3
+        before = old_toggle.text()
+        w._graph_host.set_live(False)   # the shared host lives on: a retired pill no longer follows it
+        assert old_toggle.text() == before
         for page in w._retired_pages:
             active = [t for t in page.findChildren(QTimer) if t.isActive()]
             running = [t for t in page.findChildren(QThread) if t.isRunning()]
             assert active == [] and running == [], (type(page).__name__, active, running)
             assert not page.isVisible()
+    finally:
+        w.close()
+
+
+def test_a_restored_selection_settles_on_the_first_payload(q_app, monkeypatch):
+    """Rebuilt with an app's detail open: if the next list lacks that app, the selection is dropped -
+    it must not jump back later, after the user picked another app."""
+    from netspeedtray.tests.unit.test_monitor_network_detail import _payload
+    _theme(monkeypatch, True)
+    w = _window()
+    w.show()
+    QTest.qWait(50)
+    try:
+        w._on_tab_changed(1)
+        net = w._descriptors[1].page
+        net._on_payload(_payload())
+        net._app_list._on_row_clicked("chrome.exe")   # a click
+        _theme(monkeypatch, False)
+        _flip(w)
+        net2 = w._descriptors[1].page
+        assert net2 is not net
+        net2._on_payload(_payload(include_chrome=False))   # chrome is gone from the next list
+        assert net2._app_list.selected_key() is None and net2._detail.isHidden()
+        net2._app_list._on_row_clicked("svchost.exe")      # the user clicks another app
+        net2._on_payload(_payload())                        # chrome comes back
+        assert net2._app_list.selected_key() == "svchost.exe"
     finally:
         w.close()
 

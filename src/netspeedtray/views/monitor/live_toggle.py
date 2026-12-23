@@ -42,6 +42,13 @@ class LiveToggle(QPushButton):
             pass
         self._render(bool(getattr(host, "is_live", True)))
 
+    def release(self) -> None:
+        """Stop following the shared host (its tab was retired; the host lives on)."""
+        try:
+            self._host.live_changed.disconnect(self._render)
+        except (TypeError, RuntimeError, AttributeError):
+            pass
+
     def _toggle(self) -> None:
         try:
             self._host.set_live(not self._host.is_live)

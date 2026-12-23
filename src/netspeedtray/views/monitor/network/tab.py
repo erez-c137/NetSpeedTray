@@ -52,11 +52,15 @@ class NetworkTab(QWidget):
         self._header.connection_history_requested.connect(self._open_connection_history)
         self._host.network_totals_ready.connect(self._on_totals)
         # Populate the NIC dropdown from the unified (live + historical) interface list.
+        # The host's filter is the tab-shared state: a tab rebuilt after a theme change keeps it.
+        current = getattr(self._host, "interface_filter", None)
         try:
-            # The host's filter is the tab-shared state: a tab rebuilt after a theme change keeps it.
-            self._header.set_interfaces(self._main_widget.get_unified_interface_list(),
-                                        selected=getattr(self._host, "interface_filter", None) or "all")
-            if self._header._iface_value == "all" and getattr(self._host, "interface_filter", None):
+            names = list(self._main_widget.get_unified_interface_list())
+        except Exception:
+            names = [current] if current else []   # list unavailable: keep showing the filter in use
+        try:
+            self._header.set_interfaces(names, selected=current or "all")
+            if self._header._iface_value == "all" and current:
                 self._host.set_interface_filter("all")   # that NIC is gone: header and graph agree
         except Exception:
             pass
@@ -105,12 +109,15 @@ class NetworkTab(QWidget):
         # Feed the list, then keep the open detail panel live: re-read the selected app from the fresh
         # payload (its connections change every tick) or, if it dropped off, show it as inactive.
         self._app_list.set_payload(payload)
-        if self._pending_select is not None and self._app_list.get_row(self._pending_select) is not None:
-            key, self._pending_select = self._pending_select, None
-            self._app_list._on_row_clicked(key)   # selects it and opens the detail (_on_row_selected)
-            if self._pending_bottom:
-                self._bottom.setSizes(self._pending_bottom)
-            self._pending_bottom = None
+        if self._pending_select is not None:
+            # Settled on the FIRST payload after a rebuild: reopen the app's detail if it is listed,
+            # else forget it - it must never jump back later, after the user has moved on.
+            key, bottom = self._pending_select, self._pending_bottom
+            self._pending_select = self._pending_bottom = None
+            if self._app_list.get_row(key) is not None:
+                self._app_list.select(key)   # opens the detail (_on_row_selected)
+                if bottom:
+                    self._bottom.setSizes(bottom)
         key = self._app_list.selected_key()
         # isHidden() (not isVisible()) tracks the panel's own open/closed state independent of whether
         # the Monitor window happens to be shown - so the live refresh is correct + unit-testable.
@@ -132,6 +139,7 @@ class NetworkTab(QWidget):
         self._pending_bottom = list(state["bottom"]) if state.get("bottom") else None
 
     def _on_row_selected(self, key: str) -> None:
+        self._pending_select = self._pending_bottom = None   # the user's own choice wins
         row = self._app_list.get_row(key)
         if row is None:
             return
@@ -141,6 +149,7 @@ class NetworkTab(QWidget):
             self._bottom.setSizes([320, 300])   # reveal the detail beside the list (~half each)
 
     def _on_detail_closed(self) -> None:
+        self._pending_select = self._pending_bottom = None
         self._detail.hide()
         self._app_list.clear_selection()
 
