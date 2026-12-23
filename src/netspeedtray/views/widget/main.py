@@ -1670,6 +1670,12 @@ class NetworkSpeedWidget(QWidget):
                 dialog.on_taskbar_theme_changed()   # preview strip backdrop + colours
             except Exception as e:
                 self.logger.debug("Settings preview theme refresh failed: %s", e)
+        monitor = getattr(self, "monitor_window", None)
+        if monitor is not None:
+            try:   # deduped there: a no-op when Qt's own theme event already re-themed it
+                monitor.on_system_theme_changed()
+            except Exception as e:
+                self.logger.debug("Monitor theme refresh failed: %s", e)
 
 
 

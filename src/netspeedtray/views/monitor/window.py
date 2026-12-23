@@ -14,10 +14,10 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QPalette
+from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QGuiApplication, QPalette
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QStackedWidget, QApplication, QToolButton,
+    QWidget, QVBoxLayout, QHBoxLayout, QStackedWidget, QApplication, QToolButton, QDialog,
 )
 
 from netspeedtray import constants
@@ -31,6 +31,9 @@ from netspeedtray.views.monitor.tab_bar import FlatTabBar
 from netspeedtray.views.monitor.lazy import LazyTabDescriptor
 
 _POS_KEY = "monitor_window_pos"
+# Qt's theme events: ThemeChange (210; not every PyQt6 names it) and the app palette following Windows.
+_THEME_EVENTS = frozenset((210, QEvent.Type.ApplicationPaletteChange.value))
+_RETHEME_DEBOUNCE_MS = 50
 
 
 class MonitorWindow(QWidget):
@@ -72,27 +75,17 @@ class MonitorWindow(QWidget):
             default_h = min(default_h, max(420, avail.height() - 60))
         self.resize(default_w, default_h)
         self.setObjectName("monitorWindow")
-        c = su.monitor_colors()
-        # Palette too, not only QSS: the first native frame is filled from the palette before any
-        # stylesheet paint, so a light system palette flashed a white window on open.
-        pal = self.palette()
-        pal.setColor(QPalette.ColorRole.Window, QColor(c['card_bg']))
-        pal.setColor(QPalette.ColorRole.Base, QColor(c['card_bg']))
-        self.setPalette(pal)
-        self.setAutoFillBackground(True)
-        # Splitter handles and scroll bars cascade from here so no tab shows the light native ones.
-        self.setStyleSheet(
-            f"#monitorWindow {{ background: {c['card_bg']}; }}"
-            f" QSplitter::handle {{ background: transparent; }}"
-            f" QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}"
-            f" QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}"
-            f" QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 0; }}"
-            f" QScrollBar::handle {{ background: {c['card_stroke']}; border-radius: 4px; }}"
-            f" QScrollBar::handle:vertical {{ min-height: 24px; margin: 1px 2px; }}"
-            f" QScrollBar::handle:horizontal {{ min-width: 24px; margin: 2px 1px; }}"
-            f" QScrollBar::handle:hover {{ background: {c['text_secondary']}; }}"
-            f" QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}"
-            f" QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}")
+        # A live dark/light (or High Contrast) switch re-themes the whole window from ONE pass
+        # (_retheme): the shell, the tab bar, the support card and every built tab are re-made in the
+        # new theme. Every surface computes its colors once, at construction - patching them one by one
+        # is what left the Monitor half-themed (dark cards, light bar tracks, a black "Internet:" label).
+        self._theme_sig = None
+        self._retired_pages: List[QWidget] = []   # torn-down pages from the last re-theme (see _rebuild_pages)
+        self._retheme_timer = QTimer(self)
+        self._retheme_timer.setSingleShot(True)
+        self._retheme_timer.setInterval(_RETHEME_DEBOUNCE_MS)   # one pass per flip, however many events
+        self._retheme_timer.timeout.connect(self._retheme)
+        self._apply_window_theme()
 
         self._descriptors: List[LazyTabDescriptor] = self._build_descriptors()
 
@@ -119,11 +112,7 @@ class MonitorWindow(QWidget):
         self._gear.setCursor(Qt.CursorShape.PointingHandCursor)
         self._gear.setToolTip(self._tr("MONITOR_SETTINGS_TIP", "Monitor display settings"))
         self._gear.setAccessibleName(self._tr("MONITOR_SETTINGS_TIP", "Monitor display settings"))
-        self._gear.setStyleSheet(
-            f"QToolButton {{ background: transparent; color: {c['text_primary']};"
-            f" font-family: '{su.icon_font_family()}'; font-size: 15px;"
-            f" border: none; padding: 4px 6px; }} QToolButton:hover {{ color: {c['accent']}; }}"
-            f" QToolButton:disabled {{ color: {c['text_secondary']}; }}")
+        self._style_gear()
         self._gear.clicked.connect(self._open_settings_flyout)
         header.addWidget(self._gear, 0, Qt.AlignmentFlag.AlignVCenter)
         root.addLayout(header)
@@ -175,6 +164,180 @@ class MonitorWindow(QWidget):
             apply_win11_chrome(int(self.winId()), dark=su.is_dark_mode())
         except Exception:
             pass
+
+        self._theme_sig = self._theme_signature()
+        # Qt's own signal for an apps-mode flip; changeEvent and the widget's theme_changed
+        # (NetworkSpeedWidget._on_theme_changed) reach the same entry point. Deduped by _theme_sig.
+        self._color_scheme_connected = False
+        try:
+            QGuiApplication.styleHints().colorSchemeChanged.connect(self.on_system_theme_changed)
+            self._color_scheme_connected = True
+        except Exception:
+            pass
+
+    # ----------------------------------------------------------------- theme
+
+    def _apply_window_theme(self) -> None:
+        """The shell's own colors: palette + the stylesheet that cascades to splitters and scroll bars."""
+        c = su.monitor_colors()
+        # Palette too, not only QSS: the first native frame is filled from the palette before any
+        # stylesheet paint, so a light system palette flashed a white window on open.
+        pal = self.palette()
+        pal.setColor(QPalette.ColorRole.Window, QColor(c['card_bg']))
+        pal.setColor(QPalette.ColorRole.Base, QColor(c['card_bg']))
+        self.setPalette(pal)
+        self.setAutoFillBackground(True)
+        # Splitter handles and scroll bars cascade from here so no tab shows the light native ones.
+        self.setStyleSheet(
+            f"#monitorWindow {{ background: {c['card_bg']}; }}"
+            f" QSplitter::handle {{ background: transparent; }}"
+            f" QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}"
+            f" QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}"
+            f" QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 0; }}"
+            f" QScrollBar::handle {{ background: {c['card_stroke']}; border-radius: 4px; }}"
+            f" QScrollBar::handle:vertical {{ min-height: 24px; margin: 1px 2px; }}"
+            f" QScrollBar::handle:horizontal {{ min-width: 24px; margin: 2px 1px; }}"
+            f" QScrollBar::handle:hover {{ background: {c['text_secondary']}; }}"
+            f" QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}"
+            f" QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}")
+
+    def _style_gear(self) -> None:
+        c = su.monitor_colors()
+        self._gear.setStyleSheet(
+            f"QToolButton {{ background: transparent; color: {c['text_primary']};"
+            f" font-family: '{su.icon_font_family()}'; font-size: 15px;"
+            f" border: none; padding: 4px 6px; }} QToolButton:hover {{ color: {c['accent']}; }}"
+            f" QToolButton:disabled {{ color: {c['text_secondary']}; }}")
+
+    @staticmethod
+    def _theme_signature() -> tuple:
+        """Everything the Monitor's colors come from: the apps mode and the resolved Monitor tokens
+        (which carry the accent and a contrast theme's system colors)."""
+        try:
+            return (su.is_dark_mode(), tuple(sorted(su.monitor_colors().items())))
+        except Exception:
+            return (su.is_dark_mode(),)
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        try:
+            if event.type().value in _THEME_EVENTS:
+                self.on_system_theme_changed()
+        except Exception:
+            pass
+
+    def on_system_theme_changed(self, *_args) -> None:
+        """THE entry point for a Windows theme change (apps mode, accent, High Contrast). Coalesces
+        the burst of events one flip sends; _retheme does nothing if the colors did not change."""
+        if self._is_closing or getattr(self, "_theme_sig", None) is None:
+            return   # (None until __init__ has built the window)
+        self._retheme_timer.start()
+
+    def _retheme(self) -> None:
+        """Re-make the whole window in the current theme - what closing and reopening it did."""
+        if self._is_closing:
+            return
+        sig = self._theme_signature()
+        if sig == self._theme_sig:
+            return
+        self._theme_sig = sig
+        self.logger.info("Windows theme changed; re-theming the Monitor.")
+        self._close_transients()
+        self._apply_window_theme()
+        self._style_gear()
+        try:
+            self._tab_bar.retheme()
+        except Exception as e:
+            self.logger.error("Tab bar re-theme failed: %s", e, exc_info=True)
+        if self._support_prompt is not None:
+            try:
+                self._support_prompt.retheme()
+            except Exception as e:
+                self.logger.error("Support card re-theme failed: %s", e, exc_info=True)
+        self._rebuild_pages()
+        try:
+            apply_win11_chrome(int(self.winId()), dark=su.is_dark_mode())
+        except Exception:
+            pass
+
+    def _owns(self, w: QWidget) -> bool:
+        p = w.parentWidget()
+        while p is not None:
+            if p is self:
+                return True
+            p = p.parentWidget()
+        return False
+
+    def _close_transients(self) -> None:
+        """Close what floats over the window - the open sheet (and any box over it), popups, the
+        settings flyout - as Esc would. They were built in the old theme; the next open builds them in
+        the new one (the taskbar widget does the same with its hover card)."""
+        if self._settings_flyout is not None:
+            fly, self._settings_flyout = self._settings_flyout, None
+            try:
+                fly.hide()
+                fly.deleteLater()
+            except RuntimeError:
+                pass
+        owned = []
+        for w in QApplication.topLevelWidgets():
+            try:
+                if w is not self and w.isVisible() and self._owns(w):
+                    depth, p = 0, w.parentWidget()
+                    while p is not None:
+                        depth, p = depth + 1, p.parentWidget()
+                    owned.append((depth, w))
+            except RuntimeError:
+                continue
+        for _depth, w in sorted(owned, key=lambda t: -t[0]):   # the topmost (a box over a sheet) first
+            try:
+                if isinstance(w, QDialog):
+                    w.reject()
+                else:
+                    w.close()
+            except RuntimeError:
+                pass
+
+    def _rebuild_pages(self) -> None:
+        """Tear down every built tab and the shared graph engine, then rebuild the shown tab (the
+        others rebuild lazily, as on a fresh open). An old page is parked, not deleted: a closed sheet's
+        exec() may still be returning into it. Parked pages go at the next re-theme or with the window."""
+        for old in self._retired_pages:
+            try:
+                old.deleteLater()
+            except RuntimeError:
+                pass
+        self._retired_pages = []
+        focus = QApplication.focusWidget()
+        lost_focus = False
+        current = self._stack.currentIndex()
+        for i, d in enumerate(self._descriptors):
+            if d.page is None:
+                continue
+            page, d.page = d.page, None
+            if focus is not None and (focus is page or page.isAncestorOf(focus)):
+                lost_focus = True
+            if hasattr(page, "teardown"):
+                try:
+                    page.teardown()
+                except Exception as e:
+                    self.logger.debug("Monitor page teardown on re-theme failed: %s", e)
+            self._stack.insertWidget(i, self._placeholder())   # the page shifts to i + 1
+            self._stack.removeWidget(page)
+            page.hide()
+            self._retired_pages.append(page)
+        if self._graph_host is not None:
+            host, self._graph_host = self._graph_host, None
+            try:
+                host.teardown()
+            except Exception as e:
+                self.logger.debug("Graph host teardown on re-theme failed: %s", e)
+        if 0 <= current < len(self._descriptors):
+            self._on_tab_changed(current)
+        if lost_focus:
+            btn = self._tab_bar.current_button()
+            if btn is not None:
+                btn.setFocus(Qt.FocusReason.OtherFocusReason)
 
     # ----------------------------------------------------------------- tabs
 
@@ -342,6 +505,13 @@ class MonitorWindow(QWidget):
 
     def closeEvent(self, event) -> None:
         self._is_closing = True
+        self._retheme_timer.stop()
+        if getattr(self, "_color_scheme_connected", False):
+            try:
+                QGuiApplication.styleHints().colorSchemeChanged.disconnect(self.on_system_theme_changed)
+            except (TypeError, RuntimeError):
+                pass
+            self._color_scheme_connected = False
         self._set_force_hardware(False)
         self.window_closed.emit()  # let the owner drop its ref before WA_DeleteOnClose destroys us
         try:
