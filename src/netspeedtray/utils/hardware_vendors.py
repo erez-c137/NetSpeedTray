@@ -23,7 +23,7 @@ from __future__ import annotations
 import colorsys
 import logging
 from functools import lru_cache
-from typing import List, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 try:
     import winreg
@@ -142,30 +142,74 @@ def graph_line_style(role: str, override_color: Optional[str] = None,
     return color, _CPU_SOLID
 
 
-# --- The taskbar widget's CPU/GPU labels ("Brand" label colour) ---------------------------------
-# Small glyphs and 9 pt text on the taskbar, so every brand / sibling shade, and every light-taskbar
-# shade, clears WCAG's 4.5:1 TEXT contrast on the taskbar it is meant for (reference backgrounds
-# #202020 / #2B2B2B / #1C1C1C dark, #EEEEEE / #E8E8E8 / #F3F3F3 light; pinned by
-# test_hardware_label_colors.py). The ONE exception is the dark-taskbar neutral pair, kept as the exact
-# pre-2.2 colours so unknown-vendor dark-taskbar widgets do not change: CPU #3498DB is 4.5-5.4:1 but
-# GPU #E74C3C only 3.7-4.5:1 (4.26:1 on #202020). The pure brand hexes (#0071C5, #E2231A) are only
-# ~3:1 on a dark taskbar, hence the lifted dark-taskbar shades and the deepened light ones.
+# --- The taskbar widget's CPU/GPU labels ("Brand colors" label color) ----------------------------
+# Small glyphs and 9 pt text on the taskbar, so every shade - brand, sibling, neutral and the purple
+# alternative - clears WCAG's 4.5:1 TEXT contrast on the taskbar it is meant for (reference
+# backgrounds #202020 / #2B2B2B / #1C1C1C dark, #EEEEEE / #E8E8E8 / #F3F3F3 light; pinned by
+# test_hardware_label_colors.py). The ONE exception is 2.2's: Vivid's dark-taskbar neutral pair, kept
+# as the exact 2.2 colors so a "brand" config looks exactly as it did - GPU #E74C3C (3.7-4.5:1) and
+# CPU #3498DB (4.49-5.4:1, a hair under on #1C1C1C). The calm palettes have no exception.
+#
+# Four palettes (2.3), one table each with the same structure; the user picks one in Settings >
+# Hardware. The stored config value is the palette's key:
+#   "brand_soft"   Soft (the default for new installs). Built in OKLCH: every dark-taskbar shade at
+#                  one lightness (L 0.76; AMD 0.75), every light-taskbar shade at another (L 0.50),
+#                  chroma 0.09-0.15, so no label is louder than its neighbor.
+#   "brand"        Vivid: the 2.2 colors, unchanged. It keeps the old stored value, so every existing
+#                  "brand" config keeps its look with no migration.
+#   "brand_muted"  Muted: L 0.72 / 0.49, chroma about 0.14 - closest to Vivid, a little calmer.
+#   "brand_pastel" Pastel: L 0.81 / 0.47, chroma about 0.09 - the lightest and quietest.
+# The pure brand hexes (#0071C5, #E2231A, #76B900) are ~3:1 or harsh on a dark taskbar, hence lifted
+# dark shades and deepened light ones that keep each brand's hue.
 # The GPU wears its OWN brand hue (NVIDIA green, AMD red, Intel blue); only when CPU and GPU share a
 # vendor does it switch to a sibling shade (AMD orange, Intel teal) so the two stay apart at a glance.
-# Unknown (incl. hybrid laptops, see gpu_vendor) keeps the pre-2.2 neutral blue/red, deepened on a
-# light taskbar where the originals measured 2.6-3.4:1. When a neutral would land on the other label's
-# hue (AMD CPU + hybrid GPU: red beside red; unknown CPU + Intel GPU: blue beside blue) the GPU takes
-# the Monitor's neutral purple instead (6.3 / 5.5-6.0:1).
-_LABEL_BRAND = {
-    # vendor: (on a dark taskbar, on a light taskbar)
-    "intel": ("#4FA8F0", "#0062AD"),
-    "amd": ("#FF5A4F", "#C41E1E"),
-    "nvidia": ("#76B900", "#447300"),
+# Unknown (incl. hybrid laptops, see gpu_vendor) gets the neutral pair: blue CPU, red GPU (in the
+# calm palettes a slate blue and a dusty rose, quieter than any brand so it never claims one). When a
+# neutral would land on the other label's hue (AMD CPU + hybrid GPU: red beside red; unknown CPU +
+# Intel GPU: blue beside blue) the GPU takes the purple alternative instead. Custom colors
+# (cpu/gpu_label_color) are untouched by all of this.
+
+
+class LabelPalette(NamedTuple):
+    """One label palette. Every value is a (dark taskbar, light taskbar) hex pair."""
+    brand: Dict[str, Tuple[str, str]]          # vendor -> pair, for "intel" / "amd" / "nvidia"
+    gpu_sibling: Dict[str, Tuple[str, str]]    # the GPU's shade when CPU and GPU share a vendor
+    neutral: Dict[str, Tuple[str, str]]        # "cpu" / "gpu" for an unknown or hybrid vendor
+    neutral_gpu_alt: Tuple[str, str]           # the purple a neutral GPU takes on a hue clash
+
+
+LABEL_PALETTES: Dict[str, LabelPalette] = {
+    "brand_soft": LabelPalette(
+        brand={"intel": ("#79B6F4", "#2266A4"), "amd": ("#F88A7F", "#A83630"),
+               "nvidia": ("#93C170", "#477120")},
+        gpu_sibling={"intel": ("#59C2D6", "#007081"), "amd": ("#E69F68", "#944E00")},
+        neutral={"cpu": ("#96B4D7", "#4A6685"), "gpu": ("#D8A19D", "#875350")},
+        neutral_gpu_alt=("#BEA0EB", "#724EA0"),
+    ),
+    "brand": LabelPalette(   # Vivid - the 2.2 colors, byte for byte
+        brand={"intel": ("#4FA8F0", "#0062AD"), "amd": ("#FF5A4F", "#C41E1E"),
+               "nvidia": ("#76B900", "#447300")},
+        gpu_sibling={"intel": ("#33C3D6", "#00727F"), "amd": ("#FF9A5C", "#A84300")},
+        neutral={"cpu": ("#3498DB", "#1F6AA5"), "gpu": ("#E74C3C", "#B83227")},
+        neutral_gpu_alt=("#B58BFF", "#6A3FC6"),
+    ),
+    "brand_muted": LabelPalette(
+        brand={"intel": ("#59AAF8", "#0062AC"), "amd": ("#F67A6E", "#AA2A27"),
+               "nvidia": ("#7EB84F", "#406F07")},
+        gpu_sibling={"intel": ("#21B8D0", "#006E80"), "amd": ("#E18E4B", "#984600")},
+        neutral={"cpu": ("#80A8D6", "#3D638D"), "gpu": ("#D78E89", "#8C4A47")},
+        neutral_gpu_alt=("#B58EED", "#7243AA"),
+    ),
+    "brand_pastel": LabelPalette(
+        brand={"intel": ("#97C6F6", "#295E90"), "amd": ("#F8A9A0", "#923B34"),
+               "nvidia": ("#A8CF8C", "#446627")},
+        gpu_sibling={"intel": ("#81CFDF", "#076675"), "amd": ("#EDB387", "#844B17")},
+        neutral={"cpu": ("#ADC3DE", "#465D76"), "gpu": ("#E0B5B1", "#794D4A")},
+        neutral_gpu_alt=("#CBB3F2", "#674A8E"),
+    ),
 }
-_LABEL_GPU_SIBLING = {"intel": ("#33C3D6", "#00727F"), "amd": ("#FF9A5C", "#A84300")}
-_LABEL_NEUTRAL = {"cpu": ("#3498DB", "#1F6AA5"), "gpu": ("#E74C3C", "#B83227")}
-_LABEL_NEUTRAL_GPU_ALT = ("#B58BFF", "#6A3FC6")
-_MIN_LABEL_HUE_GAP = 25   # degrees; below this CPU and GPU read as the same colour at 9 pt
+DEFAULT_LABEL_PALETTE = "brand_soft"
+_MIN_LABEL_HUE_GAP = 25   # degrees; below this CPU and GPU read as the same color at 9 pt
 
 
 def _hue_gap(a: str, b: str) -> int:
@@ -176,20 +220,24 @@ def _hue_gap(a: str, b: str) -> int:
     return min(d, 360 - d)
 
 
-def widget_label_color(role: str, light_taskbar: bool = False) -> str:
-    """Brand hex for the widget's 'cpu' / 'gpu' label on a dark (default) or light taskbar."""
+def widget_label_color(role: str, light_taskbar: bool = False,
+                       palette: str = DEFAULT_LABEL_PALETTE) -> str:
+    """Brand hex for the widget's 'cpu' / 'gpu' label on a dark (default) or light taskbar, from the
+    `palette` named by its config value ("brand_soft", "brand" = Vivid, "brand_muted",
+    "brand_pastel"). An unknown name falls back to the default palette."""
+    p = LABEL_PALETTES.get(palette, LABEL_PALETTES[DEFAULT_LABEL_PALETTE])
     idx = 1 if light_taskbar else 0
     cpu = cpu_vendor()
-    cpu_color = _LABEL_BRAND[cpu][idx] if cpu in ("intel", "amd") else _LABEL_NEUTRAL["cpu"][idx]
+    cpu_color = p.brand[cpu][idx] if cpu in ("intel", "amd") else p.neutral["cpu"][idx]
     if role != "gpu":
         return cpu_color
     gpu = gpu_vendor()
-    if gpu == cpu and gpu in _LABEL_GPU_SIBLING:
-        return _LABEL_GPU_SIBLING[gpu][idx]
-    gpu_color = _LABEL_BRAND.get(gpu, _LABEL_NEUTRAL["gpu"])[idx]
-    either_neutral = gpu not in _LABEL_BRAND or cpu not in ("intel", "amd")
+    if gpu == cpu and gpu in p.gpu_sibling:
+        return p.gpu_sibling[gpu][idx]
+    gpu_color = p.brand.get(gpu, p.neutral["gpu"])[idx]
+    either_neutral = gpu not in p.brand or cpu not in ("intel", "amd")
     if either_neutral and _hue_gap(cpu_color, gpu_color) < _MIN_LABEL_HUE_GAP:
-        return _LABEL_NEUTRAL_GPU_ALT[idx]
+        return p.neutral_gpu_alt[idx]
     return gpu_color
 
 

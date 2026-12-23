@@ -27,6 +27,59 @@ logger = logging.getLogger("NetSpeedTray.COM")
 _lock = threading.RLock()
 _client_unavailable = False
 
+# COM apartment types (CoGetApartmentType): APTTYPE_STA 0, APTTYPE_MTA 1, APTTYPE_NA 2, APTTYPE_MAINSTA 3.
+APTTYPE_MTA = 1
+_COINIT_MULTITHREADED = 0x0
+_COINIT_APARTMENTTHREADED = 0x2
+
+
+def import_pythoncom(multithreaded: bool) -> ModuleType:
+    """``pythoncom``, imported so that its import-time COM initialisation gives the CALLING thread the
+    apartment it asks for.
+
+    pywin32 initialises COM on whichever thread imports ``pythoncom`` FIRST - single-threaded (STA)
+    unless ``sys.coinit_flags`` says otherwise - and that apartment can't be changed afterwards: a
+    later ``CoInitializeEx(COINIT_MULTITHREADED)`` on that thread fails with RPC_E_CHANGED_MODE,
+    which pywin32 does not raise for. Since #486 the first import ran on the stats worker, so the
+    thread meant to be MTA (WMI, WinRT network notifications) was silently STA and Windows'
+    connectivity verdict never subscribed. Every site imports it through here, with the apartment it
+    wants; once imported, this is a dictionary lookup."""
+    mod = sys.modules.get("pythoncom")
+    if mod is not None:
+        return mod
+    with _lock:
+        mod = sys.modules.get("pythoncom")
+        if mod is not None:
+            return mod
+        missing = object()
+        old = getattr(sys, "coinit_flags", missing)
+        sys.coinit_flags = _COINIT_MULTITHREADED if multithreaded else _COINIT_APARTMENTTHREADED
+        try:
+            import pythoncom
+        finally:
+            if old is missing:
+                try:
+                    del sys.coinit_flags
+                except AttributeError:
+                    pass
+            else:
+                sys.coinit_flags = old
+        return pythoncom
+
+
+def apartment_type() -> Optional[int]:
+    """This thread's COM apartment type (APTTYPE_*), or None when COM is not initialised on it or the
+    call is unavailable."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        apt, qualifier = ctypes.c_int(-1), ctypes.c_int(-1)
+        hr = ctypes.windll.ole32.CoGetApartmentType(ctypes.byref(apt), ctypes.byref(qualifier))
+        return apt.value if hr == 0 else None
+    except Exception:
+        return None
+
 
 def _redirect_gen_path() -> None:
     """A frozen install under read-only Program Files makes win32com's default gen_py cache dir

@@ -72,17 +72,18 @@ class FlatTabBar(QWidget):
     def _update_icons(self) -> None:
         if not self._icons:
             return
-        c = su.semantic_colors()
-        accent = su.get_accent_color().name()
+        c = su.monitor_colors()
+        accent = c["accent"]   # the accent; Highlight in a contrast theme
         for tab_id, btn in self._buttons.items():
             cp = self._icons.get(tab_id)
             if cp is None:
                 continue
-            btn.setIcon(su.fluent_icon(cp, 16, accent if btn.isChecked() else c["text_secondary"]))
+            on = accent if not c["high_contrast"] else c["accent_text"]   # on the Highlight fill
+            btn.setIcon(su.fluent_icon(cp, 16, on if btn.isChecked() else c["text_secondary"]))
 
     def _apply_style(self) -> None:
-        c = su.semantic_colors()
-        accent = su.get_accent_color().name()
+        c = su.monitor_colors()
+        accent = c["accent"]   # the accent; Highlight in a contrast theme
         self.setStyleSheet(f"""
             QToolButton {{
                 background: transparent;
@@ -104,7 +105,17 @@ class FlatTabBar(QWidget):
                 border-bottom: 2px solid {accent};
                 font-weight: 600;
             }}
-        """)
+        """ + self._hc_states(c))
+
+    @staticmethod
+    def _hc_states(c: dict) -> str:
+        """A contrast theme: hover, focus and the selected tab as a Highlight fill with HighlightText
+        (the Connection history sheet's rule) - not a faint fill or a colored underline alone."""
+        if not c["high_contrast"]:
+            return ""
+        return (f" QToolButton:hover, QToolButton:focus, QToolButton:checked {{"
+                f" background: {c['accent']}; color: {c['accent_text']};"
+                f" border-bottom: 2px solid {c['accent_text']}; }}")
 
     def setCurrentIndex(self, index: int) -> None:
         """Programmatically select a tab (also fires ``tab_selected`` so the window activates it)."""

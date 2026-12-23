@@ -125,14 +125,23 @@ def test_config_validation_stores_graph_opacity_as_int(tmp_path):
 
 # --- S1: Esc reverts the live preview like Cancel ---------------------------------------------------
 
-def test_escape_reverts_the_live_preview(qtbot):
+def test_escape_reverts_the_live_preview(qtbot, monkeypatch):
     from PyQt6.QtTest import QTest
+    from netspeedtray.views.settings.unsaved_prompt import UnsavedChangesPrompt
+    asked = []
+
+    def _answer_dont_save(prompt):   # 2.3 (#647): Esc with unsaved changes asks first
+        asked.append(prompt)
+        prompt.choice = UnsavedChangesPrompt.DISCARD
+        return 1
+    monkeypatch.setattr(UnsavedChangesPrompt, "exec", _answer_dont_save)
     dlg, main = _make(qtbot)
     dlg.show()
     dlg.appearance_page.bg_opacity.setValue(77)
     _flush(dlg)
     assert main.config["background_opacity"] == 77
     QTest.keyClick(dlg, Qt.Key.Key_Escape)
+    assert len(asked) == 1
     assert not dlg.isVisible()
     assert main.config["background_opacity"] == DEFAULTS["background_opacity"]
 

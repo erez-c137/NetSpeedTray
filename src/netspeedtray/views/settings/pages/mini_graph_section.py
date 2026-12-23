@@ -24,7 +24,8 @@ from netspeedtray.views.settings.pages._fluent import (
 
 
 class MiniGraphSection(QWidget):
-    """Show Mini Graph, style, timespan, opacity, split upload/download, fixed scale (+ headroom, plan line)."""
+    """Show Mini Graph, style, position, timespan, opacity, split upload/download, fixed scale (+ headroom,
+    plan line)."""
 
     layout_changed = pyqtSignal()
 
@@ -53,16 +54,31 @@ class MiniGraphSection(QWidget):
 
         layout.addWidget(self._note(self.i18n.GRAPH_NOTE_TEXT))
 
-        # Detailed (every sample) or Trend (a smoothed line) - the look of every mini graph, network and
-        # hardware alike. Grays out with the graph off, like the split toggle.
+        # Trend (a smoothed line), Bars (mirrored per-bucket bars) or Trend + bars (stored "detailed") -
+        # the look of every mini graph, network and hardware alike. Grays out with the graph off, like
+        # the split toggle.
         self.graph_style = Win11ComboBox()
-        style_names = {"detailed": self.i18n.GRAPH_STYLE_DETAILED, "trend": self.i18n.GRAPH_STYLE_TREND}
+        style_names = {"trend": self.i18n.GRAPH_STYLE_TREND, "bars": self.i18n.GRAPH_STYLE_BARS,
+                       "detailed": self.i18n.GRAPH_STYLE_DETAILED}
         for style in constants.config.defaults.GRAPH_STYLE_CHOICES:
             self.graph_style.addItem(style_names[style], style)
         self.graph_style.currentIndexChanged.connect(lambda _i: self.on_change())
         self._style_card = SettingCard(self.i18n.GRAPH_STYLE_LABEL, self.i18n.GRAPH_STYLE_DESC,
                                        control=self.graph_style)
         layout.addWidget(self._style_card)
+
+        # Where the graph sits (#691): behind the numbers (the default, as before 2.3), or in a strip of
+        # its own to their left / right - the widget grows by the strip. Grays out with the graph off and
+        # with separate graphs on (their panels keep the graph behind; _sync_position_card).
+        self.graph_position = Win11ComboBox()
+        position_names = {"behind": self.i18n.GRAPH_POSITION_BEHIND, "left": self.i18n.GRAPH_POSITION_LEFT,
+                          "right": self.i18n.GRAPH_POSITION_RIGHT}
+        for position in constants.config.defaults.GRAPH_POSITION_CHOICES:
+            self.graph_position.addItem(position_names[position], position)
+        self.graph_position.currentIndexChanged.connect(lambda _i: self.on_change())
+        self._position_card = SettingCard(self.i18n.GRAPH_POSITION_LABEL, self.i18n.GRAPH_POSITION_DESC,
+                                          control=self.graph_position)
+        layout.addWidget(self._position_card)
 
         self.history_duration = Win11Slider(editable=False)
         hist_min, hist_max = constants.ui.history.HISTORY_MINUTES_RANGE
@@ -111,6 +127,10 @@ class MiniGraphSection(QWidget):
         self.enable_graph.toggled.connect(lambda _on: self._sync_split_card())
         self.enable_graph.toggled.connect(lambda _on: self._sync_style_card())
         self.enable_graph.toggled.connect(lambda _on: self._sync_graph_dependents())
+        self.enable_graph.toggled.connect(lambda _on: self._sync_position_card())
+        self.graph_split.toggled.connect(lambda _on: self._sync_position_card())
+        self.graph_style.currentIndexChanged.connect(lambda _i: self._sync_split_card())
+        self.graph_style.currentIndexChanged.connect(lambda _i: self._sync_position_card())
 
         # Fixed scale (DU Meter-style): the axis tops out at the advertised plan speed instead of re-fitting
         # to the busiest recent sample. The plan speed is the one already set on the Network page, so there
@@ -176,12 +196,18 @@ class MiniGraphSection(QWidget):
         if style_idx < 0:   # a hand-edited value the combo doesn't offer
             style_idx = self.graph_style.findData(d.DEFAULT_GRAPH_STYLE)
         self.graph_style.setCurrentIndex(style_idx)
+        position_idx = self.graph_position.findData(config.get("graph_position", d.DEFAULT_GRAPH_POSITION))
+        if position_idx < 0:   # a hand-edited value the combo doesn't offer
+            position_idx = self.graph_position.findData(d.DEFAULT_GRAPH_POSITION)
+        self.graph_position.setCurrentIndex(position_idx)
         for key, (button, line) in self._swatches.items():
             c = str(config.get(key) or d.DEFAULT_CONFIG[key])
             button.setStyleSheet(swatch_style(c))
             line.setText(c)
         self._sync_style_card()
+        self._sync_split_card()
         self._sync_graph_dependents()
+        self._sync_position_card()
 
     def get_settings(self) -> Dict[str, Any]:
         return {
@@ -193,6 +219,7 @@ class MiniGraphSection(QWidget):
             "graph_show_ceiling": self.graph_show_ceiling.isChecked(),
             "graph_split_directions": self.graph_split.isChecked(),
             "graph_style": str(self.graph_style.currentData()),
+            "graph_position": str(self.graph_position.currentData()),
             **{key: self._hex.get(key, line.text()) for key, (_b, line) in self._swatches.items()},
         }
 
@@ -226,9 +253,16 @@ class MiniGraphSection(QWidget):
         plan-speed-line toggle out."""
         self._set_card_enabled(self._ceiling_card, bool(self.graph_scale_headroom.currentData()))
 
+    def _bars_style(self) -> bool:
+        """The mirrored Bars style is split already, so separate graphs don't apply to it
+        (widget_paint.split_requested)."""
+        return self.graph_style.currentData() == "bars"
+
     def _sync_split_card(self) -> None:
-        """Separate upload/download graphs split the mini graph, so gray the toggle out while it's off."""
-        self._set_card_enabled(self._split_card, self.enable_graph.isChecked())
+        """Separate upload/download graphs split the mini graph, so gray the toggle out while it's off -
+        and with the Bars style, which shows upload and download apart already. The stored choice
+        is kept either way."""
+        self._set_card_enabled(self._split_card, self.enable_graph.isChecked() and not self._bars_style())
 
     def _sync_graph_dependents(self) -> None:
         """Timespan, opacity, the line colours and the fixed scale (with its headroom / plan line) only
@@ -241,6 +275,13 @@ class MiniGraphSection(QWidget):
     def _sync_style_card(self) -> None:
         """The style is the mini graph's look, so it grays out while the graph is off."""
         self._set_card_enabled(self._style_card, self.enable_graph.isChecked())
+
+    def _sync_position_card(self) -> None:
+        """The position only places the combined graph: gray it out while the graph is off, and while
+        separate upload/download graphs are on (each panel keeps its graph behind its row) - unless
+        the Bars style sets them aside."""
+        split = self.graph_split.isChecked() and not self._bars_style()
+        self._set_card_enabled(self._position_card, self.enable_graph.isChecked() and not split)
 
     @staticmethod
     def _set_card_enabled(card: SettingCard, enabled: bool) -> None:

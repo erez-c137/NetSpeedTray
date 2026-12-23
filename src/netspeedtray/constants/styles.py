@@ -108,6 +108,7 @@ class UIStyleConstants:
     # (combined review U7) - never mirrored.
     OPEN_IN_NEW_CODEPOINT: Final[int] = 0xE8A7
     GLYPH_GLOBE: Final[int] = 0xE774              # Check connection, everywhere it appears
+    GLYPH_HISTORY: Final[int] = 0xE81C            # Connection history (2.3 C5), the Network tab's button
     # --- "Also check your internet?" (2.2.2 D5, views/monitor/internet_offer) --
     INTERNET_CONFIRM_BUTTON_HEIGHT: Final[int] = 32   # Fluent button height, in every theme (HC too)
     INTERNET_TIP_WIDTH: Final[int] = 360              # the TeachingTip card's width

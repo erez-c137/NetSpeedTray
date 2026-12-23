@@ -840,6 +840,21 @@ def test_the_empty_state_hides_grid_and_ticks_until_data_arrives(monkeypatch):
     assert not any(tk.label1.get_visible() for tk in ax.xaxis.get_major_ticks() + ax.yaxis.get_major_ticks())
     left, top, right, bottom = r.plot_area_fraction()
     assert 0 <= left < right <= 1 and 0 <= top < bottom <= 1
+
+    # The live timer moves the requested window, but the empty chart has no time axis to redraw.
+    r.canvas.draw_idle.reset_mock()
+    tick = timedelta(seconds=1)
+    r.render({"cpu": [], "gpu": [], "ram": []}, start + tick, end + tick, "TIMELINE_24_HOURS",
+             stat_type="hwcombined", hw_styles={"history_off": MON})
+    r.canvas.draw_idle.assert_not_called()
+    assert r.ax_download is ax and r.history_off_notice == ("monitor", None)
+
+    # Changed settings still refresh the notice even before a new sample arrives.
+    r.render({"cpu": [], "gpu": [], "ram": []}, start, end, "TIMELINE_24_HOURS", stat_type="hwcombined",
+             hw_styles={"history_off": {**MON, "cpu": "record"}})
+    r.canvas.draw_idle.assert_called()
+    assert r.history_off_notice == ("record", None)
+
     rows = [(start + timedelta(hours=h), 10.0 + h) for h in range(0, 24)]
     r.render({"cpu": rows, "gpu": [], "ram": []}, start, end, "TIMELINE_24_HOURS", stat_type="hwcombined",
              hw_styles={"history_off": {"cpu": None, "gpu": "monitor", "ram": "monitor"}})

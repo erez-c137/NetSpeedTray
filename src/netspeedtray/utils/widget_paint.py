@@ -65,6 +65,9 @@ class WidgetMetrics:
     # The live widget's held unit tiers in automatic units (#633): (upload, download, side-taskbar
     # shared), each 0 base .. 3 giga. None (previews, the fixed mode) = each value's own unit.
     unit_tiers: Optional[Tuple[int, int, int]] = None
+    # The connection-state mark (2.3 C10): renderer CONN_MARK_LOST / CONN_MARK_WINDOWS, or None (all is
+    # well, the checks are off, or the setting is off - views/widget/conn_state_ui.widget_mark).
+    conn_mark: Optional[str] = None
 
     def net_bytes(self) -> Tuple[float, float]:
         """(upload, download) in bytes/sec from the stored Mbps - the renderer's unit."""
@@ -114,13 +117,47 @@ SPLIT_PHASES: Tuple[str, str] = ("network_upload", "network_download")
 
 
 def split_active(config: RenderConfig) -> bool:
-    """Separate upload/download graphs are on - they need the mini graph itself to be on."""
-    return bool(config.graph_enabled and config.graph_split_directions)
+    """Separate upload/download graphs are on - they need the mini graph itself to be on, and a style
+    that isn't split already (the "bars" style mirrors upload and download in one graph)."""
+    return split_requested({"graph_enabled": config.graph_enabled,
+                            "graph_split_directions": config.graph_split_directions,
+                            "graph_style": config.graph_style})
+
+
+def split_requested(config: Dict[str, Any]) -> bool:
+    """split_active, read from a config dict (the widget's layout and Auto-Cycle code): the mini graph
+    on, separate upload/download graphs on, and a style other than the mirrored "bars"."""
+    return bool(config.get("graph_enabled", False) and config.get("graph_split_directions", False)
+                and config.get("graph_style", constants.config.defaults.DEFAULT_GRAPH_STYLE) != "bars")
 
 
 def split_network_phases(swap_upload_download: bool) -> List[str]:
     """The two network phases of the Auto-Cycle rotation, in the readout's order (upload first unless swapped)."""
     return list(reversed(SPLIT_PHASES)) if swap_upload_download else list(SPLIT_PHASES)
+
+
+def side_graph_position(config: RenderConfig, layout_mode: str) -> Optional[str]:
+    """"left" / "right" when the mini graph sits in a strip of its own beside the readout (#691), else
+    None - the graph is drawn behind the numbers, as before 2.3.
+
+    Only on a horizontal (top / bottom, or free-floating) widget: a side taskbar's widget is exactly as
+    wide as the bar, with no room beside the numbers, so there the graph stays behind them. Not with
+    separate upload/download graphs either: each panel keeps its own graph behind its row. The sides
+    are physical, in every language - the readout itself is never mirrored (arrow, number, unit run
+    left to right in Hebrew too), so "left" is the left."""
+    pos = getattr(config, "graph_position", constants.config.defaults.DEFAULT_GRAPH_POSITION)
+    if pos not in ("left", "right") or not config.graph_enabled:
+        return None
+    if layout_mode == "vertical" or split_active(config):
+        return None
+    return pos
+
+
+def side_graph_geometry(font_metrics: Any) -> Tuple[int, int]:
+    """(strip width, gap to the readout) of the side graph, in logical px - from the font's line height
+    (a stable metric), never from live values. The layout reserves exactly this (views/widget/layout)."""
+    r = constants.renderer
+    return max(1, round(font_metrics.height() * r.SIDE_GRAPH_WIDTH_LINES)), r.SIDE_GRAPH_GAP_PX
 
 
 def _split_geometry(renderer: WidgetRenderer, config: RenderConfig, metrics: WidgetMetrics,
@@ -605,7 +642,7 @@ def _draw_side_compact(painter: QPainter, renderer: WidgetRenderer, width: int, 
                                      identity_ssid=metrics.identity_ssid)
     elif mode in SPLIT_PHASES:
         renderer.draw_network_compact(painter, up_bytes, dw_bytes, width, height, config, fit,
-                                      only_upload=(mode == "network_upload"))
+                                      only_upload=(mode == "network_upload"), lone_row=True)
     else:
         renderer.draw_network_compact(painter, up_bytes, dw_bytes, width, height, config, fit)
 
@@ -693,9 +730,10 @@ def _draw_stacked(painter: QPainter, renderer: WidgetRenderer, width: int, heigh
 
 def _draw_side_by_side(painter: QPainter, renderer: WidgetRenderer, width: int, height: int,
                        config: RenderConfig, metrics: WidgetMetrics, layout: str,
-                       network_width: Optional[int]) -> None:
+                       network_width: Optional[int], segment_graph: bool = True) -> None:
     """Multi-segment side-by-side painting (network + cpu/gpu/combined laid out in a row, or stacked
-    on a side taskbar)."""
+    on a side taskbar). ``segment_graph`` False: the network graph is not drawn behind the network
+    segment (it sits beside the readout instead, #691)."""
     active_keys = _slot_keys(config)
     if not active_keys:
         active_keys = ["network"]
@@ -723,7 +761,7 @@ def _draw_side_by_side(painter: QPainter, renderer: WidgetRenderer, width: int, 
                                         identity_ssid=metrics.identity_ssid)
             split_width = 2 * panel_w - reserve + constants.renderer.GRAPH_SPLIT_GAP
         else:
-            if key == "network" and config.graph_enabled:
+            if key == "network" and config.graph_enabled and segment_graph:
                 painter.save()
                 painter.translate(current_x, 0)
                 renderer.draw_mini_graph(painter, net_w, height, config, list(metrics.net_history), layout)
@@ -744,10 +782,60 @@ def _draw_side_by_side(painter: QPainter, renderer: WidgetRenderer, width: int, 
 
 def _draw_foreground(painter: QPainter, renderer: WidgetRenderer, width: int, height: int,
                      config: RenderConfig, metrics: WidgetMetrics, mode: str, layout: str,
-                     network_width: Optional[int]) -> None:
-    """Text/stats foreground layer for the resolved single-metric or side-by-side mode."""
+                     network_width: Optional[int], draw_side_graph: bool = True) -> None:
+    """Text/stats foreground layer for the resolved single-metric or side-by-side mode - and, with the
+    graph beside the numbers (#691), that graph in its strip.
+
+    The readout is drawn in the widget minus the strip and its gap, then the strip is placed against
+    the readout's measured edge (its content bounds), so it stays next to the numbers even when they
+    do not fill their width (an Auto-Cycle phase narrower than the widest one). The strip joins the
+    content bounds, so the right-anchoring probe, the context menu and the Settings preview's width
+    all count it. ``draw_side_graph`` False (that probe): the strip is placed and counted, not drawn."""
+    side = side_graph_position(config, layout)
+    if side is None:
+        _draw_readout(painter, renderer, width, height, config, metrics, mode, layout, network_width)
+        return
+    strip, gap = side_graph_geometry(renderer.metrics)
+    x0 = strip + gap if side == "left" else 0
+    # Only the bounds union is swapped out around the readout (reset_content_bounds would also drop
+    # the frame's pause slots and connection rows).
+    outer = QRect(renderer._content_bounds)
+    renderer._content_bounds = QRect()
+    painter.save()
+    painter.translate(x0, 0)
+    try:
+        _draw_readout(painter, renderer, max(1, width - strip - gap), height, config, metrics, mode, layout,
+                      network_width, segment_graph=False)
+    finally:
+        painter.restore()
+    readout = QRect(renderer.get_content_bounds())
+    if readout.isNull() or readout.isEmpty():
+        gx = 0 if side == "left" else width - strip
+    else:
+        readout.translate(x0, 0)
+        gx = readout.left() - gap - strip if side == "left" else readout.right() + 1 + gap
+    gx = max(0, min(gx, width - strip))
+    if draw_side_graph:
+        renderer.side_graph_rect = painter.transform().mapRect(QRectF(gx, 0, strip, height))   # device coords
+        painter.save()
+        painter.translate(gx, 0)
+        try:
+            _draw_graph(painter, renderer, strip, height, config, metrics,
+                        "network_only" if mode == "side_by_side" else mode, layout)
+        finally:
+            painter.restore()
+    renderer._content_bounds = outer
+    for r in (readout, QRect(gx, 0, strip, height)):
+        renderer._extend_content_bounds(r)
+
+
+def _draw_readout(painter: QPainter, renderer: WidgetRenderer, width: int, height: int,
+                  config: RenderConfig, metrics: WidgetMetrics, mode: str, layout: str,
+                  network_width: Optional[int], segment_graph: bool = True) -> None:
+    """The text/stats of the resolved mode (``segment_graph``: see _draw_side_by_side)."""
     if mode == "side_by_side":
-        _draw_side_by_side(painter, renderer, width, height, config, metrics, layout, network_width)
+        _draw_side_by_side(painter, renderer, width, height, config, metrics, layout, network_width,
+                           segment_graph)
     elif mode == "network_only" and split_active(config):
         up_bytes, dw_bytes = metrics.net_bytes()
         panel_w, reserve = _split_geometry(renderer, config, metrics, network_width)
@@ -795,13 +883,23 @@ def render_widget(painter: QPainter, rect: QRect, renderer: WidgetRenderer, conf
     """
     kwargs = dict(layout_mode=layout_mode, cycle_mode=cycle_mode, network_width=network_width, font=font)
     renderer.pause_glyph_rects = []
+    renderer.side_graph_rect = None   # the side graph's strip this frame (#691; device coords)
     # The frame's held units (#633), set for this frame only, so nothing else drawn through the same
     # renderer inherits them.
     renderer.held_unit_tiers = metrics.unit_tiers
+    # The connection mark, likewise for this frame only (2.3 C10). It never changes a size: a pip takes
+    # the upload arrow's cell, or - rows with no arrow cell - a rail sits in the free left margin after
+    # the content; the paused cue wins both, and the values are drawn dimmed.
+    renderer.conn_mark = metrics.conn_mark
     try:
         _render_widget_frame(painter, rect, renderer, config, metrics, paused, kwargs)
+        if metrics.conn_mark and not paused:
+            rail = _conn_rail_rect(rect, renderer)
+            if rail is not None:
+                renderer._draw_conn_rail(painter, rail)
     finally:
         renderer.held_unit_tiers = None
+        renderer.conn_mark = None
 
 
 def _render_widget_frame(painter: QPainter, rect: QRect, renderer: WidgetRenderer, config: RenderConfig,
@@ -859,6 +957,33 @@ def _pause_glyph_rects(rect: QRect, renderer: WidgetRenderer,
     if free < w + 2 * r.PAUSE_GLYPH_MARGIN_PAD:
         return []          # no room beside the content: dimming alone carries the cue
     return [QRectF(rect.left() + (free - w) / 2.0, rect.top() + (rect.height() - h) / 2.0, w, h)]
+
+
+def _conn_rail_rect(rect: QRect, renderer: WidgetRenderer) -> Optional[QRectF]:
+    """The margin rail's rect (2.3 C10) when the frame's speed rows had no arrow cell for the pip ("Hide
+    arrows", a side bar too narrow for arrows): centred in the free margin left of those rows' number
+    area (``renderer._conn_rows``), CONN_RAIL_HEIGHT_RATIO of the rows' height, CONN_RAIL_WIDTH_RATIO of
+    it wide (at least CONN_RAIL_MIN_WIDTH_PX). None without such a row, or without room for the rail and
+    CONN_RAIL_PAD_PX either side - dimming alone carries the state then, like the pause glyph. Only the
+    margin, never the number area, so it never moves with the digit count."""
+    r = constants.renderer
+    rows = renderer._conn_rows
+    if rows.isNull():
+        return None
+    top, bottom = max(rect.top() + 1.0, rows.top()), min(rect.bottom() + 0.0, rows.bottom())
+    span = bottom - top
+    h = round(span * r.CONN_RAIL_HEIGHT_RATIO)
+    w = max(float(r.CONN_RAIL_MIN_WIDTH_PX), round(span * r.CONN_RAIL_WIDTH_RATIO))
+    # The margin starts after a graph strip on the left (#691), never on it.
+    left = float(rect.left())
+    strip = getattr(renderer, "side_graph_rect", None)
+    if strip is not None and not strip.isNull() and strip.right() <= rows.left():
+        left = max(left, strip.right())
+    free = rows.left() - left
+    if free < w + 2 * r.CONN_RAIL_PAD_PX or h < 3 * w:
+        return None
+    x = left + round((free - w) / 2.0)
+    return QRectF(x, round(top + (span - h) / 2.0), w, h)
 
 
 def _draw_pause_glyphs(painter: QPainter, rects: List[QRectF], color: QColor) -> None:
@@ -1077,7 +1202,7 @@ def _draw_content(painter: QPainter, rect: QRect, renderer: WidgetRenderer, conf
             _draw_side_compact(painter, renderer, width, height, config, metrics, mode, layout_mode, fit)
             return
 
-    if config.graph_enabled:
+    if config.graph_enabled and side_graph_position(config, layout_mode) is None:
         _draw_graph(painter, renderer, width, height, config, metrics, mode, layout_mode)
 
     if font is not None:
@@ -1103,7 +1228,8 @@ def _draw_content(painter: QPainter, rect: QRect, renderer: WidgetRenderer, conf
                 mp.setFont(font)
             renderer.reset_content_bounds()
             # Mode-generic probe: measures side_by_side OR the single resolved cycle phase.
-            _draw_foreground(mp, renderer, width, height, config, metrics, mode, layout_mode, network_width)
+            _draw_foreground(mp, renderer, width, height, config, metrics, mode, layout_mode, network_width,
+                             draw_side_graph=False)
             mp.end()
             bounds = renderer.get_content_bounds()
             # Anchor from the content's RIGHT EDGE, not its width: the network segment is right-aligned

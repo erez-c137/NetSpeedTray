@@ -169,7 +169,7 @@ def test_a_burst_above_the_axis_stays_inside_the_graph(q_app):
     assert over == at_top, (over, at_top)
 
 
-@pytest.mark.parametrize("style", ["detailed", "trend"])
+@pytest.mark.parametrize("style", ["detailed", "trend", "bars"])
 def test_a_lone_spike_on_the_auto_axis_stays_inside_the_graph(q_app, style):
     """#649: the Detailed style's auto axis skips a lone spike (above 3x the 95th percentile) so one
     burst doesn't flatten the graph - but the spike itself was then drawn uncapped, past the graph's

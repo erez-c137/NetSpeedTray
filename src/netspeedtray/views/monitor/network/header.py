@@ -121,12 +121,13 @@ class NetworkHeader(QWidget):
     period_changed = pyqtSignal(int)     #: re-emits the pills' PERIOD_MAP index
     interface_changed = pyqtSignal(str)  #: NIC name, or "all"
     check_connection_requested = pyqtSignal()   #: the "Check connection" action (2.2 D3)
+    connection_history_requested = pyqtSignal()   #: the "Connection history" button (2.3 C5)
 
     def __init__(self, i18n, initial_key: str = _DEFAULT_KEY, parent: Optional[QWidget] = None,
                  graph_host=None) -> None:
         super().__init__(parent)
         self._i18n = i18n
-        c = su.semantic_colors()
+        c = su.monitor_colors()
 
         # One calm, full-width band: the Download/Upload totals as the headline (left), and the two
         # controls - interface filter + the SAME timeline dropdown the Overview uses - given proper room
@@ -174,6 +175,12 @@ class NetworkHeader(QWidget):
         self._check_btn = make_check_button(i18n)
         self._check_btn.clicked.connect(self.check_connection_requested)
         controls.addWidget(self._check_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        # "Connection history" (2.3 C5) beside it - icon only, its name in the tooltip / accessible
+        # name, so the band's compact fit (_fit) stays about the one labeled action.
+        from netspeedtray.views.monitor.connection_check import make_history_button
+        self._history_btn = make_history_button(i18n)
+        self._history_btn.clicked.connect(self.connection_history_requested)
+        controls.addWidget(self._history_btn, 0, Qt.AlignmentFlag.AlignVCenter)
 
         # Per-NIC filter - scopes both the graph and these totals to one interface (or all). Built as a
         # QToolButton + menu styled IDENTICALLY to the TimelineSelector (a QComboBox loses its native
@@ -200,7 +207,7 @@ class NetworkHeader(QWidget):
             f"QMenu {{ background: {c['card_bg']}; color: {c['text_primary']};"
             f" border: 1px solid {c['card_stroke']}; border-radius: 6px; padding: 4px; }}"
             f" QMenu::item {{ padding: 5px 28px 5px 12px; border-radius: 4px; }}"
-            f" QMenu::item:selected {{ background: {c['accent']}; color: white; }}")
+            f" QMenu::item:selected {{ background: {c['accent']}; color: {c['accent_text']}; }}")
         self._iface_btn.setMenu(self._iface_menu)
         self.set_interfaces([])   # build the menu (just "All Interfaces") + label the button
         controls.addWidget(self._iface_btn, 0, Qt.AlignmentFlag.AlignVCenter)

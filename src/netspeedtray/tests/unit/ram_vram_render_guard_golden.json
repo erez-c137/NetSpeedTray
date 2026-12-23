@@ -13,7 +13,7 @@
 "cycle_all_labels|bottom32_small|network_only": [
 160,
 32,
-"b27fdefc9c3d3339"
+"497e6486cfb25015"
 ],
 "cycle_all_labels|bottom48_100|cpu_only": [
 158,
@@ -28,7 +28,7 @@
 "cycle_all_labels|bottom48_100|network_only": [
 158,
 48,
-"a4f5a2b744a27a39"
+"a72fa66582bfaf03"
 ],
 "cycle_all_labels|bottom48_125|cpu_only": [
 158,
@@ -43,7 +43,7 @@
 "cycle_all_labels|bottom48_125|network_only": [
 158,
 48,
-"a4f5a2b744a27a39"
+"a72fa66582bfaf03"
 ],
 "cycle_all_labels|bottom48_150|cpu_only": [
 158,
@@ -58,7 +58,7 @@
 "cycle_all_labels|bottom48_150|network_only": [
 158,
 48,
-"a4f5a2b744a27a39"
+"a72fa66582bfaf03"
 ],
 "cycle_all_labels|right32|cpu_only": [
 32,
@@ -73,7 +73,7 @@
 "cycle_all_labels|right32|network_only": [
 32,
 46,
-"7d6e59e47dd1b235"
+"5f68cc0b86309264"
 ],
 "cycle_all_labels|right48|cpu_only": [
 48,
@@ -88,7 +88,7 @@
 "cycle_all_labels|right48|network_only": [
 48,
 46,
-"c265165c7d1f4c55"
+"89105b6feb44a9fa"
 ],
 "cycle_cpu_ram|bottom32_small|cpu_only": [
 160,
@@ -98,7 +98,7 @@
 "cycle_cpu_ram|bottom32_small|network_only": [
 160,
 32,
-"b27fdefc9c3d3339"
+"497e6486cfb25015"
 ],
 "cycle_cpu_ram|bottom48_100|cpu_only": [
 158,
@@ -108,7 +108,7 @@
 "cycle_cpu_ram|bottom48_100|network_only": [
 158,
 48,
-"a4f5a2b744a27a39"
+"a72fa66582bfaf03"
 ],
 "cycle_cpu_ram|bottom48_125|cpu_only": [
 158,
@@ -118,7 +118,7 @@
 "cycle_cpu_ram|bottom48_125|network_only": [
 158,
 48,
-"a4f5a2b744a27a39"
+"a72fa66582bfaf03"
 ],
 "cycle_cpu_ram|bottom48_150|cpu_only": [
 158,
@@ -128,7 +128,7 @@
 "cycle_cpu_ram|bottom48_150|network_only": [
 158,
 48,
-"a4f5a2b744a27a39"
+"a72fa66582bfaf03"
 ],
 "cycle_cpu_ram|right32|cpu_only": [
 32,
@@ -138,7 +138,7 @@
 "cycle_cpu_ram|right32|network_only": [
 32,
 46,
-"7d6e59e47dd1b235"
+"5f68cc0b86309264"
 ],
 "cycle_cpu_ram|right48|cpu_only": [
 48,
@@ -148,367 +148,367 @@
 "cycle_cpu_ram|right48|network_only": [
 48,
 46,
-"c265165c7d1f4c55"
+"89105b6feb44a9fa"
 ],
 "default|bottom32_small|network_only": [
 162,
 32,
-"c477c7b5703a8f0e"
+"3afc55bd0e94f71d"
 ],
 "default|bottom48_100|network_only": [
 148,
 48,
-"d2f87cb003685dc5"
+"55980a7087c941ea"
 ],
 "default|bottom48_125|network_only": [
 148,
 48,
-"d2f87cb003685dc5"
+"55980a7087c941ea"
 ],
 "default|bottom48_150|network_only": [
 148,
 48,
-"d2f87cb003685dc5"
+"55980a7087c941ea"
 ],
 "default|right32|network_only": [
 32,
 46,
-"7d6e59e47dd1b235"
+"5f68cc0b86309264"
 ],
 "default|right48|network_only": [
 48,
 46,
-"c265165c7d1f4c55"
+"89105b6feb44a9fa"
 ],
 "graph|bottom32_small|network_only": [
 162,
 32,
-"c477c7b5703a8f0e"
+"3afc55bd0e94f71d"
 ],
 "graph|bottom48_100|network_only": [
 148,
 48,
-"d2f87cb003685dc5"
+"55980a7087c941ea"
 ],
 "graph|bottom48_125|network_only": [
 148,
 48,
-"d2f87cb003685dc5"
+"55980a7087c941ea"
 ],
 "graph|bottom48_150|network_only": [
 148,
 48,
-"d2f87cb003685dc5"
+"55980a7087c941ea"
 ],
 "graph|right32|network_only": [
 32,
 46,
-"7d6e59e47dd1b235"
+"5f68cc0b86309264"
 ],
 "graph|right48|network_only": [
 48,
 46,
-"c265165c7d1f4c55"
+"89105b6feb44a9fa"
 ],
 "hover_card_all|bottom32_small|network_only": [
 160,
 32,
-"7291e04492c60fbe"
+"a29cef730b70dc10"
 ],
 "hover_card_all|bottom48_100|network_only": [
 146,
 48,
-"fea4db44ee19451e"
+"e1fc802361832053"
 ],
 "hover_card_all|bottom48_125|network_only": [
 146,
 48,
-"fea4db44ee19451e"
+"e1fc802361832053"
 ],
 "hover_card_all|bottom48_150|network_only": [
 146,
 48,
-"fea4db44ee19451e"
+"e1fc802361832053"
 ],
 "hover_card_all|right32|network_only": [
 32,
 46,
-"7d6e59e47dd1b235"
+"5f68cc0b86309264"
 ],
 "hover_card_all|right48|network_only": [
 48,
 46,
-"c265165c7d1f4c55"
+"89105b6feb44a9fa"
 ],
 "sbs_all_graph|bottom32_small|network_only": [
 488,
 32,
-"a1f377f526466396"
+"59461c51ea0663a0"
 ],
 "sbs_all_graph|bottom48_100|network_only": [
 474,
 48,
-"888ef87cb9cf8e6c"
+"45c2ff17804d191d"
 ],
 "sbs_all_graph|bottom48_125|network_only": [
 474,
 48,
-"888ef87cb9cf8e6c"
+"45c2ff17804d191d"
 ],
 "sbs_all_graph|bottom48_150|network_only": [
 474,
 48,
-"888ef87cb9cf8e6c"
+"45c2ff17804d191d"
 ],
 "sbs_all_graph|right32|network_only": [
 32,
 46,
-"7d6e59e47dd1b235"
+"5f68cc0b86309264"
 ],
 "sbs_all_graph|right48|network_only": [
 48,
 46,
-"c265165c7d1f4c55"
+"89105b6feb44a9fa"
 ],
 "sbs_all_stacked|bottom32_small|network_only": [
 488,
 32,
-"a1f377f526466396"
+"59461c51ea0663a0"
 ],
 "sbs_all_stacked|bottom48_100|network_only": [
 474,
 48,
-"888ef87cb9cf8e6c"
+"45c2ff17804d191d"
 ],
 "sbs_all_stacked|bottom48_125|network_only": [
 474,
 48,
-"888ef87cb9cf8e6c"
+"45c2ff17804d191d"
 ],
 "sbs_all_stacked|bottom48_150|network_only": [
 474,
 48,
-"888ef87cb9cf8e6c"
+"45c2ff17804d191d"
 ],
 "sbs_all_stacked|right32|network_only": [
 32,
 46,
-"7d6e59e47dd1b235"
+"5f68cc0b86309264"
 ],
 "sbs_all_stacked|right48|network_only": [
 48,
 46,
-"c265165c7d1f4c55"
+"89105b6feb44a9fa"
 ],
 "sbs_all_temps_power_labels|bottom32_small|network_only": [
 598,
 32,
-"9a1ad4848dda6aa3"
+"a1916410f7db78e7"
 ],
 "sbs_all_temps_power_labels|bottom48_100|network_only": [
 584,
 48,
-"33b49813921e982d"
+"6d5acaf04cb2ac7b"
 ],
 "sbs_all_temps_power_labels|bottom48_125|network_only": [
 584,
 48,
-"33b49813921e982d"
+"6d5acaf04cb2ac7b"
 ],
 "sbs_all_temps_power_labels|bottom48_150|network_only": [
 584,
 48,
-"33b49813921e982d"
+"6d5acaf04cb2ac7b"
 ],
 "sbs_all_temps_power_labels|right32|network_only": [
 32,
 46,
-"7d6e59e47dd1b235"
+"5f68cc0b86309264"
 ],
 "sbs_all_temps_power_labels|right48|network_only": [
 48,
 46,
-"c265165c7d1f4c55"
+"89105b6feb44a9fa"
 ],
 "sbs_all|bottom32_small|network_only": [
 488,
 32,
-"a1f377f526466396"
+"59461c51ea0663a0"
 ],
 "sbs_all|bottom48_100|network_only": [
 474,
 48,
-"888ef87cb9cf8e6c"
+"45c2ff17804d191d"
 ],
 "sbs_all|bottom48_125|network_only": [
 474,
 48,
-"888ef87cb9cf8e6c"
+"45c2ff17804d191d"
 ],
 "sbs_all|bottom48_150|network_only": [
 474,
 48,
-"888ef87cb9cf8e6c"
+"45c2ff17804d191d"
 ],
 "sbs_all|right32|network_only": [
 32,
 46,
-"7d6e59e47dd1b235"
+"5f68cc0b86309264"
 ],
 "sbs_all|right48|network_only": [
 48,
 46,
-"c265165c7d1f4c55"
+"89105b6feb44a9fa"
 ],
 "sbs_cpu_ram_gpu|bottom32_small|network_only": [
 488,
 32,
-"c9def59406b1cced"
+"c26cc9c737664cd2"
 ],
 "sbs_cpu_ram_gpu|bottom48_100|network_only": [
 474,
 48,
-"abef420ace7f6028"
+"69148400ca3befee"
 ],
 "sbs_cpu_ram_gpu|bottom48_125|network_only": [
 474,
 48,
-"abef420ace7f6028"
+"69148400ca3befee"
 ],
 "sbs_cpu_ram_gpu|bottom48_150|network_only": [
 474,
 48,
-"abef420ace7f6028"
+"69148400ca3befee"
 ],
 "sbs_cpu_ram_gpu|right32|network_only": [
 32,
 46,
-"7d6e59e47dd1b235"
+"5f68cc0b86309264"
 ],
 "sbs_cpu_ram_gpu|right48|network_only": [
 48,
 46,
-"c265165c7d1f4c55"
+"89105b6feb44a9fa"
 ],
 "sbs_cpu_ram_text|bottom32_small|network_only": [
 366,
 32,
-"0426ffd44edf1afb"
+"7ba031d6cea78315"
 ],
 "sbs_cpu_ram_text|bottom48_100|network_only": [
 352,
 48,
-"c7e02173b19a72c8"
+"2ce083aff84bede7"
 ],
 "sbs_cpu_ram_text|bottom48_125|network_only": [
 352,
 48,
-"c7e02173b19a72c8"
+"2ce083aff84bede7"
 ],
 "sbs_cpu_ram_text|bottom48_150|network_only": [
 352,
 48,
-"c7e02173b19a72c8"
+"2ce083aff84bede7"
 ],
 "sbs_cpu_ram_text|right32|network_only": [
 32,
 46,
-"7d6e59e47dd1b235"
+"5f68cc0b86309264"
 ],
 "sbs_cpu_ram_text|right48|network_only": [
 48,
 46,
-"c265165c7d1f4c55"
+"89105b6feb44a9fa"
 ],
 "sbs_cpu_ram|bottom32_small|network_only": [
 332,
 32,
-"f33ab33df6775052"
+"fc4a675e90d50209"
 ],
 "sbs_cpu_ram|bottom48_100|network_only": [
 318,
 48,
-"1da1041da5411091"
+"ebb2f65ca389bfa2"
 ],
 "sbs_cpu_ram|bottom48_125|network_only": [
 318,
 48,
-"1da1041da5411091"
+"ebb2f65ca389bfa2"
 ],
 "sbs_cpu_ram|bottom48_150|network_only": [
 318,
 48,
-"1da1041da5411091"
+"ebb2f65ca389bfa2"
 ],
 "sbs_cpu_ram|right32|network_only": [
 32,
 46,
-"7d6e59e47dd1b235"
+"5f68cc0b86309264"
 ],
 "sbs_cpu_ram|right48|network_only": [
 48,
 46,
-"c265165c7d1f4c55"
+"89105b6feb44a9fa"
 ],
 "sbs_cpu|bottom32_small|network_only": [
 332,
 32,
-"c87c63236ccb042b"
+"a30bd9dfdb168cfd"
 ],
 "sbs_cpu|bottom48_100|network_only": [
 318,
 48,
-"e333e128ee9063cd"
+"fa3891a681440fbf"
 ],
 "sbs_cpu|bottom48_125|network_only": [
 318,
 48,
-"e333e128ee9063cd"
+"fa3891a681440fbf"
 ],
 "sbs_cpu|bottom48_150|network_only": [
 318,
 48,
-"e333e128ee9063cd"
+"fa3891a681440fbf"
 ],
 "sbs_cpu|right32|network_only": [
 32,
 46,
-"7d6e59e47dd1b235"
+"5f68cc0b86309264"
 ],
 "sbs_cpu|right48|network_only": [
 48,
 46,
-"c265165c7d1f4c55"
+"89105b6feb44a9fa"
 ],
 "sbs_gpu_vram|bottom32_small|network_only": [
 332,
 32,
-"c9e4d71aecaec1c1"
+"4e906bd69a5d144f"
 ],
 "sbs_gpu_vram|bottom48_100|network_only": [
 318,
 48,
-"d99d449ea3a07d0b"
+"351f068ee0a26b37"
 ],
 "sbs_gpu_vram|bottom48_125|network_only": [
 318,
 48,
-"d99d449ea3a07d0b"
+"351f068ee0a26b37"
 ],
 "sbs_gpu_vram|bottom48_150|network_only": [
 318,
 48,
-"d99d449ea3a07d0b"
+"351f068ee0a26b37"
 ],
 "sbs_gpu_vram|right32|network_only": [
 32,
 46,
-"7d6e59e47dd1b235"
+"5f68cc0b86309264"
 ],
 "sbs_gpu_vram|right48|network_only": [
 48,
 46,
-"c265165c7d1f4c55"
+"89105b6feb44a9fa"
 ]
 },
 "font": "49ec36588fb87112:108"

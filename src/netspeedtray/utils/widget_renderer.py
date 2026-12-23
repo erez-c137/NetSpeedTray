@@ -11,7 +11,7 @@ import functools
 import itertools
 import logging
 import math
-from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple, TYPE_CHECKING
+from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple, TYPE_CHECKING
 from dataclasses import dataclass, field
 
 from netspeedtray.core.widget_state import SpeedDataSnapshot, AggregatedSpeedData
@@ -19,7 +19,7 @@ from netspeedtray.utils.helpers import (has_dedicated_vram, format_speed, calcul
                                         memory_label_width, memory_below_label_width, effective_display_mode,
                                         format_temperature, hw_suffix_reference, temperature_unit, line_spacing_px)
 from PyQt6.QtGui import QPainter, QColor, QFont, QFontMetrics, QPen, QPainterPath, QFontDatabase
-from PyQt6.QtCore import Qt, QPointF, QRect, QRectF
+from PyQt6.QtCore import Qt, QPoint, QPointF, QRect, QRectF
 from netspeedtray import constants
 from netspeedtray.utils.timer_utils import graph_sample_seconds
 from netspeedtray.utils import hardware_vendors
@@ -568,6 +568,118 @@ def trend_scale_values(smoothed: List[float]) -> List[float]:
     return smoothed[:-h] + [sum(edge) / len(edge)]
 
 
+# --- Mini graph bars ("bars" and "detailed" = Trend + bars) -------------------------------------------
+
+def _snap_px(value: float) -> int:
+    """Round half up to a whole (device) pixel - not Python's round(), whose half-to-even would give a
+    4.5 px pitch 4 at 150 % but 5.5 px 6 at a hypothetical 183 %."""
+    return int(math.floor(value + 0.5))
+
+
+def bar_grid(dpr: float) -> Tuple[int, int]:
+    """(slot pitch, bar width) in whole DEVICE pixels at device pixel ratio ``dpr``: BAR_PITCH_PX /
+    BAR_WIDTH_PX scaled and snapped, the gap at least one device pixel, so every bar and every gap
+    starts on a pixel edge and stays sharp at 125 / 150 / 175 % instead of blurring across two pixels.
+    100 % -> (3, 2), 125 % -> (4, 3), 150 % -> (5, 3), 175 % -> (5, 3), 200 % -> (6, 4)."""
+    r = constants.renderer
+    if not isinstance(dpr, (int, float)) or not math.isfinite(dpr) or dpr <= 0:
+        dpr = 1.0
+    pitch = max(2, _snap_px(r.BAR_PITCH_PX * dpr))
+    gap = max(1, _snap_px((r.BAR_PITCH_PX - r.BAR_WIDTH_PX) * dpr))
+    return pitch, max(1, pitch - gap)
+
+
+def sample_epoch_seconds(history: List[Any], sample_seconds: float) -> List[float]:
+    """Each graph point's wall-clock time in seconds (its ``timestamp``), or - for points without one
+    (synthetic data) - evenly spaced ``sample_seconds`` apart, ending now."""
+    try:
+        return [d.timestamp.timestamp() for d in history]
+    except (AttributeError, TypeError, ValueError, OverflowError, OSError):
+        n = len(history)
+        return [(i - n + 1) * sample_seconds for i in range(n)]
+
+
+def bar_bucket_means(times: List[float], values: List[float], bucket_seconds: float,
+                     slots: int) -> List[Optional[float]]:
+    """The mean of ``values`` in each of the newest ``slots`` wall-clock buckets, oldest first.
+
+    A bucket is ``bucket_seconds`` long and starts on a whole multiple of it since the epoch, so a
+    sample's bucket never changes as newer samples arrive and the bars do not jitter as the graph
+    scrolls; the last bucket is the one holding the newest sample (it may still be filling). A mean,
+    not a max: the bar's area is the data moved in that time. None = no sample in that bucket (a gap,
+    or before the history starts). A NaN sample is skipped; an inf one makes its bucket inf (drawn to
+    the top edge, like the lines do). ``times`` ascend (graph history is append-only)."""
+    out: List[Optional[float]] = [None] * max(0, slots)
+    if not times or slots <= 0 or not (bucket_seconds > 0) or not math.isfinite(bucket_seconds):
+        return out
+    newest = math.floor(times[-1] / bucket_seconds)
+    sums = [0.0] * slots
+    counts = [0] * slots
+    infinite = [False] * slots
+    for t, v in zip(reversed(times), reversed(values)):
+        slot = slots - 1 - (newest - math.floor(t / bucket_seconds))
+        if slot < 0:
+            break
+        if slot >= slots:   # out of order (a clock step back): not in any drawn bucket
+            continue
+        v = float(v) if v is not None else math.nan
+        if math.isnan(v):
+            continue
+        if math.isinf(v):
+            infinite[slot] = v > 0 or infinite[slot]
+            counts[slot] += 1
+            continue
+        sums[slot] += max(0.0, v)
+        counts[slot] += 1
+    for k in range(slots):
+        if counts[k]:
+            out[k] = math.inf if infinite[k] else sums[k] / counts[k]
+    return out
+
+
+def _finite_bar_values(*series: Optional[List[Optional[float]]]) -> List[float]:
+    """The finite bucket means of ``series`` (what a bar auto-fit sizes to); [0.0] if there are none."""
+    vals = [v for s in series if s for v in s if v is not None and math.isfinite(v)]
+    return vals or [0.0]
+
+
+class _DeviceFrame(NamedTuple):
+    """Where a graph rect falls on the painter's device, in whole device pixels (right / bottom
+    exclusive), plus how to turn device pixels back into the coordinates bars are drawn in."""
+    dpr: float
+    left: int
+    top: int
+    right: int
+    bottom: int
+    reset: bool        # True: draw with an identity world transform (device px / dpr)
+
+    def rect(self, x0: int, y0: int, x1: int, y1: int) -> QRectF:
+        return QRectF(x0 / self.dpr, y0 / self.dpr, (x1 - x0) / self.dpr, (y1 - y0) / self.dpr)
+
+
+def _device_frame(painter: Any, graph_rect: QRect) -> _DeviceFrame:
+    """The graph rect in whole device pixels. With a translate-only world transform (every widget
+    path: the side strip and the split panels translate), bars are snapped on the DEVICE grid, so a
+    strip at an odd logical x on a 125 % display still gets sharp gaps. Anything else (a scaled
+    painter, a test double) draws in plain painter coordinates at a ratio of 1."""
+    l, t = graph_rect.left(), graph_rect.top()
+    r, b = graph_rect.right() + 1, graph_rect.bottom() + 1
+    try:
+        from PyQt6.QtGui import QTransform
+        dev = painter.device()
+        dpr = float(dev.devicePixelRatioF()) if dev is not None else 1.0
+        if not math.isfinite(dpr) or dpr <= 0:
+            dpr = 1.0
+        tf = painter.worldTransform()
+        if not isinstance(tf, QTransform) or tf.type().value > QTransform.TransformationType.TxTranslate.value:
+            raise TypeError("not a translation")
+        dx, dy = tf.dx(), tf.dy()
+        return _DeviceFrame(dpr, _snap_px((dx + l) * dpr), _snap_px((dy + t) * dpr),
+                            _snap_px((dx + r) * dpr), _snap_px((dy + b) * dpr), True)
+    except Exception:
+        return _DeviceFrame(1.0, l, t, r, b, False)
+
+
 class _SpeedColumns(NamedTuple):
     """Formatted speeds and the column geometry shared by every speed row (see _speed_columns)."""
     up_val: str
@@ -618,6 +730,9 @@ class RenderConfig:
     short_unit_labels: bool = constants.config.defaults.DEFAULT_SHORT_UNIT_LABELS
     line_spacing: int = constants.config.defaults.DEFAULT_LINE_SPACING
     max_samples: int = 1800 # Default 30 mins * 60s
+    # Seconds per graph point (graph_sample_seconds): with max_samples, the graph's timespan in seconds,
+    # which the bar styles spread over their slots (one bucket per slot).
+    graph_sample_seconds: float = 1.0
     # Fixed mini-graph y-axis. graph_scale_ceiling is the advertised plan speed in bytes/sec - the larger
     # of down/up, since both series share one axis - and 0 means no plan is set, which keeps the graph
     # automatic even with graph_fixed_scale on. graph_scale_headroom is a fraction (0.10 == 10%).
@@ -630,8 +745,12 @@ class RenderConfig:
     graph_split_directions: bool = constants.config.defaults.DEFAULT_GRAPH_SPLIT_DIRECTIONS
     graph_scale_ceiling_up: float = 0.0
     graph_scale_ceiling_down: float = 0.0
-    # "detailed" (every sample, filled) or "trend" (smoothed line) - see draw_mini_graph.
+    # "trend" (smoothed line), "bars" (mirrored per-bucket bars) or "detailed" (Trend + bars: bars under
+    # the trend lines) - see _draw_mini_graph.
     graph_style: str = constants.config.defaults.DEFAULT_GRAPH_STYLE
+    # "behind" the numbers, or a strip of its own "left" / "right" of them (#691) - where it applies,
+    # see widget_paint.side_graph_position.
+    graph_position: str = constants.config.defaults.DEFAULT_GRAPH_POSITION
     use_separate_arrow_font: bool = False
     arrow_font_family: str = constants.config.defaults.DEFAULT_FONT_FAMILY
     arrow_font_size: int = 9
@@ -669,6 +788,17 @@ class RenderConfig:
     # On an accent-coloured taskbar (5a): what the text sits on (#RRGGBB), so the hardware label colours
     # - picked per paint, not themed - get the same contrast floor as the themed pens. None elsewhere.
     pen_backdrop: Optional[str] = None
+    # High Contrast's GrayText (#RRGGBB): the values while a connection mark is up (2.3 C10). None
+    # outside High Contrast, or when unreadable (the values then keep the text colour).
+    hc_gray_text: Optional[str] = None
+    # The backdrop the text sits on is light (color_scheme.backdrop_is_light: the taskbar's Windows mode,
+    # or the widget's own background when mostly opaque). Picks the connection mark's light / dark
+    # colours (2.3 C10); None (a hand-built config) falls back to the text colour's lightness.
+    backdrop_light: Optional[bool] = None
+    # The speed units' colours (#692): a step dimmer than their numbers for the factory colours,
+    # the number's own colour otherwise (color_scheme.unit_colors). Empty = each unit in its number's
+    # colour (a hand-built config).
+    unit_colors: Dict[str, str] = field(default_factory=dict)
 
 
     @classmethod
@@ -703,6 +833,9 @@ class RenderConfig:
             graph_style = str(config.get('graph_style', constants.config.defaults.DEFAULT_GRAPH_STYLE))
             if graph_style not in constants.config.defaults.GRAPH_STYLE_CHOICES:
                 graph_style = constants.config.defaults.DEFAULT_GRAPH_STYLE
+            graph_position = str(config.get('graph_position', constants.config.defaults.DEFAULT_GRAPH_POSITION))
+            if graph_position not in constants.config.defaults.GRAPH_POSITION_CHOICES:
+                graph_position = constants.config.defaults.DEFAULT_GRAPH_POSITION
 
             # The one place the theme enters: the current Windows mode's colours (never the inert
             # pre-1.3 single-value keys a migrated file still carries for a rollback), adjusted for High
@@ -750,6 +883,7 @@ class RenderConfig:
                 short_unit_labels=bool(config.get('short_unit_labels', constants.config.defaults.DEFAULT_SHORT_UNIT_LABELS)),
                 line_spacing=line_spacing_px(config.get('line_spacing')),
                 max_samples=max_samples,
+                graph_sample_seconds=float(rate),
                 graph_fixed_scale=bool(config.get('graph_fixed_scale', constants.config.defaults.DEFAULT_GRAPH_FIXED_SCALE)),
                 graph_scale_ceiling=max(0.0, scale_ceiling),
                 graph_scale_headroom=max(0.0, float(headroom_pct or 0)) / 100.0,
@@ -758,6 +892,7 @@ class RenderConfig:
                 graph_scale_ceiling_up=plan_up,
                 graph_scale_ceiling_down=plan_down,
                 graph_style=graph_style,
+                graph_position=graph_position,
                 use_custom_arrow_colors=bool(config.get(
                     'use_custom_arrow_colors', constants.config.defaults.DEFAULT_USE_CUSTOM_ARROW_COLORS)),
                 arrow_up_color=colors['arrow_up_color'],
@@ -783,6 +918,9 @@ class RenderConfig:
                 temperature_unit=temperature_unit(config),
                 high_contrast=hc,
                 pen_backdrop=colors.backdrop,
+                hc_gray_text=color_scheme.appearance().hc_gray_text if hc else None,
+                backdrop_light=colors.light,
+                unit_colors=dict(colors.units or {}),
             )
         except Exception as e:
             logger.error("Failed to create RenderConfig: %s", e)
@@ -812,6 +950,18 @@ class WidgetRenderer:
                 # and its cell is recorded (device coords) in _pause_slots, for the pause glyph to fill.
                 self._pause_cue = False
                 self._pause_slots: List[QRectF] = []
+                # The connection-state mark of this frame (2.3 C10; renderer CONN_MARK_* or None), set
+                # by widget_paint.render_widget for one frame like held_unit_tiers. While set, the upload
+                # row's arrow cell holds the pip and every value is drawn dimmed. _mark_lone_row: the
+                # readout being drawn has ONE row (an Auto-Cycle phase), which then carries the pip
+                # whichever direction it is. _conn_rows: the union of the number areas of the rows drawn
+                # WITHOUT an arrow cell ("Hide arrows", a side bar too narrow for arrows; device coords) -
+                # where widget_paint puts the margin rail. conn_mark_rects: the pips and rails drawn
+                # (device coords; tests).
+                self.conn_mark: Optional[str] = None
+                self._mark_lone_row = False
+                self._conn_rows = QRectF()
+                self.conn_mark_rects: List[QRectF] = []
                 
                 # Bounding rect for coordinates. _last_text_rect is the LAST segment drawn (the
                 # side-by-side layout advances by it); _content_bounds is the UNION of all segments
@@ -879,6 +1029,42 @@ class WidgetRenderer:
             'arrow_up': QPen(QColor(self.config.arrow_up_color)),
             'arrow_down': QPen(QColor(self.config.arrow_down_color)),
         }
+        self._cached_pens.update(self._conn_pens(self.config))
+        # The speed units' pens (#692), one per text pen: 'unit_default', 'unit_high', ... Without a
+        # unit colour (a hand-built config) a unit is its number's pen.
+        for key, stem in (('default', 'default_color'), ('high', 'high_speed_color'),
+                          ('medium', 'medium_speed_color'), ('low', 'low_speed_color')):
+            hex_code = (self.config.unit_colors or {}).get(stem)
+            self._cached_pens['unit_' + key] = (QPen(QColor(hex_code)) if hex_code and QColor.isValidColorName(hex_code)
+                                                else self._cached_pens[key])
+        self._conn_glyph_ink: Dict[str, QRectF] = {}
+
+    @staticmethod
+    def _conn_pens(config: "RenderConfig") -> Dict[str, QPen]:
+        """The connection mark's pens and the dimmed value pen (2.3 C10). Light / dark is the backdrop's
+        (RenderConfig.backdrop_light - the real taskbar theme, not the text colour: a user's dark text on
+        a dark taskbar still gets the dark-taskbar mark). High Contrast: the mark in WindowText (the text
+        colour there), the values in GrayText - no opacity. On an accent bar a mark colour too faint
+        against it falls back to the text colour, like every other pen (color_scheme.legible_on)."""
+        r = constants.renderer
+        text = QColor(config.default_color)
+        if config.backdrop_light is not None:
+            dark_bar = not config.backdrop_light
+        else:
+            dark_bar = text.lightnessF() >= 0.5
+        pens: Dict[str, QPen] = {}
+        for shape, (on_dark, on_light) in r.CONN_MARK_COLORS.items():
+            hex_code = config.default_color if config.high_contrast else (on_dark if dark_bar else on_light)
+            if config.pen_backdrop and not config.high_contrast:
+                hex_code = color_scheme.legible_on(hex_code, config.pen_backdrop, config.default_color)
+            pens['conn_' + shape] = QPen(QColor(hex_code))
+        if config.high_contrast:
+            dim = QColor(config.hc_gray_text or config.default_color)
+        else:
+            dim = QColor(text)
+            dim.setAlphaF(text.alphaF() * r.CONN_DIM_ALPHA[0 if dark_bar else 1])
+        pens['conn_dim'] = QPen(dim)
+        return pens
 
 
     def draw_background(self, painter: QPainter, rect: QRect, config: RenderConfig) -> None:
@@ -1088,7 +1274,7 @@ class WidgetRenderer:
     def draw_network_compact(self, painter: QPainter, upload: float, download: float, width: int,
                              height: int, config: RenderConfig, fit: Any, *, y_offset: int = 0,
                              only_upload: Optional[bool] = None, unit_row: bool = True,
-                             unit_only: bool = False) -> None:
+                             unit_only: bool = False, lone_row: bool = False) -> None:
         """The side-taskbar compact readout (``widget_paint.side_bar_fit`` tiers T1-T5): arrow + a
         <= 3-digit number per row in ONE shared unit, the unit inline (T1, short label) or on a row of
         its own under the numbers (T2+), whole numbers from 10 up (T3+), no arrows (T4+). Centred in
@@ -1096,7 +1282,8 @@ class WidgetRenderer:
 
         only_upload: True/False draws just that direction's row (a split panel / cycle phase).
         unit_row: False leaves the unit row to the caller (split panels share one); unit_only draws
-        only the unit row.
+        only the unit row. lone_row: the row drawn is the widget's only speed row (an Auto-Cycle
+        phase), so it carries the connection mark whichever direction it is.
         """
         from netspeedtray.utils.widget_paint import TIER_INLINE_UNIT, TIER_WHOLE, TIER_NO_ARROWS, TIER_CLIP
         from netspeedtray.utils.helpers import format_speed_compact, compact_speed_reference_strings
@@ -1172,13 +1359,18 @@ class WidgetRenderer:
             number_x = arrow_x + arrow_w + arrow_gap
             unit_x = number_x + num_col + unit_gap
             top = y
-            for is_up, text, raw in rows:
-                self._draw_speed_line(painter, is_up, text, unit, raw, arrow_x, number_x, unit_x, y,
-                                      row_cfg, num_col)
-                y += line_h + gap
+            lone, self._mark_lone_row = self._mark_lone_row, bool(lone_row) or self._mark_lone_row
+            try:
+                for is_up, text, raw in rows:
+                    self._draw_speed_line(painter, is_up, text, unit, raw, arrow_x, number_x, unit_x, y,
+                                          row_cfg, num_col)
+                    y += line_h + gap
+            finally:
+                self._mark_lone_row = lone
             if show_unit_row:
                 painter.setFont(unit_font)
-                painter.setPen(self._cached_pens['default'])
+                # Dimmed with the values while a connection mark is up: the unit is part of the reading.
+                painter.setPen(self._cached_pens['conn_dim' if self.conn_mark else 'unit_default'])
                 draw_text(painter, max(margin, (width - unit_w) // 2), y, unit)
             painter.restore()
 
@@ -1191,11 +1383,14 @@ class WidgetRenderer:
     _MIN_UNIT_POINT_SIZE = 6.0
 
     def _unit_family(self, config: RenderConfig, short: bool) -> List[str]:
-        """The unit labels the compact readout can show (B/K/M/G; "always Mbps" never drops below mega)."""
+        """The unit labels the compact readout can show (K/M/G - automatic never drops below kilo, #693;
+        "always Mbps" never below mega)."""
         from netspeedtray.utils.helpers import get_unit_labels_for_type
         labels = get_unit_labels_for_type(self.i18n, config.unit_type, short)
         if config.speed_display_mode == "always_mbps":
             labels = labels[2:]
+        else:
+            labels = labels[constants.network.units.MIN_SPEED_UNIT_TIER:]
         return [u for u in labels if isinstance(u, str) and u]
 
     def _unit_family_fits(self, config: RenderConfig, short: bool, avail: int) -> bool:
@@ -1294,12 +1489,15 @@ class WidgetRenderer:
                             identity_solid: bool = False, identity_ssid: Optional[str] = None) -> None:
         """One direction's speed row, vertically centered - the foreground of an Auto-Cycle upload or
         download phase when the graphs are split (render_widget draws that phase's graph)."""
+        lone, self._mark_lone_row = self._mark_lone_row, True   # its one row carries any mark
         try:
             cols = self._speed_columns(upload, download, config)
             self._draw_speed_row(painter, is_upload, upload, download, cols, QRect(0, 0, width, height), config,
                                  identity_text, identity_color, identity_solid, identity_ssid)
         except Exception as e:
             self.logger.error("Failed to draw network speed: %s", e)
+        finally:
+            self._mark_lone_row = lone
 
     def _draw_speed_row(self, painter: QPainter, is_upload: bool, upload: float, download: float,
                         cols: "_SpeedColumns", rect: QRect, config: RenderConfig,
@@ -1415,53 +1613,160 @@ class WidgetRenderer:
         return 'default'
 
     def _draw_speed_line(self, painter: QPainter, is_upload: bool, val: str, unit: str, raw_bytes: float, arrow_x: int, number_x: int, unit_x: int, y: int, config: RenderConfig, number_area_width: int) -> None:
-        """Unified helper to draw a single speed line (Arrow + Value + Unit) with stable alignment."""
-        # Color coding - band by the canonical speed (see _speed_band), never the
-        # on-screen number, so banding is correct in every display unit.
-        if config.color_coding:
+        """Unified helper to draw a single speed line (Arrow + Value + Unit) with stable alignment.
+
+        While a connection mark is up (``self.conn_mark``, 2.3 C10) the row's text is drawn in the
+        dimmed pen, and the mark row (the upload row, or the only row) gets the pip in its arrow cell.
+        With "Hide arrows" there is no cell: the row's number area is recorded in ``_conn_rows`` and
+        widget_paint draws the margin rail left of it after the content (a pip in the number area's
+        slack came and went as the value's digit count changed). Nothing here moves: the cell, the
+        number area and the unit column are the same with or without it."""
+        dim = bool(self.conn_mark)
+        mark_row = dim and (is_upload or self._mark_lone_row)
+        unit_pen = None   # the number's pen, unless a dimmer unit twin applies (#692)
+        if dim:
+            text_pen = self._cached_pens['conn_dim']
+            if config.hide_arrows:
+                row = painter.transform().mapRect(
+                    QRectF(number_x, y - self.metrics.ascent(), max(1, number_area_width), self.metrics.height()))
+                self._conn_rows = row if self._conn_rows.isNull() else self._conn_rows.united(row)
+        elif config.color_coding:
+            # Color coding - band by the canonical speed (see _speed_band), never the
+            # on-screen number, so banding is correct in every display unit.
             band = self._speed_band(raw_bytes, config.high_speed_threshold, config.low_speed_threshold,
                                     config.medium_speed_threshold)
-            painter.setPen(self._cached_pens[band])
+            text_pen, unit_pen = self._cached_pens[band], self._cached_pens['unit_' + band]
         else:
-            painter.setPen(self._cached_pens['default'])
+            text_pen, unit_pen = self._cached_pens['default'], self._cached_pens['unit_default']
+        painter.setPen(text_pen)
 
-        # 1. Draw Arrow - or, while paused, leave its cell (through the arrow gap) for the pause glyph.
+        # 1. Draw Arrow - or, while paused, leave its cell (through the arrow gap) for the pause glyph
+        # (the pause cue wins the cell over a connection mark); or the connection mark in its place.
         if not config.hide_arrows and self._pause_cue:
             cell = QRectF(arrow_x, y - self.metrics.ascent(), max(0, number_x - arrow_x), self.metrics.height())
             self._pause_slots.append(painter.transform().mapRect(cell))
         elif not config.hide_arrows:
-            painter.setFont(self.arrow_font)
             if is_upload:
                 arrow = config.arrow_up_symbol or self.i18n.UPLOAD_ARROW
             else:
                 arrow = config.arrow_down_symbol or self.i18n.DOWNLOAD_ARROW
-            # Opt-in per-direction arrow color (#168). Off by default, so the arrow keeps sharing
-            # the band pen set above and the whole line stays one color signal.
-            if config.use_custom_arrow_colors:
-                painter.setPen(self._cached_pens['arrow_up' if is_upload else 'arrow_down'])
-            draw_text(painter, arrow_x, y, arrow)
-            if config.use_custom_arrow_colors:
-                # Restore the band pen BEFORE the number. Forgetting this makes the value silently
+            if mark_row:
+                self._draw_conn_mark(painter, self._conn_mark_cell_box(arrow, arrow_x, number_x, y))
+            else:
+                painter.setFont(self.arrow_font)
+                # Opt-in per-direction arrow color (#168). Off by default, so the arrow keeps sharing
+                # the band pen set above and the whole line stays one color signal.
+                if config.use_custom_arrow_colors and not dim:
+                    painter.setPen(self._cached_pens['arrow_up' if is_upload else 'arrow_down'])
+                draw_text(painter, arrow_x, y, arrow)
+                # Restore the text pen BEFORE the number. Forgetting this makes the value silently
                 # inherit the arrow color, which reads as a color-coding regression (cf. #153).
-                if config.color_coding:
-                    band = self._speed_band(raw_bytes, config.high_speed_threshold, config.low_speed_threshold,
-                                    config.medium_speed_threshold)
-                    painter.setPen(self._cached_pens[band])
-                else:
-                    painter.setPen(self._cached_pens['default'])
+                painter.setPen(text_pen)
 
         # 2. Draw Value (Right-aligned within fixed/expanded number area)
         painter.setFont(self.font)
         val_width = self.metrics.horizontalAdvance(val)
         aligned_number_x = number_x + (number_area_width - val_width)
         draw_text(painter, int(aligned_number_x), y, val)
-        
-        # 3. Draw Unit
+
+        # 3. Draw Unit - a step dimmer than the number (#692); same font, so its width is unchanged.
         if not config.hide_unit_suffix:
+            if unit_pen is not None:
+                painter.setPen(unit_pen)
             draw_text(painter, unit_x, y, unit)
+            painter.setPen(text_pen)
 
+    # --- Connection-state mark (2.3 C10) ------------------------------------------------------------
 
+    def _conn_mark_size(self) -> int:
+        """The pip's box side in logical px: about the arrow glyph's height (the arrow font's ascent x
+        CONN_MARK_HEIGHT_RATIO), at least CONN_MARK_MIN_PX, and odd - so its centre falls on a whole
+        pixel's centre."""
+        r = constants.renderer
+        s = max(r.CONN_MARK_MIN_PX, int(round(self.arrow_metrics.ascent() * r.CONN_MARK_HEIGHT_RATIO)))
+        return s if s % 2 else s - 1
 
+    def _arrow_ink(self, glyph: str) -> QRectF:
+        """The arrow glyph's ink box relative to its origin on the baseline (cached per glyph; the
+        cache resets with the fonts)."""
+        ink = self._conn_glyph_ink.get(glyph)
+        if ink is None:
+            ink = QRectF(self.arrow_metrics.tightBoundingRect(glyph))
+            if ink.isEmpty():
+                asc = self.arrow_metrics.ascent()
+                ink = QRectF(0, -asc * 0.7, self.arrow_metrics.horizontalAdvance(glyph), asc * 0.7)
+            self._conn_glyph_ink[glyph] = ink
+        return ink
+
+    def _conn_mark_cell_box(self, glyph: str, arrow_x: int, number_x: int, y: int) -> QRect:
+        """The mark's box in the arrow cell: centred where the arrow glyph's ink would be, never past
+        the cell (``arrow_x`` .. 1 px before ``number_x``) - so it can never touch the number."""
+        ink = self._arrow_ink(glyph)
+        room = max(1, number_x - arrow_x - 1)
+        s = self._conn_mark_size()
+        if s > room:
+            s = room if room % 2 else max(1, room - 1)
+        cx = arrow_x + ink.center().x()
+        cy = y + ink.center().y()
+        left = int(round(cx - s / 2.0))
+        left = max(arrow_x, min(left, number_x - 1 - s))
+        top = int(round(cy - s / 2.0))
+        return QRect(left, top, s, s)
+
+    def _draw_conn_mark(self, painter: QPainter, box: QRect) -> None:
+        """Draw this frame's pip, centred in ``box``: CONN_MARK_LOST - a solid disc (we measured it);
+        CONN_MARK_WINDOWS - a hollow ring (Windows' second-hand verdict). Round, so the same in a
+        right-to-left UI. Antialiased: a 6 px circle drawn aliased is a jagged plus sign."""
+        r = constants.renderer
+        shape = self.conn_mark
+        color = QColor(self._cached_pens.get('conn_' + str(shape), self._cached_pens['default']).color())
+        s = box.width()
+        # Odd, like the box: centred on a pixel's centre, its edge then falls on whole pixels - crisp.
+        d = max(r.CONN_PIP_MIN_PX, round(s * r.CONN_PIP_RATIO))
+        d = min(s, d if d % 2 else d - 1 if d - 1 >= r.CONN_PIP_MIN_PX else d + 1)
+        cx, cy = box.left() + s / 2.0, box.top() + s / 2.0
+        painter.save()
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            if shape == r.CONN_MARK_WINDOWS:
+                w = max(r.CONN_RING_STROKE_MIN_PX, d * r.CONN_RING_STROKE_RATIO)
+                pen = QPen(color)
+                pen.setWidthF(w)
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                rr = (d - w) / 2.0
+                painter.drawEllipse(QPointF(cx, cy), rr, rr)
+            else:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(color)
+                painter.drawEllipse(QPointF(cx, cy), d / 2.0, d / 2.0)
+        finally:
+            painter.restore()
+        self.conn_mark_rects.append(painter.transform().mapRect(QRectF(box)))
+
+    def _draw_conn_rail(self, painter: QPainter, box: QRectF) -> None:
+        """The pip's stand-in when the rows have no arrow cell ("Hide arrows", a side bar too narrow for
+        arrows): a vertical rail filling ``box`` in the free left margin (widget_paint._conn_rail_rect).
+        CONN_MARK_LOST - one solid bar (we measured it); CONN_MARK_WINDOWS - a tall "!" (a bar, a clear
+        gap one rail-width tall, a square dot: Windows' verdict). Same colours as the pip; High Contrast
+        draws it in WindowText."""
+        shape = self.conn_mark
+        color = QColor(self._cached_pens.get('conn_' + str(shape), self._cached_pens['default']).color())
+        w = box.width()
+        rad = w / 2.0
+        painter.save()
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(color)
+            if shape == constants.renderer.CONN_MARK_WINDOWS:
+                painter.drawRoundedRect(QRectF(box.left(), box.top(), w, box.height() - 2 * w), rad, rad)
+                painter.drawRoundedRect(QRectF(box.left(), box.bottom() - w, w, w), rad, rad)
+            else:
+                painter.drawRoundedRect(box, rad, rad)
+        finally:
+            painter.restore()
+        self.conn_mark_rects.append(painter.transform().mapRect(QRectF(box)))
 
     def _fmt_hw_percent(self, val: float) -> str:
         """CPU/GPU percent as plain text ("9%" / "100%"), or N/A when there is no measurement.
@@ -1710,8 +2015,9 @@ class WidgetRenderer:
         - custom: the two picked colours (an unparsable one falls back to the text colour), painted as
           picked even on an accent taskbar (#556): the accent shade Windows reports can be wrong (taskbar
           mods such as Windhawk repaint the bar), and the user sees the result and can pick again.
-        - brand (default branch): the vendor palette in hardware_vendors. The taskbar is judged light
-          or dark from the text colour - the widget background is usually transparent, and the text
+        - a brand palette (default branch: "brand_soft", "brand" = Vivid, "brand_muted",
+          "brand_pastel"): that vendor palette in hardware_vendors.LABEL_PALETTES. The taskbar is
+          judged light or dark from the text color - the widget background is usually transparent, and the text
           colour is the current taskbar's half of the themed pair (the user's choice for that taskbar,
           or its default), so it is the honest proxy and costs no registry read per paint.
         """
@@ -1728,8 +2034,8 @@ class WidgetRenderer:
         else:
             text_qc = QColor(text)
             light_taskbar = text_qc.isValid() and text_qc.lightnessF() < 0.5
-            pair = [hardware_vendors.widget_label_color("cpu", light_taskbar),
-                    hardware_vendors.widget_label_color("gpu", light_taskbar)]
+            pair = [hardware_vendors.widget_label_color("cpu", light_taskbar, palette=str(mode)),
+                    hardware_vendors.widget_label_color("gpu", light_taskbar, palette=str(mode))]
         backdrop = getattr(config, 'pen_backdrop', None)
         if backdrop:   # an accent-coloured taskbar (5a): same floor as the themed pens
             pair = [color_scheme.legible_on(QColor(c).name().upper(), backdrop, text) for c in pair]
@@ -1920,143 +2226,34 @@ class WidgetRenderer:
             if config.graph_style == "trend":
                 self._draw_trend_graph(painter, graph_rect, width, height, config, history,
                                        is_hardware, hardware_color, series)
-                return
-
-            # Cache key for the (expensive) polyline recompute below. The history is an
-            # append-only, time-ordered sliding window, so (first, last, length) uniquely
-            # identifies its contents - an O(1) key instead of hashing all ~N points every
-            # paint. (len >= MIN_GRAPH_POINTS here, so [0]/[-1] are safe.)
-            current_hash = hash((history[0], history[-1], len(history), is_hardware))
-            cache_key = (is_hardware, series, "detailed")
-            cached = self._graph_cache.get(cache_key)
-
-            if cached is None or cached[0] != (width, height) or cached[1] != current_hash:
-                if is_hardware:
-                    # Hardware is 0-100%
-                    max_y, ceiling = 100.0, None
-                else:
-                    max_y, ceiling = self._network_graph_scale(history, config, series)
-                # Capped at the top edge so the curve never runs off the top of the graph (#649): a fixed
-                # axis can be outrun (a burst above plan + headroom), and the auto-fit skips a lone spike
-                # (_network_graph_scale's outlier clip) so one burst doesn't flatten the graph.
-                y_cap = max_y
-                
-                num_points = len(history)
-                step_x = graph_rect.width() / (num_points - 1) if num_points > 1 else graph_rect.width()
-                right_edge = float(graph_rect.right())
-                base_y = float(graph_rect.bottom())
-                h = float(graph_rect.height())
-
-                raw_x = [right_edge - (num_points - 1 - i) * step_x for i in range(num_points)]
-                
-                def make_smooth_polyline(accessor):
-                    raw_y = [accessor(d) for d in history]
-                    cx, cy = calculate_monotone_cubic_interpolation(raw_x, raw_y, density=5)
-                    # max(0, NaN) is 0: a NaN sample draws on the baseline. An inf one is held at the top
-                    # edge (the uncapped auto-fit would put it at -inf).
-                    points = [QPointF(x, base_y - (min(max(0, y), y_cap if y != math.inf else max_y) / max_y) * h)
-                              for x, y in zip(cx, cy)]
-                    return points
-
-                # Dotted line at the plan speed - only with headroom above 0%: at 0% the plan speed IS the
-                # graph's top edge, so a line there would add nothing. Snapped to a pixel center so the
-                # antialiased 1px dots stay crisp instead of smearing across two rows.
-                if ceiling is not None and config.graph_show_ceiling and config.graph_scale_headroom > 0:
-                    ceiling_y = math.floor(base_y - (ceiling / max_y) * h) + 0.5
-                else:
-                    ceiling_y = None
-
-                if is_hardware:
-                    upload_points = make_smooth_polyline(lambda d: d.value)
-                    download_points = []
-                else:
-                    upload_points = (make_smooth_polyline(lambda d: d.upload)
-                                     if series in ("both", "upload") else [])
-                    download_points = (make_smooth_polyline(lambda d: d.download)
-                                       if series in ("both", "download") else [])
-
-                cached = ((width, height), current_hash, upload_points, download_points, ceiling_y)
-                self._graph_cache[cache_key] = cached
-
-            _size, _key, upload_points, download_points, ceiling_y = cached
-
-            painter.save()
-            painter.setOpacity(config.graph_opacity)
-
-            # Behind the data, in the text color (theme-aware, so it reads on light and dark taskbars).
-            if ceiling_y is not None:
-                ceiling_pen = QPen(QColor(config.default_color), 1)
-                ceiling_pen.setStyle(Qt.PenStyle.DotLine)
-                painter.setPen(ceiling_pen)
-                painter.drawLine(QPointF(float(graph_rect.left()), ceiling_y),
-                                 QPointF(float(graph_rect.right()), ceiling_y))
-
-            # Normal (SourceOver) fills since the legibility package (2a): the additive "glow" brightened
-            # the area behind white text (Detailed scored 3.2-4.0:1 under the digits), vanished over an
-            # opaque light background, and overlapping up/down fills read as a third colour.
-            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
-
-            from PyQt6.QtGui import QLinearGradient, QBrush, QPolygonF
-
-            def draw_area(points, color_hex):
-                if not points: return
-                poly_points = [QPointF(points[0].x(), float(graph_rect.bottom()))]
-                poly_points.extend(points)
-                poly_points.append(QPointF(points[-1].x(), float(graph_rect.bottom())))
-                
-                grad = QLinearGradient(0, graph_rect.top(), 0, graph_rect.bottom())
-                c = QColor(color_hex)
-                c.setAlpha(constants.renderer.DETAILED_FILL_ALPHA)
-                grad.setColorAt(0.0, c)
-                c.setAlpha(0)
-                grad.setColorAt(1.0, c)
-                
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QBrush(grad))
-                painter.drawPolygon(QPolygonF(poly_points))
-
-            if is_hardware:
-                draw_area(upload_points, hardware_color)
-            else:
-                draw_area(upload_points, config.graph_upload_color)
-                draw_area(download_points, config.graph_download_color)
-
-            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
-            stroke_width = 1.5
-
-            if is_hardware:
-                hw_pen = QPen(QColor(hardware_color), stroke_width)
-                hw_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-                painter.setPen(hw_pen)
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawPolyline(upload_points)
-            else:
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                if upload_points:
-                    upload_pen = QPen(QColor(config.graph_upload_color), stroke_width)
-                    upload_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-                    painter.setPen(upload_pen)
-                    painter.drawPolyline(upload_points)
-
-                if download_points:
-                    download_pen = QPen(QColor(config.graph_download_color), stroke_width)
-                    download_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-                    painter.setPen(download_pen)
-                    painter.drawPolyline(download_points)
-
-            painter.restore()
+            elif config.graph_style == "bars":
+                self._draw_bars_graph(painter, graph_rect, config, history, is_hardware, hardware_color, series)
+            else:   # "detailed" = Trend + bars
+                self._draw_trend_bars_graph(painter, graph_rect, width, height, config, history,
+                                            is_hardware, hardware_color, series)
         except Exception as e:
             self.logger.error("Failed to draw mini graph: %s", e)
 
     def _draw_trend_graph(self, painter: QPainter, graph_rect: QRect, width: int, height: int,
                           config: RenderConfig, history: List[Any], is_hardware: bool,
-                          hardware_color: str, series: str) -> None:
+                          hardware_color: str, series: str, scale_floor: float = 0.0,
+                          span_samples: Optional[int] = None,
+                          underlay: Optional[Callable[[float], None]] = None) -> None:
         """The "trend" mini graph style: each series smoothed (trend_smooth) and drawn as a clean line
-        (no fill unless TREND_FILL_ALPHA is raised), instead of every per-second sample. Same axis rules as Detailed - a fixed
-        scale is unchanged; the auto-fit is sized to the SMOOTHED data, so the trend fills the height
-        instead of leaving room for spikes it no longer draws. Points are cached like Detailed's."""
-        current_hash = hash((history[0], history[-1], len(history), is_hardware))
-        cache_key = (is_hardware, series, "trend")
+        (no fill unless TREND_FILL_ALPHA is raised), instead of every per-second sample. A fixed scale
+        is honored as is; the auto-fit is sized to the SMOOTHED data, so the trend fills the height
+        instead of leaving room for spikes it no longer draws. Points are cached per (style, series).
+
+        Trend + bars (_draw_trend_bars_graph) passes three extras; plain Trend passes none and draws
+        exactly as before. ``scale_floor``: the bars' auto-fit, so both share one axis (the higher).
+        ``span_samples``: the graph's full window in samples, so a history shorter than the window
+        (just started, or a long timespan the buffer can't fill) is drawn at the bars' time scale,
+        right-aligned, instead of stretched over the width. ``underlay(max_y)``: paints the bars on
+        the final axis before the lines go on top."""
+        combo = underlay is not None
+        current_hash = (hash((history[0], history[-1], len(history), is_hardware, scale_floor, span_samples))
+                        if combo else hash((history[0], history[-1], len(history), is_hardware)))
+        cache_key = (is_hardware, series, "trend+bars" if combo else "trend")
         cached = self._graph_cache.get(cache_key)
 
         if cached is None or cached[0] != (width, height) or cached[1] != current_hash:
@@ -2083,11 +2280,14 @@ class WidgetRenderer:
                 max_y, ceiling = self._network_graph_scale(history, config, series,
                                                            ups[2] if ups else [], downs[2] if downs else [],
                                                            outlier_clip=False)
+                if ceiling is None and scale_floor > max_y:
+                    max_y = scale_floor   # Trend + bars: one axis for the bars and the lines
             # Always inside the graph: the auto-fit reads the edge damped (trend_scale_values) and a
             # fixed axis can be outrun, so cap at the top edge either way - never draw off the rect.
             y_cap = max_y
 
-            step_x = graph_rect.width() / (num_points - 1) if num_points > 1 else graph_rect.width()
+            span = max(num_points, span_samples or 0)
+            step_x = graph_rect.width() / (span - 1) if span > 1 else graph_rect.width()
             right_edge = float(graph_rect.right())
             base_y = float(graph_rect.bottom())
             # QRect.bottom() is top + height - 1, so span height - 1: max_y lands ON the top row, not above it.
@@ -2112,11 +2312,15 @@ class WidgetRenderer:
             else:
                 ceiling_y = None
             cached = ((width, height), current_hash, polyline(ups), polyline(downs), ceiling_y)
+            if combo:
+                cached += (max_y,)
             self._graph_cache[cache_key] = cached
 
-        _size, _key, upload_points, download_points, ceiling_y = cached
+        upload_points, download_points, ceiling_y = cached[2], cached[3], cached[4]
         from PyQt6.QtGui import QLinearGradient, QBrush, QPolygonF
 
+        if combo:
+            underlay(cached[5])
         painter.save()
         painter.setOpacity(config.graph_opacity)
         if ceiling_y is not None:
@@ -2135,7 +2339,7 @@ class WidgetRenderer:
 
         fill_alpha = constants.renderer.TREND_FILL_ALPHA
         if fill_alpha > 0:
-            # A faint wash in plain SourceOver (not Detailed's additive Plus, which all but vanishes on
+            # A faint wash in plain SourceOver (not the old Detailed graph's additive Plus, which all but vanishes on
             # a light taskbar): it only says "area under the line"; the line carries the data.
             bottom = float(graph_rect.bottom())
             painter.setPen(Qt.PenStyle.NoPen)
@@ -2157,6 +2361,185 @@ class WidgetRenderer:
             painter.setPen(pen)
             painter.drawPolyline(pts)
         painter.restore()
+
+    # --- bar styles ---------------------------------------------------------------------------------
+
+    def _bar_means(self, config: RenderConfig, history: List[Any], is_hardware: bool, series: str,
+                   frame: _DeviceFrame, pitch: int
+                   ) -> Tuple[int, Optional[List[Optional[float]]], Optional[List[Optional[float]]]]:
+        """(slot count, upload means, download means) for the bar styles; hardware puts its values in
+        the first list. One slot per ``pitch`` device pixels; each slot's bucket lasts the graph's
+        timespan (max_samples x graph_sample_seconds) divided by the slots, so a bar's duration comes
+        from pixels and the timespan, never from how much history there is yet. Cached per (style,
+        series) like the line points: the bucket means only change when the history or the slots do."""
+        slots = max(0, (frame.right - frame.left) // max(1, pitch))
+        if slots <= 0:
+            return 0, None, None
+        sample_s = config.graph_sample_seconds if config.graph_sample_seconds > 0 else 1.0
+        window = max(1, config.max_samples or len(history)) * sample_s
+        bucket = window / slots
+        key = hash((history[0], history[-1], len(history), is_hardware, slots, bucket))
+        cache_key = (is_hardware, series, "bars")
+        cached = self._graph_cache.get(cache_key)
+        if cached is None or cached[0] != key:
+            times = sample_epoch_seconds(history, sample_s)
+            if is_hardware:
+                ups, downs = bar_bucket_means(times, [d.value for d in history], bucket, slots), None
+            else:
+                ups = (bar_bucket_means(times, [d.upload for d in history], bucket, slots)
+                       if series in ("both", "upload") else None)
+                downs = (bar_bucket_means(times, [d.download for d in history], bucket, slots)
+                         if series in ("both", "download") else None)
+            cached = (key, slots, ups, downs)
+            self._graph_cache[cache_key] = cached
+        return cached[1], cached[2], cached[3]
+
+    def _bar_scale(self, history: List[Any], config: RenderConfig, series: str,
+                   ups: Optional[List[Optional[float]]], downs: Optional[List[Optional[float]]]
+                   ) -> Tuple[float, Optional[float]]:
+        """_network_graph_scale sized to the bucket MEANS (what the bars draw). No outlier clip: a mean
+        has already absorbed a lone 1 s spike, so a tall bar is a real one."""
+        return self._network_graph_scale(history, config, series,
+                                         _finite_bar_values(ups) if ups is not None else None,
+                                         _finite_bar_values(downs) if downs is not None else None,
+                                         outlier_clip=False)
+
+    @staticmethod
+    def _paint_bars(painter: QPainter, frame: _DeviceFrame, pitch: int, bar_w: int,
+                    means: List[Optional[float]], scale: float, color_hex: str,
+                    base: int, extent: int, upward: bool = True) -> None:
+        """One bar per bucket, the newest flush with the graph's right edge, growing ``extent`` device
+        pixels at most from the ``base`` row (up, or down for the mirrored style's lower half). Widths,
+        gaps and heights are whole device pixels; the color is the series' at BAR_ALPHA."""
+        if extent <= 0 or not (scale > 0):
+            return
+        color = QColor(color_hex)
+        color.setAlpha(constants.renderer.BAR_ALPHA)
+        # The rects lie on device pixel edges already; antialiasing would only turn the float error of
+        # x / dpr into a 1-level sliver along an edge.
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        slots = len(means)
+        for k, v in enumerate(means):
+            if v is None or not (v > 0):
+                continue
+            frac = 1.0 if math.isinf(v) else min(1.0, v / scale)
+            h = _snap_px(frac * extent)
+            if h <= 0:
+                continue
+            x1 = frame.right - (slots - 1 - k) * pitch
+            y0, y1 = (base - h, base) if upward else (base, base + h)
+            painter.fillRect(frame.rect(x1 - bar_w, y0, x1, y1), color)
+
+    @staticmethod
+    def _paint_bar_ceiling(painter: QPainter, frame: _DeviceFrame, config: RenderConfig,
+                           scale: float, ceiling: Optional[float], base: int, extent: int, upward: bool) -> None:
+        """The dotted plan-speed line of a fixed scale (only with headroom above 0%, as the lines do),
+        on a device pixel row so the 1 px dots stay crisp."""
+        if ceiling is None or not config.graph_show_ceiling or config.graph_scale_headroom <= 0 or extent <= 0:
+            return
+        off = min(extent - 1, _snap_px(ceiling / scale * extent))
+        row = base - off - 1 if upward else base + off
+        pen = QPen(QColor(config.default_color), 0)   # cosmetic: one device pixel
+        pen.setStyle(Qt.PenStyle.DotLine)
+        painter.setPen(pen)
+        y = (row + 0.5) / frame.dpr
+        painter.drawLine(QPointF(frame.left / frame.dpr, y), QPointF(frame.right / frame.dpr, y))
+        painter.setPen(Qt.PenStyle.NoPen)
+
+    def _draw_bars_graph(self, painter: QPainter, graph_rect: QRect, config: RenderConfig,
+                         history: List[Any], is_hardware: bool, hardware_color: str, series: str) -> None:
+        """The "bars" style: per-bucket bars, no line. The combined network graph is MIRRORED around a
+        thin center line - the readout's top row's direction (upload, or download with swap on) grows
+        up from it, the other down - so each half sits behind its own row, each on its own scale, and a
+        small upload stays visible next to a big download. Separate upload/download graphs do not apply
+        to this style (it is split already; widget_paint.split_active). A single series - a hardware
+        graph, or one direction - is plain bars up from the baseline."""
+        from PyQt6.QtGui import QTransform
+        frame = _device_frame(painter, graph_rect)
+        pitch, bar_w = bar_grid(frame.dpr)
+        slots, ups, downs = self._bar_means(config, history, is_hardware, series, frame, pitch)
+        if slots <= 0:
+            return
+        r = constants.renderer
+        painter.save()
+        try:
+            if frame.reset:
+                painter.setWorldTransform(QTransform())
+            painter.setOpacity(config.graph_opacity)
+            painter.setPen(Qt.PenStyle.NoPen)
+            height = frame.bottom - frame.top
+            if is_hardware or series != "both":
+                if is_hardware:
+                    vals, color, (scale, ceiling) = ups, hardware_color, (100.0, None)
+                elif series == "upload":
+                    vals, color = ups, config.graph_upload_color
+                    scale, ceiling = self._bar_scale(history, config, series, ups, None)
+                else:
+                    vals, color = downs, config.graph_download_color
+                    scale, ceiling = self._bar_scale(history, config, series, None, downs)
+                self._paint_bar_ceiling(painter, frame, config, scale, ceiling, frame.bottom, height, True)
+                self._paint_bars(painter, frame, pitch, bar_w, vals or [], scale, color,
+                                 frame.bottom, height, upward=True)
+                return
+            line_w = max(1, _snap_px(r.BAR_CENTER_LINE_PX * frame.dpr))
+            c0 = frame.top + max(0, height - line_w) // 2
+            c1 = c0 + line_w
+            top_is_upload = not config.swap_upload_download
+            halves = ((top_is_upload, c0, c0 - frame.top, True), (not top_is_upload, c1, frame.bottom - c1, False))
+            for is_up, base, extent, upward in halves:
+                half = "upload" if is_up else "download"
+                scale, ceiling = (self._bar_scale(history, config, half, ups, None) if is_up
+                                  else self._bar_scale(history, config, half, None, downs))
+                self._paint_bar_ceiling(painter, frame, config, scale, ceiling, base, extent, upward)
+                self._paint_bars(painter, frame, pitch, bar_w, (ups if is_up else downs) or [], scale,
+                                 config.graph_upload_color if is_up else config.graph_download_color,
+                                 base, extent, upward)
+            axis = QColor(config.default_color)
+            axis.setAlphaF(axis.alphaF() * r.BAR_CENTER_LINE_ALPHA)
+            painter.fillRect(frame.rect(frame.left, c0, frame.right, c1), axis)
+        finally:
+            painter.restore()
+
+    def _draw_trend_bars_graph(self, painter: QPainter, graph_rect: QRect, width: int, height: int,
+                               config: RenderConfig, history: List[Any], is_hardware: bool,
+                               hardware_color: str, series: str) -> None:
+        """The "detailed" style, shown as "Trend + bars": the per-bucket bars of each series overlaid
+        from the baseline (upload over download), with the Trend lines (_draw_trend_graph) on top, all
+        on ONE axis - the higher of the bars' and the smoothed lines' auto-fit, or the fixed scale. The
+        lines use the bars' time scale (span_samples), so a peak and its bar line up."""
+        from PyQt6.QtGui import QTransform
+        frame = _device_frame(painter, graph_rect)
+        pitch, bar_w = bar_grid(frame.dpr)
+        slots, ups, downs = self._bar_means(config, history, is_hardware, series, frame, pitch)
+        if is_hardware or slots <= 0:
+            floor = 0.0
+        else:
+            floor = self._bar_scale(history, config, series, ups, downs)[0]
+
+        def underlay(max_y: float) -> None:
+            if slots <= 0:
+                return
+            painter.save()
+            try:
+                if frame.reset:
+                    painter.setWorldTransform(QTransform())
+                painter.setOpacity(config.graph_opacity)
+                painter.setPen(Qt.PenStyle.NoPen)
+                extent = frame.bottom - frame.top
+                if is_hardware:
+                    layers = [(ups, hardware_color)]
+                else:
+                    layers = [(downs, config.graph_download_color), (ups, config.graph_upload_color)]
+                for vals, color in layers:
+                    if vals is not None:
+                        self._paint_bars(painter, frame, pitch, bar_w, vals, max_y, color,
+                                         frame.bottom, extent, upward=True)
+            finally:
+                painter.restore()
+
+        self._draw_trend_graph(painter, graph_rect, width, height, config, history, is_hardware,
+                               hardware_color, series, scale_floor=floor,
+                               span_samples=config.max_samples or None, underlay=underlay)
 
     @staticmethod
     def _network_graph_scale(history: List[Any], config: RenderConfig,
@@ -2231,6 +2614,8 @@ class WidgetRenderer:
         """Clear the per-paint content union; render_widget calls this before drawing the segments."""
         self._content_bounds = QRect()
         self._pause_slots = []
+        self.conn_mark_rects = []
+        self._conn_rows = QRectF()
 
     def _extend_content_bounds(self, rect: QRect) -> None:
         """Grow _content_bounds to include ``rect`` (each drawn segment)."""

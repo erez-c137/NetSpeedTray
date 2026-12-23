@@ -56,7 +56,7 @@ class HardwareTab(QWidget):
         # tabs' controls - the visible inconsistency the owner flagged.
         self._period_key = constants.data.history_period.PERIOD_MAP.get(
             int(config.get("history_period_slider_value", 2)), "TIMELINE_24_HOURS")
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         band = QWidget()
         band.setFixedHeight(constants.layout.MONITOR_HEADER_BAND_HEIGHT)
         top = QHBoxLayout(band)

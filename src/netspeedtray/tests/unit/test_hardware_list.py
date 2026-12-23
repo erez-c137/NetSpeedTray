@@ -181,6 +181,25 @@ def test_list_inplace_update_and_prune(q_app):
     assert lst._list_layout.count() == 2   # 1 row + 1 stretch
 
 
+def test_list_keeps_layout_and_styles_while_readings_update(qt_owned, mocker):
+    lst = qt_owned(HardwareBarList(I18nStrings("en_US")))
+    lst.set_payload(_hpayload([_hrow("a", 5), _hrow("b", 3)]))
+    layout = lst._list_layout
+    item_a, item_b = layout.itemAt(0), layout.itemAt(1)
+    row_a = lst._rows["a"]
+    name_style = mocker.spy(row_a._name, "setStyleSheet")
+
+    lst.set_payload(_hpayload([_hrow("a", 7), _hrow("b", 3)]))
+    assert layout.itemAt(0) is item_a and layout.itemAt(1) is item_b
+    name_style.assert_not_called()
+    assert row_a._cpu.text() == "7%" and "CPU 7%" in row_a.accessibleName()
+
+    lst.set_payload(_hpayload([_hrow("b", 3), _hrow("a", 0)]))
+    assert layout.itemAt(0).widget() is lst._rows["b"]
+    assert layout.itemAt(1).widget() is row_a
+    name_style.assert_called_once()
+
+
 def test_list_empty_and_rdp(q_app):
     lst = HardwareBarList(I18nStrings("en_US"))
     lst.set_payload(_hpayload([]))

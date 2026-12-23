@@ -500,8 +500,17 @@ class WidgetLayoutManager:
                         if alone:
                             calculated_width = max(calculated_width, memory_only_row_width(
                                 self.metrics, self.metrics.horizontalAdvance(inline_mem_ref), word) + 2 * margin)
-                
-                
+
+
+                # The mini graph beside the numbers (#691): a strip of its own plus a gap, whatever the
+                # mode - the paint path draws the readout in the rest. Sized from the font's line height
+                # (stable), never from live values. Not on a side taskbar and not with separate
+                # upload/download graphs (widget_paint.side_graph_position: the graph stays behind there).
+                from netspeedtray.utils.widget_paint import side_graph_geometry, side_graph_position
+                if side_graph_position(self._render_config(), "horizontal") is not None:
+                    strip, strip_gap = side_graph_geometry(self.metrics)
+                    calculated_width += strip + strip_gap
+
                 if float_screen is not None:
                     # No taskbar to match on a taskbar-less display: font-derived height in LOGICAL px, so
                     # Qt scales it correctly on that screen regardless of the primary monitor's DPI (#188).
@@ -622,8 +631,8 @@ class WidgetLayoutManager:
     def _split_graphs(self) -> bool:
         """Separate upload/download graphs are on (they need the mini graph itself on) - same rule as
         widget_paint.split_active, read from the widget's config dict."""
-        cfg = self.widget.config
-        return bool(cfg.get("graph_enabled", False) and cfg.get("graph_split_directions", False))
+        from netspeedtray.utils.widget_paint import split_requested
+        return split_requested(self.widget.config)
 
     def _horizontal_dock_height(self, edge: "constants.TaskbarEdge", taskbar_info: Any, dpi_scale: float) -> float:
         """Visible taskbar height (logical px) to size a horizontal-taskbar widget to.

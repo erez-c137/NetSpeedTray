@@ -113,7 +113,8 @@ class WidgetPage(QWidget):
         layout.addWidget(SettingCard(self.i18n.FREE_MOVE_LABEL, control=self.free_move))
 
         # Lock position (#616): the same switch as the right-click menu's checkable item. Right under
-        # Free Move - the other "how dragging behaves" control. Docking still follows the taskbar.
+        # Free Move - the other "how dragging behaves" control. Docked, it also keeps the widget where it
+        # is when the tray grows or shrinks (2.3, #647 - PositionManager._apply_locked_position).
         self.position_locked = Win11Toggle(label_text="")
         self.position_locked.toggled.connect(self.on_change)
         layout.addWidget(SettingCard(

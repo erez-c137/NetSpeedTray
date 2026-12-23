@@ -432,7 +432,8 @@ def test_monitor_closes_winrt_before_com_cleanup(monkeypatch):
     monkeypatch.setattr(monitor_thread, "is_rdp_session", lambda: False)
     monkeypatch.setattr(monitor_thread.psutil, "cpu_percent", Mock())
     thread._network_identity_monitor = SimpleNamespace(close=lambda: order.append("winrt"))
+    thread._conn_watcher = SimpleNamespace(close=lambda: order.append("winrt-verdict"))   # 2.3
     for name in ("_cleanup_gpu_query", "_cleanup_thermal_query", "_cleanup_power_query", "_cleanup_ohm_wmi"):
         setattr(thread, name, Mock())
     thread.run()
-    assert order == ["winrt", "com"]
+    assert order == ["winrt", "winrt-verdict", "com"]

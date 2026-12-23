@@ -72,7 +72,7 @@ class MonitorWindow(QWidget):
             default_h = min(default_h, max(420, avail.height() - 60))
         self.resize(default_w, default_h)
         self.setObjectName("monitorWindow")
-        c = su.semantic_colors()
+        c = su.monitor_colors()
         # Palette too, not only QSS: the first native frame is filled from the palette before any
         # stylesheet paint, so a light system palette flashed a white window on open.
         pal = self.palette()

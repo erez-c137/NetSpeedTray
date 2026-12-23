@@ -296,8 +296,26 @@ class InputHandler(QObject):
             action = self.widget.config.get(
                 "double_click_action", constants.config.defaults.DEFAULT_DOUBLE_CLICK_ACTION)
             self.logger.debug("Double-click detected. Running action: %s", action)
-            self._execute_click_action(action)
+            if action == constants.config.defaults.CLICK_ACTION_OPEN_MONITOR and self._history_instead():
+                # 2.3 C5: the widget shows a connection mark - its history opens (over the Monitor).
+                try:
+                    self.widget.open_connection_history(self.widget._problem_outage_id())
+                except Exception as e:
+                    self.logger.error("Connection history not opened: %s", e, exc_info=True)
+            else:
+                self._execute_click_action(action)
             event.accept()
+
+    def _history_instead(self) -> bool:
+        """While the widget paints a connection mark (the one-time hover line teaches this), the
+        default double-click opens the connection history rather than the Monitor's Overview - the
+        Monitor still opens beneath it. Another configured action is never overridden."""
+        try:
+            mark = getattr(self.widget, "_conn_mark", None)
+            return bool(callable(mark) and mark() and hasattr(self.widget, "open_connection_history")
+                        and hasattr(self.widget, "_problem_outage_id"))
+        except Exception:
+            return False
 
     def _execute_click_action(self, action: str) -> None:
         """
@@ -352,6 +370,14 @@ class InputHandler(QObject):
                 tb_info = get_taskbar_info(preferred_screen_name=config.get("preferred_monitor"))
                 edge = tb_info.get_edge_position()
                 dpi_scale = tb_info.dpi_scale if tb_info.dpi_scale > 0 else 1.0
+                # The placement's scale (#695): the offset must be measured as calculate_position
+                # will apply it, or the widget jumps on drop when Qt's ratio is out of step.
+                try:
+                    placed = self.position_manager.placement_scale(tb_info)
+                    if isinstance(placed, (int, float)) and not isinstance(placed, bool) and placed > 0:
+                        dpi_scale = float(placed)
+                except Exception:
+                    pass
                 
                 if edge in (constants.taskbar.edge.BOTTOM, constants.taskbar.edge.TOP):
                     # Horizontal Taskbar: Variable is X offset from RIGHT side

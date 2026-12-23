@@ -499,7 +499,7 @@ def test_a_nan_does_not_scramble_the_outlier_clip():
     assert max_y == pytest.approx(8e6 * R.GRAPH_Y_AXIS_PADDING_FACTOR)   # sized to the burst, not clipped
 
 
-@pytest.mark.parametrize("style", ["detailed", "trend"])
+@pytest.mark.parametrize("style", ["detailed", "trend", "bars"])
 @pytest.mark.parametrize("n", [12, 300])                 # sparse (the spline) and dense
 @pytest.mark.parametrize("where", [0, 1, 5, -2, -1])    # the oldest sample, inside, "now"
 @pytest.mark.parametrize("bad", [math.nan, math.inf])
@@ -518,7 +518,13 @@ def test_a_nan_or_inf_sample_still_draws_the_graph(q_app, caplog, style, n, wher
         r.draw_mini_graph(p, 120, 40, r.config, hist)
     p.end()
     assert not [rec for rec in caplog.records if rec.levelname == "ERROR"]
-    _size, _key, up, down, _ceiling = r._graph_cache[(False, "both", style)]
+    if style == "bars":   # bucket means: a NaN sample is skipped, an inf one makes its bucket inf
+        _key, slots, up_means, down_means = r._graph_cache[(False, "both", "bars")]
+        assert any(v is not None for v in up_means) and any(v is not None for v in down_means)
+        assert all(v is None or not math.isnan(v) for v in up_means + down_means)
+        return
+    entry = r._graph_cache[(False, "both", "trend+bars" if style == "detailed" else "trend")]
+    up, down = entry[2], entry[3]
     assert up and down
     for pt in up + down:
         assert math.isfinite(pt.x()) and math.isfinite(pt.y())
@@ -600,7 +606,7 @@ from netspeedtray.utils.widget_renderer import WidgetRenderer
 import netspeedtray.views.widget.main  # the widget module itself
 rng = random.Random(1)
 T0 = datetime(2026, 1, 1)
-for style in ("trend", "detailed"):
+for style in ("trend", "detailed", "bars"):
     for n in (5, 40, 180, 1200, 5000):          # sparse (spline), every sample, exact and binned lattice
         hist = [AggregatedSpeedData(upload=rng.uniform(0, 1e6), download=rng.uniform(0, 1e7),
                                     timestamp=T0 + timedelta(seconds=i)) for i in range(n)]

@@ -96,6 +96,15 @@ class DayVolume:
 
 
 @dataclass(frozen=True)
+class HourVolume:
+    """Recorded bytes in one elapsed-hour bucket of a local day."""
+    start_ts: int
+    up_bytes: float
+    down_bytes: float
+    reconstructed: bool
+
+
+@dataclass(frozen=True)
 class Coverage:
     """Whether the app was running over [start_ts, end_ts], from ``app_sessions`` (v8) - a recorded
     fact, never inferred from traffic and never backfilled. The three parts sum to the window:
@@ -131,22 +140,24 @@ def subtract_spans(spans, holes) -> Tuple[Tuple[float, float], ...]:
     """``spans`` (sorted, disjoint (start, end) pairs) minus every ``holes`` interval."""
     out: List[Tuple[float, float]] = []
     cuts = sorted((float(a), float(b)) for a, b in holes if float(b) > float(a))
+    cut = 0
     for s, e in spans:
-        parts = [(float(s), float(e))]
-        for a, b in cuts:
-            nxt = []
-            for ps, pe in parts:
-                if b <= ps or a >= pe:
-                    nxt.append((ps, pe))
-                    continue
-                if a > ps:
-                    nxt.append((ps, a))
-                if b < pe:
-                    nxt.append((b, pe))
-            parts = nxt
-            if not parts:
+        start, end = float(s), float(e)
+        while cut < len(cuts) and cuts[cut][1] <= start:
+            cut += 1
+        while cut < len(cuts):
+            a, b = cuts[cut]
+            if a >= end:
                 break
-        out.extend(parts)
+            if a > start:
+                out.append((start, a))
+            start = max(start, b)
+            if start >= end:
+                # This cut can still cover the start of the next session.
+                break
+            cut += 1
+        if start < end:
+            out.append((start, end))
     return tuple(out)
 
 
@@ -267,6 +278,12 @@ class HistoryReader(ABC):
         window. None when this backend cannot answer (v7: the table waits for the upgrade)."""
         return None
 
+    def hourly_volume(self, day: date, scope: Optional["MeteredScope"],
+                      end_time: Optional[datetime] = None) -> Optional[List[HourVolume]]:
+        """Recorded usage for one local day, up to ``end_time`` (default: now). None when this
+        backend cannot answer."""
+        return None
+
     def interface_names(self) -> Optional[List[str]]:
         """Every adapter name history knows (for ``WidgetState.metered_scope``), or None."""
         return None
@@ -292,6 +309,52 @@ class HistoryReader(ABC):
     def load_usage(self) -> Optional[UsageRecord]:
         """The odometer row + counter snapshot, or None while the table does not exist yet (the
         caller defers). Storage errors propagate; a bad snapshot only empties ``snapshot``."""
+
+    # --- connection history (2.3 C5) - read-only; the v7 backend records none of it -------------
+
+    def link_events(self, start_time: datetime, end_time: datetime,
+                    physical_only: bool = True) -> Optional[List["LinkEvent"]]:
+        """Adapter link changes (``link_events``) in [start, end], oldest first, PLUS each adapter's
+        last event before ``start`` (its state when the window opens; ``ts`` < start) and, when that
+        one is "down", its last "up" before it (so a link that went down before the window is known
+        to have been a real link - the first observation of an unused port is a "down" too). With
+        ``physical_only`` only adapters flagged ``interfaces.is_physical`` (an adapter whose
+        dimension row is gone is left out: whether it was physical is unknown). None when this
+        backend records no link events (v7) or the read fails."""
+        return None
+
+    def metric_spans(self, stat_types: Sequence[str], start_time: datetime,
+                     end_time: datetime) -> Optional[Dict[str, Tuple[Tuple[float, float], ...]]]:
+        """{stat: ((from, to), ...)} - the stretches each series has rows for in [start, end]: when it
+        was MEASURED. Rows join into one stretch while the next starts at most
+        ``OUTAGE_GAP_SLACK_SEC`` after the previous one's end - the drop count's own "nothing was
+        recorded" split (``summaries.outage_summary``), so a gap here is a gap there. A raw row stands
+        for ``RAW_ROW_SPAN_SEC`` (the drop count's span); a rollup row for the cycles it holds
+        (``sample_count`` x ``OUTAGE_CYCLE_SEC``, at most its bucket), from the bucket's start - never
+        the whole bucket when only part of it was measured. None when unknown (v7, a failed read)."""
+        return None
+
+    def metric_bins(self, stat_types: Sequence[str], start_time: datetime, end_time: datetime,
+                    bin_seconds: int) -> Optional[Dict[str, List[Tuple[int, float, float]]]]:
+        """{stat: [(bin start epoch, sample-weighted AVERAGE, PEAK), ...]} over [start, end] in bins of
+        ``bin_seconds`` from ``start`` - every tier at its own resolution (a raw row's value, a rollup
+        row's avg weighted by its samples and its max). The connection history's graph: the average
+        ping per bin, and loss as the bin's PEAK (an average hides a drop). None when unknown."""
+        return None
+
+    def loss_rollup_floor(self) -> Optional[datetime]:
+        """Where the hardware MINUTE tier begins (``hw_tier_watermark_minute``, or its fallback): older
+        drops are read from hour rows, which count only drops recorded since 2.2.3 (lost-run metric,
+        F7). None when unknown."""
+        return None
+
+
+class LinkEvent(NamedTuple):
+    """One adapter link change from ``link_events`` (``HistoryReader.link_events``)."""
+    ts: int          # epoch seconds
+    up: bool         # False = the link went down
+    iface_id: int
+    name: str        # the adapter's display name (``interfaces.name``)
 
 
 class LossRow(NamedTuple):
@@ -470,6 +533,12 @@ def _first_instant_at_or_after(target: int) -> int:
         else:
             lo = mid + 1
     return lo
+
+
+def local_day_bounds(day: date) -> Tuple[int, int]:
+    """The local day's half-open epoch range, using the same midnight rule as daily usage."""
+    index = (day - date(1970, 1, 1)).days
+    return _local_day_start(index), _local_day_start(index + 1)
 
 
 def _bin_start(value, interval: int):
@@ -1503,15 +1572,25 @@ class V8HistoryReader(_ReaderBase):
                 holes.append((int(ts) - int(dt_ms or 0) / 1000.0, float(ts)))
             for k in (1, 2):
                 bucket = self._BUCKET_SECONDS[k]
-                cur.execute(f"SELECT DISTINCT n.ts FROM {self._NET[k]} n WHERE n.ts >= ? AND n.ts <= ? "
-                            f"AND (n.flags & {S8.FLAG_GAP}) != 0{bounds[k][0]}",
-                            (st - bucket, et + hour_s, *bounds[k][1]))
-                for (ts,) in cur.fetchall():
-                    prev = cur.execute(
-                        f"SELECT MAX(e) FROM (SELECT MAX(n.ts) + {minute_s} AS e FROM {S8.NET_MINUTE} n "
-                        f"WHERE n.ts < ?{bounds[1][0]} UNION ALL SELECT MAX(n.ts) + {hour_s} "
-                        f"FROM {S8.NET_HOUR} n WHERE n.ts < ?{bounds[2][0]})",
-                        (ts, *bounds[1][1], ts, *bounds[2][1])).fetchone()[0]
+                # The timestamp lookups use the tier keys. Keep them inside one statement per
+                # tier, even when years of history contain thousands of wake-ups.
+                cur.execute(f"""
+                    WITH flagged AS (
+                        SELECT DISTINCT n.ts FROM {self._NET[k]} n WHERE n.ts >= ? AND n.ts <= ?
+                        AND (n.flags & {S8.FLAG_GAP}) != 0{bounds[k][0]}
+                    )
+                    SELECT flagged.ts, (
+                        SELECT MAX(e) FROM (
+                            SELECT MAX(n.ts) + {minute_s} AS e FROM {S8.NET_MINUTE} n
+                            WHERE n.ts < flagged.ts{bounds[1][0]}
+                            UNION ALL
+                            SELECT MAX(n.ts) + {hour_s} FROM {S8.NET_HOUR} n
+                            WHERE n.ts < flagged.ts{bounds[2][0]}
+                        )
+                    )
+                    FROM flagged
+                """, (st - bucket, et + hour_s, *bounds[k][1], *bounds[1][1], *bounds[2][1]))
+                for ts, prev in cur.fetchall():
                     begin = min(float(prev), float(ts)) if prev is not None else float(st)
                     holes.append((begin, float(ts)))
             return holes
@@ -1808,44 +1887,71 @@ class V8HistoryReader(_ReaderBase):
 
     def daily_volume(self, start_time: Optional[datetime], end_time: datetime,
                      scope: Optional[MeteredScope]) -> Optional[List[DayVolume]]:
-        """``_volume_run``'s three per-tier queries - same watermark bounds, same ``_tier_bytes``, same
-        scope filter - grouped by LOCAL day number (``_local_bin_sql``: DST-correct, one 'localtime'
-        per row) and merged across tiers in Python. A row lands wholly in the day its own ``ts`` falls
-        in, exactly as ``metered_volume`` over that day's window counts it, so a day's figure here IS
-        that call's; an hour bucket straddling local midnight (a +5:30 zone) is never split or doubled.
-        One read transaction (``_snapshot_call``), so a roll-up committing mid-read cannot move a slice
-        between tiers under it. None on a failed read."""
+        """``_volume_run``'s three per-tier queries (``_grouped_volume_queries``: same watermark bounds,
+        same ``_tier_bytes``, same scope filter) grouped by LOCAL day number (``_local_bin_sql``:
+        DST-correct, one 'localtime' per row) and merged across tiers in Python. A row lands wholly in
+        the day its own ``ts`` falls in, exactly as ``metered_volume`` over that day's window counts it,
+        so a day's figure here IS that call's; an hour bucket straddling local midnight (a +5:30 zone)
+        is never split or doubled. One read transaction (``_snapshot_call``), so a roll-up committing
+        mid-read cannot move a slice between tiers under it. None on a failed read."""
         if scope is not None and scope.names is not None and not scope.names:
             return []                                    # nothing selected / no eligible adapter
-        scope_sql, scope_p = self._scope_filter(scope)
         st = int(start_time.timestamp()) if start_time else 0
         et = int(end_time.timestamp())
-        day_sql = _local_bin_sql("n.ts", 86400)
 
         def run(cur):
-            bounds = self._tier_bounds(self._NET, "n")
             acc: Dict[int, List[float]] = {}
-            for k, table in enumerate(self._NET):
-                if k == 0:
-                    cols = "SUM(n.up_bytes), SUM(n.down_bytes), 0"
-                else:
-                    cols = (f"SUM({self._tier_bytes('up', k)}), SUM({self._tier_bytes('down', k)}), "
-                            "SUM(n.up_bytes IS NULL OR n.down_bytes IS NULL)")
-                cur.execute(f"SELECT {day_sql} AS d, {cols} FROM {table} n {self._IFACE_JOIN} "
-                            f"WHERE n.ts BETWEEN ? AND ?{bounds[k][0]}{scope_sql} GROUP BY d",
-                            (st, et) + bounds[k][1] + scope_p)
-                for d, up, down, recon in cur.fetchall():
-                    if d is None:
-                        continue
-                    a = acc.setdefault(int(d), [0.0, 0.0, 0])
-                    a[0] += float(up or 0.0)
-                    a[1] += float(down or 0.0)
-                    a[2] += int(recon or 0)
+            for sql, params in self._grouped_volume_queries(st, et, scope, _local_bin_sql("n.ts", 86400)):
+                for day, up, down, recon in cur.execute(sql, params):
+                    if day is not None:
+                        values = acc.setdefault(int(day), [0.0, 0.0, 0.0])
+                        values[0] += float(up or 0)
+                        values[1] += float(down or 0)
+                        values[2] += bool(recon)
             epoch = date(1970, 1, 1)
-            return [DayVolume(epoch + timedelta(days=d), int(_bin_start(d, 86400)), a[0], a[1], a[2] > 0)
-                    for d, a in sorted(acc.items())]
+            return [DayVolume(epoch + timedelta(days=day), _local_day_start(day), u, d, bool(recon))
+                    for day, (u, d, recon) in sorted(acc.items())]
 
         return self._snapshot_call(run, lambda: None)
+
+    def hourly_volume(self, day: date, scope: Optional[MeteredScope],
+                      end_time: Optional[datetime] = None) -> Optional[List[HourVolume]]:
+        """Group recorded bytes into elapsed hours from local midnight. On DST days this preserves
+        both occurrences of a repeated time and skips nonexistent times. Assign each stored row
+        by its timestamp (like daily_volume), even for hour rollups that straddle a boundary.
+        ``end_time``: the end the day rows were read up to, so today's hours add up to today's row
+        (default: now).
+        """
+        start_ts, end_ts = local_day_bounds(day)
+        limit = int(end_time.timestamp()) if end_time is not None else self._now_ts()
+        end_ts = min(end_ts - 1, limit)
+        if end_ts < start_ts or (scope is not None and scope.names is not None and not scope.names):
+            return []
+
+        def run(cur):
+            selects, params = zip(*self._grouped_volume_queries(
+                start_ts, end_ts, scope, "(n.ts - ?) / 3600", (start_ts,)))
+            union = " UNION ALL ".join(selects)
+            grouped = cur.execute(f"SELECT bucket, SUM(up), SUM(down), MAX(estimated) FROM ({union}) "
+                                  "GROUP BY bucket ORDER BY bucket", sum(params, ()))
+            return [HourVolume(start_ts + int(bucket) * 3600, float(up or 0), float(down or 0), bool(recon))
+                    for bucket, up, down, recon in grouped]
+
+        return self._snapshot_call(run, lambda: None)
+
+    def _grouped_volume_queries(self, st: int, et: int, scope: Optional[MeteredScope],
+                                bucket_sql: str, bucket_params: tuple = ()):
+        """Group each tier using the same watermark bounds, byte expressions and scope."""
+        scope_sql, scope_params = self._scope_filter(scope)
+        bounds = self._tier_bounds(self._NET, "n")
+        for k, table in enumerate(self._NET):
+            up = self._tier_bytes("up", k) if k else "n.up_bytes"
+            down = self._tier_bytes("down", k) if k else "n.down_bytes"
+            recon = "MAX(n.up_bytes IS NULL OR n.down_bytes IS NULL)" if k else "0"
+            sql = (f"SELECT {bucket_sql} AS bucket, SUM({up}) AS up, SUM({down}) AS down, {recon} AS estimated "
+                   f"FROM {table} n {self._IFACE_JOIN} WHERE n.ts BETWEEN ? AND ?{bounds[k][0]}{scope_sql} "
+                   "GROUP BY bucket")
+            yield sql, bucket_params + (st, et) + bounds[k][1] + scope_params
 
     def interface_names(self) -> Optional[List[str]]:
         try:
@@ -1989,6 +2095,129 @@ class V8HistoryReader(_ReaderBase):
             return _read_loss_rows(cur, stats, st, et, tiers, _LOSS_NATIVE_SPANS_V8)
 
         return self._snapshot_call(run, lambda: {s_: [] for s_ in stats})
+
+    # --- connection history (2.3 C5) ---------------------------------------------------------------
+
+    def _metric_ids(self, cur, stats: Sequence[str]) -> Dict[int, str]:
+        qs = ", ".join("?" * len(stats))
+        return {int(mid): name for mid, name in cur.execute(
+            f"SELECT metric_id, name FROM {S8.METRICS} WHERE name IN ({qs}) AND entity = ''", tuple(stats))}
+
+    def metric_spans(self, stat_types: Sequence[str], start_time: datetime,
+                     end_time: datetime) -> Optional[Dict[str, Tuple[Tuple[float, float], ...]]]:
+        stats = tuple(dict.fromkeys(stat_types))
+        if not stats:
+            return {}
+        st, et = int(start_time.timestamp()), int(end_time.timestamp())
+        bounds = self._tier_bounds(self._HW, "h")
+        lat = constants.network.latency
+        raw_span = int(constants.network.connection.RAW_ROW_SPAN_SEC)
+        cyc = float(lat.OUTAGE_CYCLE_SEC)
+        slack = int(lat.OUTAGE_GAP_SLACK_SEC)
+
+        def run(cur):
+            ids = self._metric_ids(cur, stats)
+            out: Dict[str, List[List[float]]] = {s_: [] for s_ in stats}
+            if ids:
+                id_list = ", ".join(str(m) for m in sorted(ids))
+                parts = [f"SELECT h.metric_id AS m, h.ts AS s, h.ts + {raw_span} AS e FROM {S8.HW_RAW} h "
+                         f"WHERE h.metric_id IN ({id_list}) AND h.ts BETWEEN ? AND ?{bounds[0][0]}"]
+                params: List[Any] = [st, et, *bounds[0][1]]
+                for k in (1, 2):
+                    bucket = self._BUCKET_SECONDS[k]
+                    # A rollup row stands for the cycles it holds, from its bucket's start: a minute
+                    # that measured 5 cycles is not a measured minute.
+                    parts.append(f"SELECT h.metric_id, h.ts, h.ts + MIN({bucket}, MAX(1, h.sample_count) * {cyc}) "
+                                 f"FROM {self._HW[k]} h WHERE h.metric_id IN ({id_list}) "
+                                 f"AND h.ts BETWEEN ? AND ?{bounds[k][0]}")
+                    params += [st - bucket, et, *bounds[k][1]]
+                # Gaps and islands in one pass: only the rows that open or close a measured stretch.
+                sql = (f"WITH r AS ({' UNION ALL '.join(parts)}), "
+                       f"o AS (SELECT m, s, e, LAG(e) OVER w AS pe, LEAD(s) OVER w AS ns FROM r "
+                       f"WINDOW w AS (PARTITION BY m ORDER BY s)) "
+                       f"SELECT m, s, e, (pe IS NULL OR s - pe > {slack}), (ns IS NULL OR ns - e > {slack}) "
+                       f"FROM o WHERE pe IS NULL OR s - pe > {slack} OR ns IS NULL OR ns - e > {slack} "
+                       f"ORDER BY m, s")
+                open_: Dict[str, Optional[float]] = {}
+                for m, s, e, first, last in cur.execute(sql, params):
+                    name = ids[int(m)]
+                    if first or open_.get(name) is None:
+                        open_[name] = float(s)
+                    if last:
+                        a, b = max(float(st), open_[name]), min(float(et), float(e))
+                        if b > a:
+                            out[name].append([a, b])
+                        open_[name] = None
+            return {s_: tuple((a, b) for a, b in v) for s_, v in out.items()}
+
+        return self._snapshot_call(run, lambda: None)
+
+    def metric_bins(self, stat_types: Sequence[str], start_time: datetime, end_time: datetime,
+                    bin_seconds: int) -> Optional[Dict[str, List[Tuple[int, float, float]]]]:
+        stats = tuple(dict.fromkeys(stat_types))
+        if not stats:
+            return {}
+        st, et = int(start_time.timestamp()), int(end_time.timestamp())
+        b = max(1, int(bin_seconds))
+        bounds = self._tier_bounds(self._HW, "h")
+
+        def run(cur):
+            ids = self._metric_ids(cur, stats)
+            out: Dict[str, List[Tuple[int, float, float]]] = {s_: [] for s_ in stats}
+            if not ids:
+                return out
+            id_list = ", ".join(str(m) for m in sorted(ids))
+            parts = [f"SELECT h.metric_id AS m, (h.ts - {st}) / {b} AS k, h.value AS v, 1 AS w, h.value AS x "
+                     f"FROM {S8.HW_RAW} h WHERE h.metric_id IN ({id_list}) AND h.ts BETWEEN ? AND ?{bounds[0][0]}"]
+            params: List[Any] = [st, et, *bounds[0][1]]
+            for k in (1, 2):
+                parts.append(f"SELECT h.metric_id, (h.ts - {st}) / {b}, h.avg_value, MAX(1, h.sample_count), "
+                             f"h.max_value FROM {self._HW[k]} h WHERE h.metric_id IN ({id_list}) "
+                             f"AND h.ts BETWEEN ? AND ?{bounds[k][0]}")
+                params += [st, et, *bounds[k][1]]
+            sql = (f"SELECT m, k, SUM(v * w) / SUM(w), MAX(x) FROM ({' UNION ALL '.join(parts)}) "
+                   f"GROUP BY m, k ORDER BY m, k")
+            for m, k, avg, peak in cur.execute(sql, params):
+                if avg is None:
+                    continue
+                out[ids[int(m)]].append((st + int(k) * b, float(avg), float(peak)))
+            return out
+
+        return self._snapshot_call(run, lambda: None)
+
+    def link_events(self, start_time: datetime, end_time: datetime,
+                    physical_only: bool = True) -> Optional[List[LinkEvent]]:
+        st, et = int(start_time.timestamp()), int(end_time.timestamp())
+        phys = " AND COALESCE(i.is_physical, 0) = 1" if physical_only else ""
+        cols = f"l.ts, l.event, l.iface_id, COALESCE(i.name, 'interface ' || l.iface_id)"
+        join = f"FROM {S8.LINK_EVENTS} l LEFT JOIN {S8.INTERFACES} i ON i.iface_id = l.iface_id"
+
+        def run(cur):
+            # UNION (not ALL): the last event before the window may also be its last "up".
+            rows = cur.execute(
+                f"SELECT {cols} {join} WHERE l.ts BETWEEN ? AND ?{phys} "
+                f"UNION "
+                f"SELECT {cols} {join} WHERE l.ts = (SELECT MAX(x.ts) FROM {S8.LINK_EVENTS} x "
+                f"WHERE x.iface_id = l.iface_id AND x.ts < ?){phys} "
+                f"UNION "
+                f"SELECT {cols} {join} WHERE l.event = 1 AND l.ts = (SELECT MAX(x.ts) FROM {S8.LINK_EVENTS} x "
+                f"WHERE x.iface_id = l.iface_id AND x.ts < ? AND x.event = 1){phys} "
+                f"ORDER BY 1, 3", (st, et, st, st)).fetchall()
+            return [LinkEvent(int(t), bool(ev), int(iid), str(name)) for t, ev, iid, name in rows]
+
+        return self._snapshot_call(run, lambda: None)
+
+    def loss_rollup_floor(self) -> Optional[datetime]:
+        exprs = self._tier_range_exprs(self._HW)
+        lo_sql, lo_p = exprs[1][0], exprs[1][1]
+
+        def run(cur):
+            v = cur.execute(f"SELECT {lo_sql}", lo_p).fetchone()[0]
+            if v is None or float(v) <= 0 or float(v) >= float(self._NO_BOUND):
+                return None
+            return datetime.fromtimestamp(int(v))
+
+        return self._snapshot_call(run, lambda: None)
 
     def hardware_history(self, stat_type: str, start_time: Optional[datetime] = None,
                          end_time: Optional[datetime] = None) -> List[Tuple[datetime, float]]:

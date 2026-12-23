@@ -153,11 +153,21 @@ class ConfigConstants:
     # widget changes size on upgrade. Side by side on a horizontal taskbar, stacked on a vertical one;
     # Auto-Cycle rotates upload and download as their own phases instead, so it keeps its size.
     DEFAULT_GRAPH_SPLIT_DIRECTIONS: Final[bool] = False
-    # Mini graph look: "detailed" plots every sample (the classic filled, spiky graph); "trend" smooths
-    # each series into a calm line (widget_renderer.trend_smooth). Trend is the default (owner, #395),
-    # also for existing configs without the key; Detailed is one click away in Settings.
-    GRAPH_STYLE_CHOICES: Final[List[str]] = ["detailed", "trend"]
+    # Mini graph look: "trend" smooths each series into a calm line (widget_renderer.trend_smooth);
+    # "bars" draws one bar per time bucket (its mean), mirrored - the top row's direction up from a
+    # center line, the bottom row's down; "detailed" (shown as "Trend + bars", 2.3) is the bars of both
+    # directions on one shared scale with the Trend lines on top. "detailed" kept its stored name, so
+    # a config that picked the old every-sample Detailed graph gets Trend + bars with no migration.
+    # Trend is the default (owner, #395), also for existing configs without the key.
+    GRAPH_STYLE_CHOICES: Final[List[str]] = ["trend", "bars", "detailed"]
     DEFAULT_GRAPH_STYLE: Final[str] = "trend"
+    # Where the mini graph sits (#691, 2.3): "behind" the numbers (every widget before 2.3, and the
+    # default), or in a strip of its own to the "left" / "right" of the readout - the widget grows by the
+    # strip (constants.renderer.SIDE_GRAPH_*). Physical sides, also in a right-to-left language: the
+    # readout itself is never mirrored. Horizontal taskbars only, and not with separate upload/download
+    # graphs (their panels keep the graph behind) - utils/widget_paint.side_graph_position.
+    GRAPH_POSITION_CHOICES: Final[List[str]] = ["behind", "left", "right"]
+    DEFAULT_GRAPH_POSITION: Final[str] = "behind"
     DEFAULT_INTERFACE_MODE: Final[str] = network.interface.DEFAULT_MODE
     DEFAULT_KEEP_DATA_DAYS: Final[int] = data.retention.DEFAULT_DAYS # 365 days (1 Year) default
     DEFAULT_DARK_MODE: Final[bool] = True
@@ -288,15 +298,21 @@ class ConfigConstants:
     # monitoring off. On by default (owner decision 2026-11-10, design Q1).
     DEFAULT_HOVER_LIST_ALL_GPUS: Final[bool] = True
     # CPU/GPU label SHAPE and COLOUR are two settings (2.2): the style is "icons" | "text", the
-    # colour "brand" | "match_text" | "custom". The pre-2.2 three-way style (icons_colored /
+    # color a brand palette | "match_text" | "custom". The pre-2.2 three-way style (icons_colored /
     # icons_monochrome / text) is split in two by ConfigManager._migrate_config.
     HARDWARE_LABEL_STYLE_CHOICES: Final[List[str]] = ["icons", "text"]
     DEFAULT_HARDWARE_LABEL_STYLE: Final[str] = "icons"
-    HARDWARE_LABEL_COLOR_CHOICES: Final[List[str]] = ["brand", "match_text", "custom"]
-    # New installs get Brand (owner call, 2.2). Existing configs are migrated by their old style instead:
+    # The brand palettes (2.3) are four values, one per table in utils/hardware_vendors
+    # (LABEL_PALETTES): "brand_soft" (Soft), "brand" (Vivid - the 2.2 colors, keeping the 2.2 value so
+    # an existing "brand" config keeps its look with no migration), "brand_muted" and "brand_pastel".
+    HARDWARE_LABEL_COLOR_CHOICES: Final[List[str]] = [
+        "brand_soft", "brand", "brand_muted", "brand_pastel", "match_text", "custom"]
+    # New installs get Soft (owner call, 2.3; 2.2 gave them "brand", now Vivid). Nobody's widget changes
+    # without their choice: a config on file without the key is an existing user's and is given "brand"
+    # by ConfigManager._migrate_config. Pre-2.2 configs are migrated by their old style instead:
     # icons_monochrome users keep their look as match_text (which, unlike the old hard-coded white,
-    # stays visible on a LIGHT taskbar); the coloured styles become brand.
-    DEFAULT_HARDWARE_LABEL_COLOR: Final[str] = "brand"
+    # stays visible on a LIGHT taskbar); the colored styles become brand.
+    DEFAULT_HARDWARE_LABEL_COLOR: Final[str] = "brand_soft"
     # Custom picks start at the pre-2.2 neutral label colours (== constants.renderer.CPU/GPU_LINE_COLOR).
     DEFAULT_CPU_LABEL_COLOR: Final[str] = "#3498DB"
     DEFAULT_GPU_LABEL_COLOR: Final[str] = "#E74C3C"
@@ -330,6 +346,7 @@ class ConfigConstants:
         "graph_show_ceiling": DEFAULT_GRAPH_SHOW_CEILING,
         "graph_split_directions": DEFAULT_GRAPH_SPLIT_DIRECTIONS,
         "graph_style": DEFAULT_GRAPH_STYLE,
+        "graph_position": DEFAULT_GRAPH_POSITION,
         "interface_mode": DEFAULT_INTERFACE_MODE,
         "selected_interfaces": [],
         "excluded_interfaces": network.interface.DEFAULT_EXCLUSIONS,
@@ -358,6 +375,10 @@ class ConfigConstants:
         "text_alignment": DEFAULT_TEXT_ALIGNMENT,
         "free_move": DEFAULT_FREE_MOVE,
         "position_locked": DEFAULT_POSITION_LOCKED,   # #616: dragging never moves the widget
+        # 2.3 (#647): where a locked widget stays, per screen layout (PositionManager._lock_key):
+        # {"edge|WxH|scale|display pseudonym": {"x", "y", "w", "h"}} in logical px, least recently used
+        # first. None = nothing recorded (recorded when the lock is on, dropped when off is saved).
+        "locked_positions": None,
         "free_float": DEFAULT_FREE_FLOAT,
         "double_click_action": DEFAULT_DOUBLE_CLICK_ACTION,
         "middle_click_action": DEFAULT_MIDDLE_CLICK_ACTION,
@@ -431,6 +452,19 @@ class ConfigConstants:
         "latency_enabled": True,
         "latency_public_enabled": False,
         "latency_public_host": "1.1.1.1",
+        # 2.3 C10: a small mark on the widget (in the upload arrow's place) while the connection is
+        # down or Windows reports no internet. Local and visual only. Needs latency_enabled.
+        "show_connection_state": True,
+        # The hover card's one-time "Double-click for your connection history" line has been shown
+        # (constants.network.connection.TEACH_LINE_ENABLED gates it until the history exists).
+        "conn_state_taught": False,
+        # 2.3 C1a: a notification when the connection has been down for a minute, and when it is back
+        # (a Windows toast on installed builds, the in-app card on portable ones). Needs latency_enabled.
+        # IT can force it off (POLICY_DISABLE_CONNECTION_ALERTS_VALUE).
+        "connection_alerts_enabled": True,
+        # Internal (C1a): the tag of a native "lost" notification still open when the app last ran, so
+        # the next run can clear it silently once the connection is confirmed back. "" = none.
+        "connection_alert_open": "",
         # Pro-stats thresholds (0 = unset, so the related context line stays hidden). The advertised-plan
         # speeds drive "% of time below plan" in the network Stats-detail sheet; the throttle temp drives
         # "above N°C for X" so a thermal-throttling case is provable.
@@ -542,6 +576,7 @@ class ConfigConstants:
         "graph_show_ceiling": {"type": bool, "default": DEFAULT_GRAPH_SHOW_CEILING},
         "graph_split_directions": {"type": bool, "default": DEFAULT_GRAPH_SPLIT_DIRECTIONS},
         "graph_style": {"type": str, "default": DEFAULT_GRAPH_STYLE, "choices": GRAPH_STYLE_CHOICES},
+        "graph_position": {"type": str, "default": DEFAULT_GRAPH_POSITION, "choices": GRAPH_POSITION_CHOICES},
         "interface_mode": {"type": str, "default": DEFAULT_INTERFACE_MODE, "choices": list(network.interface.VALID_INTERFACE_MODES)},
         "selected_interfaces": {"type": list, "default": [], "item_type": str},
         "excluded_interfaces": {"type": list, "default": network.interface.DEFAULT_EXCLUSIONS, "item_type": str},
@@ -578,6 +613,7 @@ class ConfigConstants:
         "arrow_down_symbol": {"type": str, "default": ""},
         "free_move": {"type": bool, "default": DEFAULT_FREE_MOVE},
         "position_locked": {"type": bool, "default": DEFAULT_POSITION_LOCKED},
+        "locked_positions": {"type": (dict, type(None)), "default": None},
         "free_float": {"type": bool, "default": DEFAULT_FREE_FLOAT},
         "double_click_action": {"type": str, "default": DEFAULT_DOUBLE_CLICK_ACTION, "choices": CLICK_ACTION_CHOICES},
         "middle_click_action": {"type": str, "default": DEFAULT_MIDDLE_CLICK_ACTION, "choices": CLICK_ACTION_CHOICES},
@@ -634,6 +670,10 @@ class ConfigConstants:
         "latency_enabled": {"type": bool, "default": True},
         "latency_public_enabled": {"type": bool, "default": False},
         "latency_public_host": {"type": str, "default": "1.1.1.1"},
+        "show_connection_state": {"type": bool, "default": True},
+        "conn_state_taught": {"type": bool, "default": False},
+        "connection_alerts_enabled": {"type": bool, "default": True},
+        "connection_alert_open": {"type": str, "default": ""},
         "plan_down_mbps": {"type": (int, float), "default": 0, "min": 0, "max": 100000},
         "plan_up_mbps": {"type": (int, float), "default": 0, "min": 0, "max": 100000},
         "throttle_temp_c": {"type": (int, float), "default": 0, "min": 0, "max": 130},

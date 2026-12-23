@@ -49,6 +49,35 @@ class InterfaceGroupConstants:
     SCROLL_MIN_HEIGHT: Final[int] = 80
     SCROLL_MAX_HEIGHT_EMPTY: Final[int] = 60
 
+class ConnectionHistoryChartConstants:
+    """The connection history sheet's chart (2.3 C5, views/monitor/connection_history_sheet.py):
+    lanes, then the ping / loss graph, all drawn with QPainter (logical px)."""
+    SHEET_MIN_WIDTH: Final[int] = 640
+    SHEET_MIN_HEIGHT: Final[int] = 600
+    LANE_CAPTION_GAP: Final[int] = 2       # caption text -> its strip
+    LANE_HEIGHT: Final[int] = 14           # one lane's strip
+    LANE_GAP: Final[int] = 10              # between lanes
+    CONNECTED_LINE_PX: Final[int] = 2      # "Connected": a thin neutral line, never green
+    MIN_BLOCK_PX: Final[int] = 3           # a 6 s drop in a month is still visible
+    HATCH_STEP_PX: Final[int] = 6          # diagonal hatch spacing (not checked / not running)
+    GRAPH_HEIGHT: Final[int] = 132
+    GRAPH_TOP_GAP: Final[int] = 18
+    LOSS_BAND_RATIO: Final[float] = 0.32   # loss bars use the bottom third of the graph
+    AXIS_HEIGHT: Final[int] = 20
+    LEGEND_GAP: Final[int] = 14
+    LEGEND_SWATCH_PX: Final[int] = 12
+    SELECTED_OUTLINE_PX: Final[int] = 2
+    # Fills on the sheet's dialog surface, (dark, light): the widget mark's calm palette
+    # (renderer.CONN_MARK_COLORS) - rose for a measured drop, amber for Windows' verdict - and the two
+    # ping lines. High Contrast uses the system colors instead.
+    DROP_COLORS: Final[Tuple[str, str]] = ("#F2A0A6", "#B4262A")
+    WINDOWS_COLORS: Final[Tuple[str, str]] = ("#E8C36A", "#8A5A00")
+    ROUTER_LINE_COLORS: Final[Tuple[str, str]] = ("#9CC9F5", "#1F5F9E")
+    INTERNET_LINE_COLORS: Final[Tuple[str, str]] = ("#B9A7F0", "#5B3FB0")
+    DROP_BAND_ALPHA: Final[int] = 46       # a drop's shaded band across the graph (0-255)
+    HATCH_ALPHA: Final[int] = 110          # the neutral hatch over the secondary text color
+
+
 class UIGroup:
     """Container for various UI-related constant groups."""
     def __init__(self) -> None:
@@ -58,6 +87,7 @@ class UIGroup:
         self.sliders = SliderConstants()
         self.history = HistoryConstants()
         self.interfaces = InterfaceGroupConstants()
+        self.conn_history = ConnectionHistoryChartConstants()
         # Widget sizing & layout constraints
         class WidgetConstraints:
             """Constraints for widget sizing to ensure visibility and usability."""

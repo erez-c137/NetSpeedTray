@@ -225,6 +225,10 @@ class TimeoutConstants:
     # ~1 s meanwhile; past this a still-unknown layout shows the widget (it is the app's only surface).
     # Covers three 5 s probe timeouts. Never stacked with APP_YIELD_NEW_TASKBAR_HOLD_MS.
     APP_YIELD_UNKNOWN_HOLD_MS: Final[int] = 15000
+    # #695: how long Qt's device pixel ratio for the taskbar's screen may disagree with the taskbar's
+    # GetDpiForMonitor scale before the placement converts with Qt's. A live scale change reaches the
+    # two a moment apart (main._resize_if_dock_changed); after a standby Qt can keep the old one for good.
+    QT_SCALE_MISMATCH_GRACE_MS: Final[int] = 5000
     TASKBAR_RESTART_RECOVERY_DELAY_MS: Final[int] = 1000
     TASKBAR_RESTART_RETRIES: Final[int] = 5
     # Explorer restart (rc.2 W5): between the old taskbar going away and the new one existing there
@@ -263,6 +267,9 @@ class TimeoutConstants:
     # A Settings dialog closed while a history backup / delete is still running is destroyed only once
     # that work has reported back; polled at this interval.
     SETTINGS_DESTROY_RETRY_MS: Final[int] = 1000
+    # Lock position (#647 review 4): a spot is recorded only once the taskbar has been quiet this long
+    # (after start, a dock or a tray change) - never from an early, still-settling layout.
+    LOCK_RECORD_SETTLE_MS: Final[int] = 3000
     
     # Thread / App Lifecycle (milliseconds/seconds)
     APP_CLOSE_WAIT_MS: Final[int] = 2000

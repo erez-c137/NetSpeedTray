@@ -116,6 +116,26 @@ def test_connection_wording_follows_the_overview(panel, i18n):
     assert p.connection_label.isHidden()
 
 
+def test_a_loss_driven_slow_says_why(panel, i18n):
+    """VM pass (2.3.0-alpha.1): right after an outage the panel read "Router: Slow · 0 ms" - the
+    verdict came from 20% recent loss, which the Overview shows and the panel dropped."""
+    p, _ = panel(latency_headline_hop="gateway", latency_headline_ms=0.0, latency_loss=20.0)
+    loss = i18n.MONITOR_LATENCY_LOSS_FMT.format(pct="20")
+    assert p.connection_label.text() == f"{i18n.CHECK_CONN_ROUTER}: {i18n.LATENCY_SLOW} · 0 ms · {loss}"
+    assert loss in p.status_text()
+    p, _ = panel(latency_headline_hop="gateway", latency_headline_ms=3.0, latency_loss=0.0)
+    assert "%" not in p.connection_label.text()                  # no loss: no figure
+
+
+def test_a_sub_one_percent_loss_keeps_its_decimal_in_the_locale_separator(qtbot):
+    de = I18nStrings("de_DE")
+    mw = _main(de, latency_headline_hop="gateway", latency_headline_ms=4.0, latency_loss=0.6)
+    p = RunningPanel(mw, de, version="2.2.2")
+    p.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
+    qtbot.addWidget(p)
+    assert p.connection_label.text().endswith(" · " + de.MONITOR_LATENCY_LOSS_FMT.format(pct="0,6"))
+
+
 def test_paused_says_so_and_offers_resume(panel, i18n):
     p, mw = panel(is_paused=True)
     assert p.running_label.text() == i18n.MONITOR_PAUSED

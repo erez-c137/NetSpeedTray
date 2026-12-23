@@ -195,6 +195,10 @@ class PositionAwareProtocol(Protocol):
 
 
 # Data Classes
+# Lock position's fallback reason when a native side bar's app buttons reach the locked spot.
+_LOCK_APPS_REACH = "the app buttons reach the locked spot"
+
+
 @dataclass(frozen=True, slots=True)
 class ScreenPosition:
     """Represents an immutable screen position using logical pixel coordinates."""
@@ -483,6 +487,57 @@ class PositionCalculator:
     
     def __init__(self) -> None:
         self._last_drag_log_time: float = 0.0
+        # #695: per screen, the (OS scale, Qt ratio) of a running disagreement, when it started, and
+        # whether the switch to Qt's ratio was logged. A screen whose scales agree has no entry, and
+        # never resets another screen's (a stuck screen beside a healthy one must still settle).
+        self._scale_mismatch: Dict[Any, Tuple[tuple, float, bool]] = {}
+        self._clock: Callable[[], float] = time.monotonic
+
+    def placement_scale(self, taskbar_info: TaskbarInfo, screen: Any) -> float:
+        """The scale that turns the taskbar's physical rects into the logical px Qt places us with.
+
+        Normally the taskbar's ``dpi_scale`` (GetDpiForMonitor): during a live scale change Qt's
+        ratio can lag the OS one for a moment, and the OS one is right. But after a standby on a
+        4K @ 175 % screen Qt kept 1.00 for good while Windows said 1.75, and the tray edge at
+        2669 / 1.75 = 1525 logical px landed at physical 1525, ~40 % across the bar (#695, analysis
+        by @Vobank). So once the two have disagreed for QT_SCALE_MISMATCH_GRACE_MS, convert with
+        Qt's ratio - the one the window is actually placed with - until they agree again.
+        """
+        return self._scale_state(taskbar_info, screen)[0]
+
+    def scale_settling(self, taskbar_info: TaskbarInfo, screen: Any) -> bool:
+        """True while the two scales disagree but the grace hasn't run out: the placement is still on
+        the taskbar's scale and may be about to move, so a locked spot must not be recorded from it."""
+        return self._scale_state(taskbar_info, screen)[1]
+
+    def _scale_state(self, taskbar_info: Any, screen: Any) -> Tuple[float, bool]:
+        """(placement_scale, scale_settling) - one tracker update for both."""
+        os_scale = taskbar_info.dpi_scale if taskbar_info.dpi_scale and taskbar_info.dpi_scale > 0 else 1.0
+        try:
+            qt_scale = screen.devicePixelRatio()
+            name = screen.name()
+        except Exception:
+            return os_scale, False   # unreadable (no screen): nothing learned, the tracker is kept
+        if not isinstance(qt_scale, (int, float)) or isinstance(qt_scale, bool) or qt_scale <= 0:
+            return os_scale, False   # a mocked screen
+        screen_id = name if isinstance(name, str) else None
+        if abs(qt_scale - os_scale) < 1e-3:
+            self._scale_mismatch.pop(screen_id, None)
+            return os_scale, False
+        key = (round(os_scale, 3), round(float(qt_scale), 3))
+        now = self._clock()
+        entry = self._scale_mismatch.get(screen_id)
+        if entry is None or entry[0] != key:
+            self._scale_mismatch[screen_id] = (key, now, False)
+            return os_scale, True
+        _, since, logged = entry
+        if (now - since) * 1000.0 < constants.timeouts.QT_SCALE_MISMATCH_GRACE_MS:
+            return os_scale, True
+        if not logged:
+            logger.info("Qt's display scale (%s) still differs from the taskbar's (%s); placing the "
+                        "widget with Qt's (#695).", round(float(qt_scale), 3), round(os_scale, 3))
+            self._scale_mismatch[screen_id] = (key, since, True)
+        return float(qt_scale), False
 
     def calculate_position(self, taskbar_info: TaskbarInfo, widget_size: Tuple[int, int], config: Dict[str, Any],
                            side_placement: Optional[SidePlacement] = None,
@@ -526,7 +581,7 @@ class PositionCalculator:
             if not screen:
                 raise RuntimeError("No associated QScreen found for taskbar.")
 
-            dpi_scale = taskbar_info.dpi_scale if taskbar_info.dpi_scale > 0 else 1.0
+            dpi_scale = self.placement_scale(taskbar_info, screen)   # #695
             widget_width, widget_height = widget_size
 
             # Clamp widget size to reasonable bounds (scaled for DPI) to prevent off-screen/huge widgets
@@ -884,7 +939,7 @@ class PositionCalculator:
 
             widget_width, widget_height = widget_size_q.width(), widget_size_q.height()
             edge = taskbar_info.get_edge_position()
-            dpi_scale = taskbar_info.dpi_scale if taskbar_info.dpi_scale > 0 else 1.0
+            dpi_scale = self.placement_scale(taskbar_info, screen)   # #695: as the placement
 
             if edge in (constants.taskbar.edge.BOTTOM, constants.taskbar.edge.TOP):
                 # Horizontal Constraint - center on visible taskbar area
@@ -1077,6 +1132,21 @@ class PositionManager(QObject):
                                           enabled=app_yield_enabled,
                                           background_probes=self._app_yield_copy,
                                           log_tag=log_tag)
+        # Lock position keeps a DOCKED widget at a fixed spot (2.3, #647): the spot is recorded once per
+        # screen layout (_lock_key) when the lock is on, and placement uses it instead of the tray-relative
+        # formula. Main widget only - a "Show on all taskbars" copy keeps its default spot as before.
+        # ``on_lock_persist`` saves the records (the widget wires it to save_config_keys, so an open
+        # Settings dialog's preview edits never reach the file with them).
+        self._position_lock_enabled: bool = not self._app_yield_copy
+        self.on_lock_persist: Optional[Callable[[Dict[str, Any]], None]] = None
+        self._lock_fallback_logged: Optional[str] = None   # one log line per fallback reason
+        self._lock_startup_checked: bool = False
+        # A spot is recorded only from a settled layout (review 4): not in the first seconds after
+        # start, a dock or a tray change, not from a provisional side-bar placement, not while a
+        # layout probe for the bar is pending or answering from a stand-in Widgets box.
+        self._lock_settle_s: float = constants.timeouts.LOCK_RECORD_SETTLE_MS / 1000.0
+        self._lock_started_at: float = time.monotonic()
+        self._lock_wait_logged: Optional[str] = None
 
         # Timers
         self._tray_watcher_timer = QTimer(self)
@@ -1157,11 +1227,17 @@ class PositionManager(QObject):
             if self.holding_for_taskbar(self._state.taskbar_info):
                 return
 
+            tray_ready = self._tray_rect_ready()
+            # Lock position (#647): the recorded spot, never the tray-relative one - a tray icon that
+            # comes or goes no longer slides a locked widget. Falls through when it does not apply.
+            if self._apply_locked_position(tray_ready):
+                return
+
             # A just-restarted taskbar reports a degenerate tray rect for seconds (live: the
             # TrayNotifyWnd sat at (0,1032,0,1032) for ~11 s until TaskbarCreated); computing
             # from it snaps the widget to the far left, over the Widgets button. Place it on the
             # new taskbar from the last good tray geometry instead.
-            if not self._tray_rect_ready():
+            if not tray_ready:
                 self._apply_position_with_substitute_tray()
                 return
 
@@ -1372,6 +1448,329 @@ class PositionManager(QObject):
         self._apply_geometry(clamped.x, clamped.y)
         return True
 
+    # --- Lock position (2.3, #647) ----------------------------------------------------------------
+
+    # How many screen layouts keep a recorded spot (oldest dropped first): a laptop that docks to a few
+    # monitors, a Remote Desktop resolution - never an unbounded list in the config file.
+    _LOCK_MAX_RECORDS = 8
+
+    def placement_scale(self, info: Any) -> float:
+        """The scale ``info``'s physical rects convert with wherever they place the widget: the
+        taskbar's, or Qt's once the two have stayed out of step (#695, PositionCalculator)."""
+        try:
+            screen = info.get_screen()
+        except Exception:
+            screen = None
+        return self._calculator.placement_scale(info, screen)
+
+    def _lock_on(self) -> bool:
+        """The lock governs placement: main widget, docked (Free Move keeps its own saved spot, and a
+        display without a taskbar floats), and ``position_locked`` on."""
+        if not self._position_lock_enabled or self.is_floating():
+            return False
+        return bool(self._state.config.get("position_locked", constants.config.defaults.DEFAULT_POSITION_LOCKED))
+
+    @staticmethod
+    def _lock_key(info: Any, scale: Optional[float] = None) -> Optional[str]:
+        """The screen layout a recorded spot belongs to: ``edge|WxH|scale|display``. A spot is only
+        reused on the layout it was taken on, in the units the placement uses (logical px at that
+        scale); a new layout (the bar on another edge, a new resolution or scale) records its own.
+        The display is a stable pseudonym of the monitor's name (never the raw name in the config) and
+        matters only as a tiebreak (_lock_lookup): Windows renumbers displays after a dock or a driver
+        change (review 6). ``scale``: the placement's (placement_scale, #695), else the taskbar's.
+        None when it can't be told."""
+        try:
+            screen = info.get_screen()
+            geo = screen.geometry()
+            edge = info.get_edge_position()
+            dpi = scale if scale else (info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0)
+            return (f"{getattr(edge, 'value', edge)}|{geo.width()}x{geo.height()}|{float(dpi):.2f}"
+                    f"|{stable_pseudonym(screen.name(), 'DISPLAY')}")
+        except Exception:
+            return None
+
+    def _lock_lookup(self, info: Any) -> Tuple[Optional[str], Optional[Dict[str, int]]]:
+        """(the saved key, its spot) for ``info``'s layout: the exact key, else the one spot saved for
+        the same edge, size and scale on a display whose name changed (renumbered). (None, None) when
+        there is none - or several such spots and no way to tell which."""
+        key = self._lock_key(info, self.placement_scale(info))
+        if key is None:
+            return None, None
+        records = self._lock_records()
+        if key in records:
+            return key, records[key]
+        layout = key.rsplit("|", 1)[0] + "|"
+        same = [k for k in records if k.startswith(layout)]
+        if len(same) == 1:
+            return same[0], records[same[0]]
+        return None, None
+
+    def _touch_lock(self, info: Any) -> None:
+        """The spot for ``info`` was used: make it the most recent (eviction drops the least recently
+        USED layout, never the home one first - review 6), under the display's current key."""
+        found, rec = self._lock_lookup(info)
+        key = self._lock_key(info, self.placement_scale(info))
+        if found is None or rec is None or key is None:
+            return
+        records = self._lock_records()
+        if found == key and list(records)[-1] == key:
+            return
+        records.pop(found, None)
+        records[key] = rec
+        self._persist_lock_records(records)
+
+    def _lock_records(self) -> Dict[str, Dict[str, int]]:
+        """The saved ``locked_positions``, as a fresh dict (malformed entries dropped)."""
+        raw = self._state.config.get("locked_positions")
+        records: Dict[str, Dict[str, int]] = {}
+        if isinstance(raw, Mapping):
+            for key, rec in raw.items():
+                if (isinstance(key, str) and isinstance(rec, Mapping)
+                        and all(isinstance(rec.get(k), int) and not isinstance(rec.get(k), bool)
+                                for k in ("x", "y", "w", "h"))):
+                    records[key] = {k: int(rec[k]) for k in ("x", "y", "w", "h")}
+        return records
+
+    def _persist_lock_records(self, records: Optional[Dict[str, Dict[str, int]]]) -> None:
+        value = records or None
+        self._state.config["locked_positions"] = value
+        if self.on_lock_persist is not None:
+            try:
+                self.on_lock_persist({"locked_positions": value})
+            except Exception as e:
+                self._logger.error("Could not save the locked position: %s", e, exc_info=True)
+
+    def lock_setting_saved(self, locked: bool) -> None:
+        """``position_locked`` was SAVED (the right-click menu's item, Settings' Save): saved off, drop
+        every recorded spot, so turning it on again records where the widget is THEN. Never from the
+        live config alone - Settings' preview of "off" must not lose the spot a Cancel brings back
+        (review 2: the preview wiped it, and Cancel re-recorded it at the tray, #647 again)."""
+        if not self._position_lock_enabled or locked:
+            return
+        if self._state.config.get("locked_positions"):
+            self._logger.info("Lock position is off: the widget follows the tray again.")
+            self._lock_fallback_logged = None
+            self._persist_lock_records(None)
+
+    def _forget_lock_records_if_saved_unlocked(self) -> None:
+        """Once, on the first placement: the config as loaded is the saved state - spots left over with
+        the lock saved off (an older run that ended mid-preview) go."""
+        if self._lock_startup_checked:
+            return
+        self._lock_startup_checked = True
+        self.lock_setting_saved(bool(self._state.config.get(
+            "position_locked", constants.config.defaults.DEFAULT_POSITION_LOCKED)))
+
+    @staticmethod
+    def _tray_edge_toward_widget(info: Any, edge: Any,
+                                 scale: Optional[float] = None) -> Optional[Tuple[float, int]]:
+        """(where the tray END starts, the normal placement's gap to it), logical px - the edge a
+        locked widget keeps clear of. A top/bottom bar: the tray's left with TRAY_EDGE_MIN_GAP_PX
+        (#161); the Win11 Widgets button is not part of it here - _locked_spot steps a locked widget
+        left of the button the way the normal placement does (_clear_of_widgets_button), only when the
+        button lies between the widget and the tray. Counting any button left of the tray took the one
+        at the far left of a CENTERED bar (the Win11 default) as the tray end, so every locked spot
+        stepped aside to a negative x and fell back to the normal placement (2.3.0-alpha.1 VM pass).
+        A native side bar: its tray end (``geo.end`` - the tray, or the
+        Widgets button beside it) with TRAY_EDGE_MIN_GAP_PX, as side_bar_y_limits; a classic one: the
+        tray's top with the default tray_offset_y. None when there is no usable tray rect (a Win11
+        secondary bar). ``scale``: the placement's (placement_scale, #695), else the taskbar's."""
+        try:
+            dpi = scale if scale else (info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0)
+            side = edge in (constants.taskbar.edge.LEFT, constants.taskbar.edge.RIGHT)
+            if side:
+                geo = side_bar_geometry(info, dpi)
+                if geo is not None:
+                    return float(geo.end), constants.layout.TRAY_EDGE_MIN_GAP_PX
+            tray = taskbar_utils.valid_rect(info.get_tray_rect())
+            if tray is None:
+                return None
+            # As the normal placement converts it (the tray rect is the primary bar's, at the origin).
+            if side:
+                return float(round(tray[1] / dpi)), constants.config.defaults.DEFAULT_TRAY_OFFSET_Y
+            return float(round(tray[0] / dpi)), max(constants.config.defaults.DEFAULT_TRAY_OFFSET_X,
+                                                    constants.layout.TRAY_EDGE_MIN_GAP_PX)
+        except Exception:
+            return None
+
+    def _locked_spot(self, info: Any, size: Tuple[int, int],
+                     normal: ScreenPosition, tray_ready: bool = True) -> Tuple[Optional[ScreenPosition], str]:
+        """Where the locked widget goes on ``info``: (position, "ok"), (None, "none") with no spot
+        recorded for this layout, or (None, reason) when the recorded spot no longer fits on the bar.
+
+        Only the coordinate ALONG the bar is locked; the one across it is the normal placement's
+        (``normal``), so the widget stays centered in the visible strip even when the bar's height
+        changes. The tray-side edge is what stays put (right on a top/bottom bar, bottom on a side
+        bar), as the normal placement does: a widget that grows (a font, a stat turned on) grows away
+        from the tray.
+
+        It never covers the tray: a tray that grows into the spot pushes the widget aside just enough
+        to keep the normal placement's gap from the tray's edge, and when the tray shrinks
+        it is back on the recorded spot - which this never changes. Not while the tray rect is not
+        ready (a restarting taskbar reports nonsense)."""
+        _key, rec = self._lock_lookup(info)
+        if rec is None:
+            return None, "none"
+        width, height = size
+        try:
+            edge = info.get_edge_position()
+            geo = info.get_screen().geometry()
+        except Exception:
+            return None, "the taskbar can't be read"
+        scale = self.placement_scale(info)   # #695: as the normal placement converts
+        tray = self._tray_edge_toward_widget(info, edge, scale) if tray_ready else None
+        tray_edge, gap = tray if tray is not None else (None, 0)
+        if edge in (constants.taskbar.edge.BOTTOM, constants.taskbar.edge.TOP):
+            x = rec["x"] + rec["w"] - width
+            # The tray's whole span counts: a tray that grew past the widget's own left edge still
+            # covers it (it runs from tray_edge to the bar's end).
+            if tray_edge is not None and x + width > tray_edge - gap:
+                x = math.floor(tray_edge - gap - width)     # the tray grew into the spot: step aside
+            if tray_edge is not None and not user_placed_horizontal_offset(self._state.config):
+                # A Widgets button between the widget and the tray (a left-aligned bar) that grew
+                # into the spot: left of it, as the normal placement steps (review 5). The same test,
+                # so a button wholly left of the widget (a centered bar's, at the far left) never moves
+                # it; a position the user dragged to is never overridden there, nor here.
+                x = PositionCalculator._clear_of_widgets_button(info, x, width, tray_edge, scale,
+                                                                geo.left(), 0.0)
+            if x < geo.left() or x + width > geo.right() + 1:
+                return None, "the locked spot is off the taskbar"
+            return ScreenPosition(x, normal.y), "ok"
+        if edge in (constants.taskbar.edge.LEFT, constants.taskbar.edge.RIGHT):
+            y = rec["y"] + rec["h"] - height
+            if tray_edge is not None and y + height > tray_edge - gap:
+                y = math.floor(tray_edge - gap - height)    # the tray grew into the spot: step aside
+            if y < geo.top() or y + height > geo.bottom() + 1:
+                return None, "the locked spot is off the taskbar"
+            # A native side bar has no "hide while app buttons cover it" (the #24 yield is top/bottom
+            # only): there the automatic placement moves the widget away from the apps (Phase B). A
+            # locked widget the app buttons reach therefore takes that placement until they leave,
+            # then returns to its spot - never sits on them (review 7).
+            if tray_ready and self._side_apps_reach(info, y, height, scale):
+                return None, _LOCK_APPS_REACH
+            return ScreenPosition(normal.x, y), "ok"
+        return None, "the taskbar edge is unknown"
+
+    def _lock_record_wait(self, info: Any) -> Optional[str]:
+        """Why a spot can't be recorded from this layout yet (None: it can)."""
+        now = time.monotonic()
+        if now - self._lock_started_at < self._lock_settle_s:
+            return "the app just started"
+        if self._layout_settle_ts and now - self._layout_settle_ts < self._lock_settle_s:
+            return "the taskbar is still settling"
+        if self._side_placement_provisional:
+            return "the side-bar placement is provisional"
+        try:
+            if self._calculator.scale_settling(info, info.get_screen()):
+                return "Qt's display scale and the taskbar's disagree"   # #695: the spot may move
+        except Exception:
+            pass
+        try:
+            hwnd = int(getattr(info, "hwnd", 0) or 0)
+            if hwnd and (taskbar_utils.taskbar_layout_probe_pending(hwnd)
+                         or taskbar_utils.taskbar_layout_interim(hwnd)):
+                return "the taskbar layout probe has not landed"
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
+    def _side_apps_reach(info: Any, y: int, height: int, scale: Optional[float] = None) -> bool:
+        """The native side bar's app-button group reaches the span [y, y + height) (with the #161 gap).
+        ``scale``: the placement's (placement_scale, #695), else the taskbar's."""
+        try:
+            dpi = scale if scale else (info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0)
+            geo = side_bar_geometry(info, dpi)
+        except Exception:
+            return False
+        if geo is None or geo.apps_top is None or geo.apps_bottom is None:
+            return False
+        gap = constants.layout.TRAY_EDGE_MIN_GAP_PX
+        return y < geo.apps_bottom + gap and y + height > geo.apps_top
+
+    def _record_lock(self, info: Any, size: Tuple[int, int], pos: ScreenPosition) -> None:
+        key = self._lock_key(info, self.placement_scale(info))
+        if key is None:
+            return
+        records = self._lock_records()
+        records.pop(key, None)
+        records[key] = {"x": int(pos.x), "y": int(pos.y), "w": int(size[0]), "h": int(size[1])}
+        while len(records) > self._LOCK_MAX_RECORDS:
+            records.pop(next(iter(records)))
+        self._logger.info("Lock position: the widget stays at (%s,%s) on this taskbar.", pos.x, pos.y)
+        self._persist_lock_records(records)
+
+    def _apply_locked_position(self, tray_ready: bool = True) -> bool:
+        """Place a locked widget at its recorded spot (2.3, #647); record the spot first when this
+        layout has none yet - the spot the normal placement gives now, which is where the widget is.
+        False (the caller places it normally) when the lock is off or doesn't apply. A recorded spot
+        that no longer fits on the bar falls back to the normal placement, logged once, and is kept:
+        it applies again once the bar is back."""
+        self._forget_lock_records_if_saved_unlocked()
+        if not self._lock_on():
+            return False
+        info = self._state.taskbar_info
+        widget = self._state.widget
+        if info is None or not getattr(info, "hwnd", 0) or widget is None:
+            return False
+        size = (widget.width(), widget.height())
+        if size[0] <= 0 or size[1] <= 0:
+            return False
+        if not tray_ready:
+            # The normal spot is not trustworthy now: use a recorded spot if there is one, but never
+            # record from a half-built taskbar.
+            pos, status = self._locked_spot(info, size, ScreenPosition(widget.pos().x(), widget.pos().y()),
+                                            tray_ready=False)
+            if pos is None:
+                return False
+            # The cross-bar coordinate from the widget's own position would be stale only if the bar
+            # changed thickness mid-restart; the next ready tick re-centers it.
+            self._apply_geometry(pos.x, pos.y)
+            return True
+        normal = self.get_calculated_position()
+        if normal is None:
+            return False
+        pos, status = self._locked_spot(info, size, normal)
+        if status == "none":
+            wait = self._lock_record_wait(info)
+            if wait is not None:
+                # Placed normally until the layout settles; the spot is recorded then.
+                if self._lock_wait_logged != wait:
+                    self._logger.debug("Lock position: not recording yet - %s.", wait)
+                    self._lock_wait_logged = wait
+                return False
+            self._lock_wait_logged = None
+            self._record_lock(info, size, normal)
+            pos = normal
+        elif pos is None:
+            if self._lock_fallback_logged != status:
+                if status == _LOCK_APPS_REACH:   # routine as apps come and go: not a warning
+                    self._logger.info("Lock position: %s - placed clear of them until they leave.", status)
+                else:
+                    self._logger.warning("Lock position: %s - placing the widget by the tray until it fits.",
+                                         status)
+                self._lock_fallback_logged = status
+            pos = normal
+        else:
+            self._lock_fallback_logged = None
+        if status != "none":
+            self._touch_lock(info)
+        self._apply_geometry(pos.x, pos.y)
+        return True
+
+    def locked_x_for(self, info: Any, size: Tuple[int, int]) -> Optional[float]:
+        """The locked x on a top/bottom bar ``info`` (for the app-button yield's view of where the
+        widget sits), or None when the lock doesn't place it there."""
+        if not self._lock_on():
+            return None
+        try:
+            if info.get_edge_position() not in (constants.taskbar.edge.BOTTOM, constants.taskbar.edge.TOP):
+                return None
+        except Exception:
+            return None
+        pos, _status = self._locked_spot(info, size, ScreenPosition(0, 0))
+        return float(pos.x) if pos is not None else None
+
     def _apply_calculated_position(self) -> bool:
         """Calculates and applies position based on taskbar rules."""
         target_pos = self.get_calculated_position()
@@ -1476,7 +1875,7 @@ class PositionManager(QObject):
                 self._side_placement_key = None
                 return None
             edge = taskbar_info.get_edge_position()
-            dpi = taskbar_info.dpi_scale if taskbar_info.dpi_scale > 0 else 1.0
+            dpi = self.placement_scale(taskbar_info)   # #695
             if (edge not in (constants.taskbar.edge.LEFT, constants.taskbar.edge.RIGHT)
                     or side_bar_geometry(taskbar_info, dpi) is None):
                 # Not a native side bar (any more): forget the dock, so coming back to the same side
@@ -1630,7 +2029,7 @@ class PositionManager(QObject):
             return None
         if self._widget_busy() or not widget.isVisible():
             return None
-        dpi = info.dpi_scale if info.dpi_scale > 0 else 1.0
+        dpi = self.placement_scale(info)   # #695: the widget's y is placed with it
         top = float(widget.pos().y())
         y_origin = taskbar_utils.screen_origin(info)[1]   # Qt's screen origin (#373)
         return SideWatchContext(hwnd=int(info.hwnd), dpi=dpi, widget=(top, top + widget.height()),
@@ -1708,13 +2107,14 @@ class PositionManager(QObject):
         if self._widget_busy():
             return BUSY
         widget = self._state.widget
-        dpi = info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0
+        os_dpi = info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0
+        dpi = self.placement_scale(info)   # #695: the scale the widget span below was placed with
         # One coordinate space per judgement: the widget span below (and its would-be spot, computed
         # from ``info``) is logical px at ``info``'s scale, and the UIA group is converted with ``dpi``.
         # The monitor's scale is read NOW; a snapshot that disagrees (a live display-scale change in the
         # last tick) decides nothing until the next tick brings a fresh one and the widget is re-sized.
         current = taskbar_utils.current_dpi_for_hwnd(int(info.hwnd))
-        if current is not None and abs(current - dpi) > 1e-3:
+        if current is not None and abs(current - os_dpi) > 1e-3:   # OS snapshot vs OS now
             return BUSY
         width = float(widget.width())
         left = float(widget.pos().x())
@@ -1801,6 +2201,11 @@ class PositionManager(QObject):
         beside the tray."""
         try:
             widget = self._state.widget
+            # A locked widget has ONE spot (#647): both default spots are it, so the yield never sees
+            # a second one to retreat to - covered, it hides and does not move.
+            locked = self.locked_x_for(info, (widget.width(), widget.height()))
+            if locked is not None:
+                return locked
             if widgets_step is None:
                 widgets_step = not self._app_yield.retreated
             pos = self._calculator.calculate_position(info, (widget.width(), widget.height()),
@@ -1912,6 +2317,14 @@ class PositionManager(QObject):
         self._state.config['tray_offset_y'] = defaults.DEFAULT_TRAY_OFFSET_Y
         self.forget_side_placement()
         self._last_applied_geometry = None
+        # A locked widget is locked at the default spot from now on (#647): drop this layout's spot,
+        # and the update below records the default one.
+        key = (self._lock_lookup(self._state.taskbar_info)[0]
+               if self._state.taskbar_info is not None else None)
+        records = self._lock_records()
+        if key is not None and key in records:
+            records.pop(key)
+            self._persist_lock_records(records)
         # We rely on the caller (Widget) to persist this config change to disk if needed.
         self.update_position()
         self.ensure_topmost()
