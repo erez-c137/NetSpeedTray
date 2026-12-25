@@ -1781,7 +1781,8 @@ class PositionManager(QObject):
         layout has none yet - the spot the normal placement gives now, which is where the widget is.
         False (the caller places it normally) when the lock is off or doesn't apply. A recorded spot
         that no longer fits on the bar falls back to the normal placement, logged once, and is kept:
-        it applies again once the bar is back."""
+        it applies again once the bar is back. While the left-end pin applies, no new spot is recorded
+        (the pin places the widget; a spot recorded before pinning is kept for unpinning)."""
         self._forget_lock_records_if_saved_unlocked()
         if not self._lock_on():
             return False
@@ -1807,6 +1808,14 @@ class PositionManager(QObject):
         if normal is None:
             return False
         pos, status = self._locked_spot(info, size, normal)
+        # The left-end pin governs where a pinned widget sits (_apply_geometry outranks the locked x
+        # with it), and Lock only stops its drags: with no spot recorded for this layout yet, record
+        # NONE - the normal (tray-side) spot recorded now is a place the widget never was. A spot
+        # recorded before pinning is kept, so unpinning returns there.
+        pinned = (bool(self._state.config.get('pin_left_edge', False))
+                  and self.left_anchor_spot_x(info) is not None)
+        if status == "none" and pinned:
+            return False
         if status == "none":
             wait = self._lock_record_wait(info)
             if wait is not None:
@@ -1819,7 +1828,10 @@ class PositionManager(QObject):
             self._record_lock(info, size, normal)
             pos = normal
         elif pos is None:
-            if self._lock_fallback_logged != status:
+            if pinned:
+                # The pin places the widget, not the tray-side fallback: nothing to warn about.
+                self._lock_fallback_logged = None
+            elif self._lock_fallback_logged != status:
                 if status == _LOCK_APPS_REACH:   # routine as apps come and go: not a warning
                     self._logger.info("Lock position: %s - placed clear of them until they leave.", status)
                 else:

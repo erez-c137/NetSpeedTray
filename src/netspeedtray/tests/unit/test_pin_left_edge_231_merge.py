@@ -354,3 +354,69 @@ def test_side_graph_and_readout_hug_the_anchor_when_pinned(position, style):
     else:
         assert pin_strip.left() > pin_bounds.left() + margin
         assert pin_strip.right() == pin_bounds.right()
+
+
+# --- Lock position x the pin: the pin governs, no spot is recorded while pinned -----------------
+
+def _locked_pinned(monkeypatch, config):
+    from netspeedtray.tests.unit import test_lock_position_fixed_spot as lock
+    monkeypatch.setattr(PositionManager, "_read_taskbar_alignment", staticmethod(lambda: 1))
+    monkeypatch.setattr("netspeedtray.utils.taskbar_utils.widgets_button_enabled", lambda: False)
+    tb = lock._bottom_bar()
+    tb.tasklist_rect = None          # a Win11 bar: the left end is free for the pin
+    pm, state, saved = lock._manager(config)
+    pm._state.widget.screen.return_value = tb.get_screen()
+    monkeypatch.setattr(pm, "_refresh_left_anchor_layout", lambda info: None)   # no UIA probes here
+    scr = tb.get_screen()
+
+    def refresh():
+        with patch("netspeedtray.core.position_manager.QApplication.screenAt", return_value=scr):
+            lock._refresh(pm, tb)
+    return pm, state, saved, refresh, tb
+
+
+def test_lock_while_pinned_records_no_spot(monkeypatch):
+    config = {"position_locked": True, "pin_left_edge": True}
+    pm, state, saved, refresh, tb = _locked_pinned(monkeypatch, config)
+    refresh()
+    refresh()
+    assert state["pos"].x() == constants.layout.LEFT_ANCHOR_GAP_PX   # the pin places it
+    assert saved == []
+    assert not config.get("locked_positions")
+    # Unpinned (still locked): the spot is recorded then, from where the widget now is.
+    config["pin_left_edge"] = False
+    refresh()
+    assert len(saved) == 1
+    assert state["pos"].x() > 1000
+
+
+def test_spot_recorded_before_pinning_is_kept_and_returned_to(monkeypatch):
+    config = {"position_locked": True}
+    pm, state, saved, refresh, tb = _locked_pinned(monkeypatch, config)
+    refresh()
+    spot = state["pos"]
+    records = dict(pm._lock_records())
+    assert len(saved) == 1
+    config["pin_left_edge"] = True
+    refresh()
+    assert state["pos"].x() == constants.layout.LEFT_ANCHOR_GAP_PX
+    assert pm._lock_records() == records
+    config["pin_left_edge"] = False
+    refresh()
+    assert state["pos"] == spot
+    assert len(saved) == 1
+
+
+def test_no_tray_fallback_warning_while_pinned(monkeypatch):
+    """A recorded spot that doesn't fit while pinned: the pin places the widget, so the "placing the
+    widget by the tray" fallback warning would be false - none is logged."""
+    config = {"position_locked": True}
+    pm, state, saved, refresh, tb = _locked_pinned(monkeypatch, config)
+    refresh()
+    config["pin_left_edge"] = True
+    monkeypatch.setattr(pm, "_locked_spot",
+                        lambda *a, **k: (None, "the locked spot is off the taskbar"))
+    pm._logger = MagicMock()
+    refresh()
+    pm._logger.warning.assert_not_called()
+    assert state["pos"].x() == constants.layout.LEFT_ANCHOR_GAP_PX
