@@ -429,15 +429,18 @@ def widgets_button_span_x(taskbar_info: Any, dpi_scale: float,
             taskbar_utils.physical_to_logical(rect[2], x_origin, scale))
 
 
-def left_end_is_free(taskbar_info: Any, screen: Any,
-                     align: Optional[int]) -> Tuple[bool, Optional[Tuple[float, float]]]:
+def left_end_is_free(taskbar_info: Any, screen: Any, align: Optional[int],
+                     scale: Optional[float] = None) -> Tuple[bool, Optional[Tuple[float, float]]]:
     """Whether the LEFT end of a top/bottom taskbar is free for the left-anchor pin, and the
     Widgets/weather button's x span (logical px) when one is there. ``(False, None)`` when the left
     end is not free: a Win10-style bar with a task list at the left end, a left-aligned Win11
     bar (TaskbarAl = 0; Start + apps grow from the left), or a mirrored (right-to-left Windows)
     bar whose tray/clock sits in the bar's LEFT half - the pin then falls back to the normal
     tray spot. A Widgets button in the bar's RIGHT half belongs to the tray end (a left-aligned bar
-    puts it beside the tray), which says the same thing when the registry read failed."""
+    puts it beside the tray), which says the same thing when the registry read failed.
+    ``scale``: the one the physical rects convert with - the placement's (PositionManager.
+    placement_scale, #695), so the tray midpoint and the button span are in the same logical px the
+    widget is placed in; None falls back to the taskbar's own ``dpi_scale``."""
     if taskbar_utils.valid_rect(getattr(taskbar_info, "tasklist_rect", None)) is not None:
         return False, None
     if align == 0:
@@ -446,7 +449,10 @@ def left_end_is_free(taskbar_info: Any, screen: Any,
     geo = screen.geometry() if screen is not None else None
     if geo is None:
         return True, None
-    dpi = taskbar_info.dpi_scale if taskbar_info.dpi_scale and taskbar_info.dpi_scale > 0 else 1.0
+    if scale and scale > 0:
+        dpi = scale
+    else:
+        dpi = taskbar_info.dpi_scale if taskbar_info.dpi_scale and taskbar_info.dpi_scale > 0 else 1.0
     x_origin = taskbar_utils.screen_origin(taskbar_info)[0]
     # A mirrored (right-to-left Windows) taskbar keeps the clock at the LEFT end: the left end is
     # the tray end there, exactly as on a left-aligned bar. The tray rect's centre in the bar's
@@ -1876,12 +1882,16 @@ class PositionManager(QObject):
             return None
         if edge not in (constants.taskbar.edge.TOP, constants.taskbar.edge.BOTTOM):
             return None   # side bars stay out of scope (the option is greyed out for them)
-        free, span = left_end_is_free(taskbar_info, screen, self._read_taskbar_alignment())
+        # The placement's scale (#695): when Qt's ratio stays out of step with the taskbar's, the
+        # tray-side placement converts the physical rects with Qt's - the pin must too, or its
+        # anchor (and the free-left-end test) lands in different px than the widget is placed in.
+        scale = self.placement_scale(taskbar_info)
+        free, span = left_end_is_free(taskbar_info, screen, self._read_taskbar_alignment(), scale)
         if not free:
             return None
         if span is not None:
             base = int(round(span[1]))
-            self._left_anchor_last_good_store(taskbar_info, screen, base)
+            self._left_anchor_last_good_store(taskbar_info, screen, base, scale)
             return base
         # No Widgets button known. There may be none (or Widgets is off) - the first shell thing on
         # the left is then the bar's left edge itself. But while the button is ENABLED and its span
@@ -1894,38 +1904,45 @@ class PositionManager(QObject):
         # the widget the moment the probe answers; a button that appears, moves or changes width
         # re-anchors off its edge the same way.
         if taskbar_utils.widgets_button_enabled():
-            base = self._left_anchor_last_good_get(taskbar_info, screen)
+            base = self._left_anchor_last_good_get(taskbar_info, screen, scale)
             if base is not None:
                 return base
         return int(screen.geometry().left())
 
-    def _left_anchor_last_good_store(self, taskbar_info: TaskbarInfo, screen: Any, base: int) -> None:
+    def _left_anchor_last_good_store(self, taskbar_info: TaskbarInfo, screen: Any, base: int,
+                                     scale: Optional[float] = None) -> None:
         """Remember the last GOOD anchor under the bar screen's device name (the reworked pin's
-        probe-pending stand-in, PR #604 third-round review), together with the taskbar's DPI scale
-        and the screen geometry it was read at - the two things that would make the stored LOGICAL
-        x stale, so _left_anchor_last_good_get can drop it when either changes."""
+        probe-pending stand-in, PR #604 third-round review), together with the scales and the
+        screen geometry it was read at - the things that would make the stored LOGICAL x stale, so
+        _left_anchor_last_good_get can drop it when any changes. The scales: the taskbar's own
+        (the button's physical size follows it) and the one the x was converted with (``scale``,
+        the placement's - #695: Qt's ratio once it stays out of step with the taskbar's)."""
         try:
             name = screen.name()
         except Exception:  # noqa: BLE001 - a mocked / dying screen: nothing worth caching
             return
         dpi = taskbar_info.dpi_scale if taskbar_info.dpi_scale and taskbar_info.dpi_scale > 0 else 1.0
+        converted = scale if scale and scale > 0 else dpi
         try:
             geo = screen.geometry()
             geo_key = (int(geo.left()), int(geo.top()), int(geo.width()), int(geo.height()))
         except Exception:  # noqa: BLE001
             geo_key = (0, 0, 0, 0)
-        self._left_anchor_last_good = (name, base, dpi, geo_key)
+        self._left_anchor_last_good = (name, base, (dpi, converted), geo_key)
 
-    def _left_anchor_last_good_get(self, taskbar_info: TaskbarInfo, screen: Any) -> Optional[int]:
+    def _left_anchor_last_good_get(self, taskbar_info: TaskbarInfo, screen: Any,
+                                   scale: Optional[float] = None) -> Optional[int]:
         """The cached last-good anchor for this bar's screen, or None: no anchor for THIS screen
         yet, or it went stale. Keyed by the screen (not the taskbar HWND), so an Explorer restart's
         fresh HWND on the same screen still hits - that restart is exactly when the anchor is
         needed. A DPI scale or a geometry change (resolution, arrangement, a scale change) drops
-        it: the cached logical x was read at the old scale / arrangement and could sit anywhere."""
+        it: the cached logical x was read at the old scale / arrangement and could sit anywhere.
+        That includes the placement scale (``scale``, #695) switching between the taskbar's and
+        Qt's: the same physical edge is a different logical x under each."""
         cached = self._left_anchor_last_good
         if cached is None or screen is None:
             return None
-        name, base, dpi, geo_key = cached
+        name, base, (dpi, converted), geo_key = cached
         try:
             if screen.name() != name:
                 return None
@@ -1935,7 +1952,8 @@ class PositionManager(QObject):
         except Exception:  # noqa: BLE001 - a mocked / dying screen
             return None
         cur_dpi = taskbar_info.dpi_scale if taskbar_info.dpi_scale and taskbar_info.dpi_scale > 0 else 1.0
-        if abs(cur_dpi - dpi) > 1e-3:
+        cur_converted = scale if scale and scale > 0 else cur_dpi
+        if abs(cur_dpi - dpi) > 1e-3 or abs(cur_converted - converted) > 1e-3:
             return None
         return base
 
@@ -1994,7 +2012,9 @@ class PositionManager(QObject):
             if info is not None and right_limit is not None:
                 tray = taskbar_utils.valid_rect(info.get_tray_rect())
                 if tray is not None:
-                    dpi = info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0
+                    # The placement's scale (#695) - the one the drag constraint and the drop
+                    # clamp (input_handler) convert the tray edge with.
+                    dpi = self.placement_scale(info)
                     tray_limit = round(tray[0] / dpi) - width - constants.layout.TRAY_EDGE_MIN_GAP_PX
                     # Never pull the widget LEFT of its anchored spot: a degenerate tray rect (a
                     # just-restarted Explorer reports (0, 1032, 0, 1032) for seconds) must not
@@ -2534,9 +2554,13 @@ class PositionManager(QObject):
         width = float(widget.width())
         if width <= 0:
             return None
-        dpi = info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0
+        # As on the tray side: the snapshot is checked against the OS scale NOW, while the UIA group
+        # converts with the scale the anchored span was placed with (#695 - Qt's ratio once it stays
+        # out of step), so the widget span and the app buttons are judged in one coordinate space.
+        os_dpi = info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0
+        dpi = self.placement_scale(info)
         current = taskbar_utils.current_dpi_for_hwnd(int(info.hwnd))
-        if current is not None and abs(current - dpi) > 1e-3:
+        if current is not None and abs(current - os_dpi) > 1e-3:   # OS snapshot vs OS now
             return BUSY
         dx = self._left_anchor_drag_dx()
         anchored_x = self._left_anchor_drag_x(spot)

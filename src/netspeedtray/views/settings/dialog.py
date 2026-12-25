@@ -436,7 +436,8 @@ class SettingsDialog(QDialog):
         if name == "general":
             return GeneralPage(self.i18n, s)
         if name == "widget":
-            return WidgetPage(self.i18n, s, self._open_color_dialog)
+            return WidgetPage(self.i18n, s, self._open_color_dialog,
+                              placement_scale_provider=self._placement_scale)
         if name == "appearance":
             return AppearancePage(self.i18n, s, self._open_font_dialog, self._open_color_dialog)
         if name == "hardware":
@@ -456,6 +457,19 @@ class SettingsDialog(QDialog):
                 notify_callback=self._notify_backup_result,
             )
         raise KeyError(name)
+
+    def _placement_scale(self, info) -> Optional[float]:
+        """The scale the main widget's placement converts ``info``'s physical rects with
+        (PositionManager.placement_scale, #695), or None when it can't be read - the Widget page's
+        pin check then falls back to the taskbar's own scale."""
+        try:
+            pm = getattr(self.parent_widget, "position_manager", None)
+            scale = pm.placement_scale(info) if pm is not None else None
+        except Exception:
+            return None
+        if isinstance(scale, (int, float)) and not isinstance(scale, bool) and scale > 0:
+            return float(scale)
+        return None
 
     def _ensure_page(self, name: str) -> QWidget:
         """The page ``name``, built (and loaded and wired) on first use."""

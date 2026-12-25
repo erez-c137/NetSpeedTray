@@ -6,8 +6,10 @@ The two PRs were reviewed against older mains; these pin what the merge had to c
   `left_anchor_drag_dx` never changes while locked), and the placement still keeps the pin's
   Widgets-button layout current while the locked spot is applied (the pin outranks the locked x in
   _apply_geometry, so its anchor must not go stale).
-* The pinned drop's tray clamp converts with the taskbar's own scale, as _left_anchor_drag_x
-  re-clamps it - not with #695's placement scale, which the tray-relative offset uses.
+* #695's placement scale (Qt's ratio once it stays out of step with the taskbar's) converts every
+  physical rect the pin and the auto-hide ride read - the anchor, the free-left-end test, the
+  last-good cache, both tray clamps (drop and placement), the #24 yield's context and the ride step -
+  exactly as the tray-side placement does. When the two scales agree nothing changes.
 * The graph beside the numbers (#691, left / right, every style) with `slack_on_right`: the readout
   AND its strip hug the anchor; the slack stays on the right.
 """
@@ -113,9 +115,10 @@ def test_locked_placement_still_refreshes_the_left_anchor_layout(monkeypatch):
     assert calls == [info]
 
 
-def test_pinned_drop_clamp_uses_the_taskbar_scale_not_the_placement_scale():
-    """The drop's tray clamp must match _left_anchor_drag_x (taskbar dpi). With #695's placement
-    scale out of step (1.25 vs the bar's 1.0) the old composition clamped ~360 px short."""
+def test_pinned_drop_clamp_uses_the_placement_scale():
+    """The drop's tray clamp converts with the placement's scale (#695) - the scale the drag
+    constraint and _left_anchor_drag_x convert the tray edge with. With the placement at 1.25 and
+    the bar at 1.0 the tray's left edge is 1790 / 1.25 = 1432 logical px."""
     w = _DragWidget({"pin_left_edge": True})
     w.resize(85, 48)
     w.pos = MagicMock(return_value=QPoint(1800, 1040))   # dropped past the tray limit
@@ -128,7 +131,169 @@ def test_pinned_drop_clamp_uses_the_taskbar_scale_not_the_placement_scale():
     with patch("netspeedtray.utils.taskbar_utils.get_taskbar_info",
                return_value=_taskbar(_screen(), dpi=1.0)):
         handler._save_dragged_position()
-    w.update_config.assert_called_once_with({"left_anchor_drag_dx": 1790 - 85 - TGAP - 100})
+    w.update_config.assert_called_once_with({"left_anchor_drag_dx": round(1790 / 1.25) - 85 - TGAP - 100})
+
+
+# --- #695 (Qt's ratio stuck at 1.0, the taskbar at 1.75, a 4K panel) x the pin and the ride -------
+
+GAP = constants.layout.LEFT_ANCHOR_GAP_PX
+BUTTON_RIGHT = 280          # the weather button's right edge, physical px
+NARROW_TRAY = (3300, 2088, 3840, 2160)
+WIDE_TRAY = (2669, 2088, 3840, 2160)   # its midpoint / 1.75 falls in the bar's left half
+
+
+def _setup_695(monkeypatch, tray=NARROW_TRAY, qt_ratio=1.0):
+    """A pinned manager on the #695 state: logical geometry == physical (Qt at 1.0) while the
+    taskbar reports 1.75. ``qt_ratio=1.75`` is the healthy case on the same panel."""
+    monkeypatch.setattr(PositionManager, "_read_taskbar_alignment", staticmethod(lambda: 1))
+    monkeypatch.setattr("netspeedtray.utils.taskbar_utils.widgets_button_enabled", lambda: True)
+    logical = (round(3840 / qt_ratio), round(2160 / qt_ratio))
+    scr = MagicMock()
+    scr.geometry.return_value = QRect(0, 0, *logical)
+    scr.availableGeometry.return_value = QRect(0, 0, logical[0], logical[1] - round(84 / qt_ratio))
+    scr.name.return_value = "\\\\.\\DISPLAY1"
+    scr.devicePixelRatio.return_value = qt_ratio
+    info = MagicMock()
+    info.hwnd = 5151
+    info.dpi_scale = 1.75
+    info.is_primary = True
+    info.get_edge_position.return_value = BOTTOM
+    info.get_screen.return_value = scr
+    info.get_tray_rect.return_value = tray
+    info.tasklist_rect = None
+    info.widgets_extent = (10, 2076, BUTTON_RIGHT, 2160)
+    info.widgets_rect = None
+    info.rect = (0, 2076, 3840, 2160)
+    info.toolbars_rect = None
+    w = MagicMock()
+    w.width.return_value, w.height.return_value = 150, 60
+    w.pos.return_value = QPoint(0, 0)
+    w.screen.return_value = scr
+    w.isVisible.return_value = True
+    pm = PositionManager(WindowState(config={"pin_left_edge": True}, widget=w, taskbar_info=info))
+    pm._last_applied_geometry = None
+    t = [1000.0]
+    pm._calculator._clock = lambda: t[0]
+    pm.placement_scale(info)
+    t[0] += 60.0   # past QT_SCALE_MISMATCH_GRACE_MS
+    assert pm.placement_scale(info) == qt_ratio
+    return pm, w, scr, info
+
+
+def _place(pm, scr, x=3000, y=2090):
+    with patch("netspeedtray.core.position_manager.QApplication.screenAt", return_value=scr):
+        pm._apply_geometry(x, y)
+    return pm._state.widget.move.call_args[0][0]
+
+
+def test_695_pin_sits_clear_of_the_weather_button(monkeypatch):
+    pm, w, scr, info = _setup_695(monkeypatch)
+    # The button ends at physical 280 = Qt 280 here; at the taskbar's 1.75 it read as 160, ON it.
+    assert _place(pm, scr) == BUTTON_RIGHT + GAP
+
+
+def test_695_wide_tray_does_not_turn_the_pin_off(monkeypatch):
+    pm, w, scr, info = _setup_695(monkeypatch, tray=WIDE_TRAY)
+    with patch("netspeedtray.core.position_manager.QApplication.screenAt", return_value=scr):
+        assert pm.left_anchor_spot_x(info, scr) == BUTTON_RIGHT + GAP
+    assert _place(pm, scr) == BUTTON_RIGHT + GAP
+    assert pm.is_left_anchored() is True
+
+
+def test_695_settings_pin_card_judges_the_left_end_in_the_placement_scale(monkeypatch):
+    """The Settings grey-out asks left_end_is_free in the placement's scale (the dialog hands the
+    page PositionManager.placement_scale): a wide tray must not grey the card while the pin
+    applies on the bar."""
+    from netspeedtray.constants.i18n import I18nStrings
+    from netspeedtray.views.settings.pages.widget import WidgetPage
+    pm, w, scr, info = _setup_695(monkeypatch, tray=WIDE_TRAY)
+    page = WidgetPage(I18nStrings("en_US"), on_change=lambda: None,
+                      placement_scale_provider=pm.placement_scale)
+    with patch("netspeedtray.utils.taskbar_utils.get_taskbar_info", return_value=info), \
+            patch("netspeedtray.core.system_events.read_taskbar_alignment", return_value=1):
+        page._sync_pin_card()
+    assert page._pin_card.isEnabled() is True
+
+
+def test_695_dialog_hands_the_widget_page_the_placement_scale():
+    from netspeedtray.views.settings.dialog import SettingsDialog
+    fake = MagicMock()
+    fake.parent_widget.position_manager.placement_scale.return_value = 1.0
+    assert SettingsDialog._placement_scale(fake, object()) == 1.0
+    fake.parent_widget.position_manager.placement_scale.return_value = MagicMock()   # unreadable
+    assert SettingsDialog._placement_scale(fake, object()) is None
+
+
+def test_695_pinned_drop_far_right_does_not_snap_back(monkeypatch):
+    """Drop at x = 3000 (left of the tray at 3300 in Qt px): the saved offset must place the widget
+    at 3000 again - both clamps (the drop's and the placement's) read the tray in Qt px."""
+    pm, w, scr, info = _setup_695(monkeypatch)
+    widget = _DragWidget({"pin_left_edge": True})
+    widget.resize(150, 60)
+    widget.pos = MagicMock(return_value=QPoint(3000, 2090))
+    widget.update_config = MagicMock()
+    handler = InputHandler(widget=widget, position_manager=pm, tray_manager=MagicMock())
+    with patch("netspeedtray.utils.taskbar_utils.get_taskbar_info", return_value=info), \
+            patch("netspeedtray.core.position_manager.QApplication.screenAt", return_value=scr):
+        handler._save_dragged_position()
+    saved = widget.update_config.call_args[0][0]["left_anchor_drag_dx"]
+    assert saved == 3000 - (BUTTON_RIGHT + GAP)
+    pm._state.config["left_anchor_drag_dx"] = saved
+    assert _place(pm, scr) == 3000
+
+
+def test_695_pinned_offset_still_capped_at_the_tray(monkeypatch):
+    pm, w, scr, info = _setup_695(monkeypatch)
+    pm._state.config["left_anchor_drag_dx"] = 5000
+    assert _place(pm, scr) == NARROW_TRAY[0] - 150 - TGAP
+
+
+def test_695_pinned_yield_context_is_in_one_coordinate_space(monkeypatch):
+    from netspeedtray.core.app_overlap_yield import BUSY, OverlapContext
+    pm, w, scr, info = _setup_695(monkeypatch)
+    # The OS scale now matches the snapshot: a context, converting with the placement's scale.
+    monkeypatch.setattr("netspeedtray.utils.taskbar_utils.current_dpi_for_hwnd", lambda h: 1.75)
+    ctx = pm._pinned_overlap_context(info, True, OverlapContext, BUSY)
+    assert ctx is not BUSY and ctx is not None
+    assert ctx.dpi == 1.0
+    assert ctx.widget == (BUTTON_RIGHT + GAP, BUTTON_RIGHT + GAP + 150)
+    # The BUSY check stays against the OS scale (as the tray side's): a live OS change is BUSY,
+    # and Qt's ratio (1.0) differing from the OS one is not.
+    monkeypatch.setattr("netspeedtray.utils.taskbar_utils.current_dpi_for_hwnd", lambda h: 1.5)
+    assert pm._pinned_overlap_context(info, True, OverlapContext, BUSY) == BUSY
+
+
+def test_695_last_good_anchor_is_dropped_when_the_placement_scale_switches(monkeypatch):
+    pm, w, scr, info = _setup_695(monkeypatch)
+    pm._left_anchor_last_good_store(info, scr, 290, 1.75)   # read before #695 engaged
+    assert pm._left_anchor_last_good_get(info, scr, 1.0) is None
+    assert pm._left_anchor_last_good_get(info, scr, 1.75) == 290
+
+
+def test_695_autohide_ride_moves_the_full_slide(monkeypatch):
+    from netspeedtray.tests.unit import test_autohide_ride as ride_tests
+    w = ride_tests._widget()
+    w._autohide_taskbar_info.dpi_scale = 1.75
+    w.position_manager.placement_scale.return_value = 1.0
+    ride_tests._slide(monkeypatch, w, 10)
+    moved = w.move.call_args[0][0]
+    assert (moved.x(), moved.y()) == (ride_tests.DOCK[0], ride_tests.DOCK[1] + 10)   # not + 6
+
+
+def test_scales_agree_the_pin_is_unchanged(monkeypatch):
+    """The healthy case on the same panel (Qt 1.75 == taskbar 1.75): every value is what the
+    taskbar's own scale gave before #695 reached the pin."""
+    pm, w, scr, info = _setup_695(monkeypatch, tray=WIDE_TRAY, qt_ratio=1.75)
+    spot = round(BUTTON_RIGHT / 1.75) + GAP
+    assert _place(pm, scr) == spot
+    pm._state.config["left_anchor_drag_dx"] = 5000
+    w.pos.return_value = QPoint(1, 1)
+    assert _place(pm, scr) == round(WIDE_TRAY[0] / 1.75) - 150 - TGAP
+    from netspeedtray.core.app_overlap_yield import BUSY, OverlapContext
+    monkeypatch.setattr("netspeedtray.utils.taskbar_utils.current_dpi_for_hwnd", lambda h: 1.75)
+    pm._state.config["left_anchor_drag_dx"] = 0
+    ctx = pm._pinned_overlap_context(info, True, OverlapContext, BUSY)
+    assert ctx.dpi == 1.75 and ctx.widget == (spot, spot + 150)
 
 
 # --- the graph beside the numbers (#691) x slack on the right ------------------------------------

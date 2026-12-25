@@ -1101,8 +1101,17 @@ class NetworkSpeedWidget(QWidget):
             mode = MODE_HIDE_ONLY
         else:
             mode = MODE_RIDE
+        # The slide is in physical px: convert it with the scale the widget is placed with (#695 -
+        # Qt's ratio once it stays out of step with the taskbar's), so it rides the full slide.
+        scale = info.dpi_scale
+        try:
+            placed = pm.placement_scale(info) if pm is not None else None
+            if isinstance(placed, (int, float)) and not isinstance(placed, bool) and placed > 0:
+                scale = float(placed)
+        except Exception:
+            pass
         action = _autohide_ride(self).bar_moved(
-            rect, tuple(mon), edge, info.dpi_scale,
+            rect, tuple(mon), edge, scale,
             visible=self.isVisible(), pos=(self.x(), self.y()), mode=mode,
             ride_in_allowed=lambda: self._autohide_ride_in_allowed(info))
         self._apply_autohide_action(action)

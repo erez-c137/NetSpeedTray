@@ -374,11 +374,10 @@ class InputHandler(QObject):
                 tb_info = get_taskbar_info(preferred_screen_name=config.get("preferred_monitor"))
                 edge = tb_info.get_edge_position()
                 dpi_scale = tb_info.dpi_scale if tb_info.dpi_scale > 0 else 1.0
-                # The left-anchor pin converts with the taskbar's own scale (_left_anchor_drag_x
-                # re-clamps with it), so its clamp below must too - not the placement's (#695).
-                anchor_dpi = dpi_scale
                 # The placement's scale (#695): the offset must be measured as calculate_position
-                # will apply it, or the widget jumps on drop when Qt's ratio is out of step.
+                # will apply it, or the widget jumps on drop when Qt's ratio is out of step. The
+                # left-anchor pin's clamp below uses it too - the drag constraint and
+                # _left_anchor_drag_x convert the tray edge with the same scale.
                 try:
                     placed = self.position_manager.placement_scale(tb_info)
                     if isinstance(placed, (int, float)) and not isinstance(placed, bool) and placed > 0:
@@ -412,7 +411,7 @@ class InputHandler(QObject):
                         max_x = geo.left() + geo.width() - width if geo is not None else None
                         tray_rect = valid_rect(tb_info.get_tray_rect())
                         if tray_rect and max_x is not None:
-                            tray_left = round(tray_rect[0] / anchor_dpi)
+                            tray_left = round(tray_rect[0] / dpi_scale)
                             tray_limit = tray_left - width - constants.layout.TRAY_EDGE_MIN_GAP_PX
                             # Never below the anchored spot: a REAL tray rect whose limit lands
                             # left of the anchor (a wide widget) must not pull the saved offset

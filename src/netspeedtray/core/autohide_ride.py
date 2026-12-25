@@ -65,7 +65,8 @@ class AutohideRide:
                   visible: bool, pos: Point, mode: str,
                   ride_in_allowed: Callable[[], bool]) -> RideAction:
         """One LOCATIONCHANGE of the bar. ``rect`` / ``monitor`` in physical px, ``pos`` the widget's
-        current (logical) position. ``ride_in_allowed`` is asked once, when a hidden widget would
+        current (logical) position. ``dpi_scale``: the scale the widget is placed with (the
+        placement's, #695 - not always the taskbar's own). ``ride_in_allowed`` is asked once, when a hidden widget would
         start riding back in."""
         if mode == MODE_OFF:
             return self.cancel()
@@ -97,7 +98,7 @@ class AutohideRide:
             self.sliding = True
             self.dock = pos
         self._last_event_at = self._clock()
-        step = int(round(offset / dpi_scale))   # TaskbarInfo guarantees dpi_scale > 0
+        step = int(round(offset / dpi_scale))   # the caller passes a scale > 0
         e = constants.taskbar.edge
         dx, dy = {e.BOTTOM: (0, step), e.TOP: (0, -step),
                   e.LEFT: (-step, 0), e.RIGHT: (step, 0)}.get(edge, (0, 0))

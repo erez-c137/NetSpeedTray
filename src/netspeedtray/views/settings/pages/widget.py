@@ -31,11 +31,15 @@ class WidgetPage(QWidget):
     layout_changed = pyqtSignal()
 
     def __init__(self, i18n, on_change: Callable[[], None],
-                 color_dialog_callback: Optional[Callable[[str], None]] = None):
+                 color_dialog_callback: Optional[Callable[[str], None]] = None,
+                 placement_scale_provider: Optional[Callable[[Any], Optional[float]]] = None):
         super().__init__()
         self.i18n = i18n
         self.on_change = on_change
         self._color_dialog_callback = color_dialog_callback   # the Mini graph colour swatches
+        # The main widget's placement scale for a taskbar (#695), so the pin card's left-end check
+        # converts the bar's rects exactly as the placement does; None -> the taskbar's own scale.
+        self._placement_scale_provider = placement_scale_provider
         self._setup_ui()
 
     def _setup_ui(self) -> None:
@@ -329,6 +333,19 @@ class WidgetPage(QWidget):
             note.setVisible(show)
             self.layout_changed.emit()
 
+    def _placement_scale_for(self, info: Any) -> Optional[float]:
+        """The placement's scale for ``info`` (placement_scale_provider), or None."""
+        provider = getattr(self, "_placement_scale_provider", None)
+        if provider is None:
+            return None
+        try:
+            scale = provider(info)
+        except Exception:
+            return None
+        if isinstance(scale, (int, float)) and not isinstance(scale, bool) and scale > 0:
+            return float(scale)
+        return None
+
     def _sync_pin_card(self) -> None:
         """Grey the left-anchor pin out where it would silently do nothing, and say why - on the
         card (tooltip, the rc.2 G6 precedent the Hardware page uses), on the switch's accessible
@@ -387,7 +404,11 @@ class WidgetPage(QWidget):
                         align = read_taskbar_alignment()
                     except Exception:
                         align = None   # registry unreadable: left_end_is_free still decides
-                    free, _span = left_end_is_free(info, info.get_screen(), align)
+                    # In the placement's own scale (#695): a wide tray judged at the taskbar's
+                    # scale while the widget is placed at Qt's would grey the card for a pin
+                    # that applies (or the reverse).
+                    free, _span = left_end_is_free(info, info.get_screen(), align,
+                                                   self._placement_scale_for(info))
                     if not free:
                         kind = "left_busy"
             except Exception:
