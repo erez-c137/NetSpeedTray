@@ -2122,7 +2122,15 @@ class PositionManager(QObject):
                     anchored = True
             except Exception:
                 self._logger.debug("Left-anchor pin could not resolve an anchor; keeping x=%s", x)
-        self._left_anchored = anchored
+        if anchored != self._left_anchored:
+            self._left_anchored = anchored
+            # The paint reads it (slack_on_right: which side the spare width goes): repaint now, not
+            # on the next data tick, or the readout sits on the wrong side until then. The widget is
+            # the main one or a mirror - each paints from its own manager's flag, nothing cached.
+            try:
+                self._state.widget.update()
+            except Exception:  # noqa: BLE001 - a dying / mocked widget: the next paint catches up
+                pass
         new_rect = QRect(x, y, self._state.widget.width(), self._state.widget.height())
 
         # A drag owns the position until its drop saves the new spot. Not every reposition path checks

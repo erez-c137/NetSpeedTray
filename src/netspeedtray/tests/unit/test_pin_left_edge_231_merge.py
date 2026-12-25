@@ -420,3 +420,19 @@ def test_no_tray_fallback_warning_while_pinned(monkeypatch):
     refresh()
     pm._logger.warning.assert_not_called()
     assert state["pos"].x() == constants.layout.LEFT_ANCHOR_GAP_PX
+
+
+# --- the anchored flag drives the paint: a change repaints at once ------------------------------
+
+def test_a_change_in_left_anchored_repaints_the_widget(monkeypatch):
+    pm, w, scr, info = _setup_695(monkeypatch, qt_ratio=1.75)
+    w.update.reset_mock()
+    _place(pm, scr)                       # not anchored -> anchored
+    assert pm.is_left_anchored() is True
+    assert w.update.call_count == 1
+    _place(pm, scr, x=3001)               # still anchored: no extra repaint
+    assert w.update.call_count == 1
+    pm._state.config["pin_left_edge"] = False
+    _place(pm, scr, x=1500)               # anchored -> not
+    assert pm.is_left_anchored() is False
+    assert w.update.call_count == 2
