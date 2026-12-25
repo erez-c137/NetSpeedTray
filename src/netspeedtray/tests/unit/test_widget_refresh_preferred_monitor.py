@@ -56,7 +56,7 @@ def patched_taskbar(monkeypatch):
         return tb
 
     monkeypatch.setattr(widget_main, "get_taskbar_info", fake_get_taskbar_info)
-    monkeypatch.setattr(widget_main, "is_taskbar_visible", lambda tb: True)
+    monkeypatch.setattr(widget_main, "is_taskbar_visible", lambda tb, **_: True)
     monkeypatch.setattr(widget_main, "is_taskbar_obstructed", lambda tb, hwnd: False)
     monkeypatch.setattr(widget_main.win32gui, "GetForegroundWindow", lambda: 0)
     return calls
