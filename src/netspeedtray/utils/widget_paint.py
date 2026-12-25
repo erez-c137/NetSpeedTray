@@ -698,7 +698,10 @@ def _draw_segment(painter: QPainter, renderer: WidgetRenderer, key: str, width: 
                                      identity_color=metrics.identity_band_color,
                                      identity_solid=metrics.identity_band_solid,
                                      identity_ssid=metrics.identity_ssid, y_offset=y_offset,
-                                     right_align=not slack_on_right)
+                                     right_align=not slack_on_right,
+                                     left_inset=(_pinned_margin_inset(height)
+                                                 if slack_on_right and config.hide_arrows
+                                                 and layout != "vertical" else 0))
     elif key == "cpu" and cpu_slot:
         _draw_hw(painter, renderer, width, height, config, metrics, layout, True, False,
                  x_offset=x_offset, y_offset=y_offset)
@@ -1196,6 +1199,19 @@ def _composite_layers(painter: QPainter, graph: QImage, text: QImage) -> None:
         painter.restore()
 
 
+def _pinned_margin_inset(height: int) -> int:
+    """How far a left-anchored readout with no arrow cell is pushed right (see _draw_content): room
+    for the wider of the pause glyph's margin placement (_pause_glyph_rects) and the connection rail
+    (_conn_rail_rect, its width bounded by the whole widget height) with the larger of their clear
+    pads either side. Fixed per widget height - never by the values, the mark or the pause state."""
+    r = constants.renderer
+    glyph_h = max(r.PAUSE_GLYPH_MIN_HEIGHT, min(r.PAUSE_GLYPH_MAX_HEIGHT, height * r.PAUSE_GLYPH_MARGIN_HEIGHT_RATIO))
+    glyph_w = glyph_h * r.PAUSE_GLYPH_WIDTH_RATIO
+    rail_w = max(float(r.CONN_RAIL_MIN_WIDTH_PX), round(height * r.CONN_RAIL_WIDTH_RATIO))
+    pad = max(r.PAUSE_GLYPH_MARGIN_PAD, r.CONN_RAIL_PAD_PX)
+    return int(math.ceil(max(glyph_w, rail_w) + 2 * pad))
+
+
 def _draw_content(painter: QPainter, rect: QRect, renderer: WidgetRenderer, config: RenderConfig,
                   metrics: WidgetMetrics, *, layout_mode: str, cycle_mode: str,
                   network_width: Optional[int], font: Optional[QFont],
@@ -1236,7 +1252,14 @@ def _draw_content(painter: QPainter, rect: QRect, renderer: WidgetRenderer, conf
     # metrics during the draw, not before - so we run one draw onto a throwaway surface (the
     # mini-graph's point cache, keyed by data, is simply warmed by it).
     align_dx = 0
-    if (not slack_on_right and (mode == "side_by_side" or config.widget_display_mode == "cycle")
+    # A left-anchored widget with no arrow cell ("Hide arrows") still needs the free LEFT margin the
+    # tray side gets from its right-align: the connection rail (2.3 C10) and the pause glyph live
+    # there. So it is shifted right by a fixed inset (_pinned_margin_inset) - mark or no mark, so the
+    # digits never move when one appears - capped at the full right-align shift, never more.
+    pinned_inset = (_pinned_margin_inset(height)
+                    if slack_on_right and config.hide_arrows and layout_mode != "vertical" else 0)
+    if ((not slack_on_right or pinned_inset > 0)
+            and (mode == "side_by_side" or config.widget_display_mode == "cycle")
             and layout_mode != "vertical" and width > 0):
         stashed_graph_painter = getattr(renderer, "_graph_painter", None)
         renderer._graph_painter = None   # the probe measures text only: no graph into the live layer
@@ -1261,6 +1284,12 @@ def _draw_content(painter: QPainter, rect: QRect, renderer: WidgetRenderer, conf
                 # Keep deliberate breathing room from the tray-side edge so the right-anchored readout
                 # doesn't crowd the tray-overflow chevron.
                 align_dx = max(0, width - content_right - constants.renderer.RIGHT_ANCHOR_PADDING)
+                if slack_on_right:
+                    # Only what the inset still needs (a side_by_side network slot already moved
+                    # its readout up to its spare width - draw_network_speeds' left_inset), never
+                    # past the tray side's own shift.
+                    need = constants.renderer.TEXT_MARGIN + pinned_inset - bounds.x()
+                    align_dx = max(0, min(align_dx, need))
         except Exception:
             align_dx = 0
         finally:

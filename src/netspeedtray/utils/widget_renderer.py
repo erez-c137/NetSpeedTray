@@ -1082,7 +1082,7 @@ class WidgetRenderer:
             
         painter.fillRect(rect, self._cached_bg_color)
 
-    def draw_network_speeds(self, painter: QPainter, upload: float, download: float, width: int, height: int, config: RenderConfig, layout_mode: str = 'vertical', x_offset: int = 0, slot_width: Optional[int] = None, fixed_width: Optional[int] = None, identity_text: Optional[str] = None, identity_color: Optional[str] = None, identity_solid: bool = False, identity_ssid: Optional[str] = None, y_offset: int = 0, right_align: bool = True) -> None:
+    def draw_network_speeds(self, painter: QPainter, upload: float, download: float, width: int, height: int, config: RenderConfig, layout_mode: str = 'vertical', x_offset: int = 0, slot_width: Optional[int] = None, fixed_width: Optional[int] = None, identity_text: Optional[str] = None, identity_color: Optional[str] = None, identity_solid: bool = False, identity_ssid: Optional[str] = None, y_offset: int = 0, right_align: bool = True, left_inset: int = 0) -> None:
         """Draws current upload and download speeds.
 
         identity_text: optional network-identity band tag (e.g. "5G") drawn to the right of the unit
@@ -1093,6 +1093,9 @@ class WidgetRenderer:
         taskbar stacks its segments in bands down the widget.
         right_align: when True (tray-side dock), spare slot_width lands on the left so the readout
         hugs the hardware / tray; when False (left-anchored pin), spare width stays on the right.
+        left_inset: with right_align False, push the readout this far right inside its slot - at most
+        the slot's spare width, the shift right_align would make - so a pinned readout with no arrow
+        cell keeps a left margin for the connection rail / pause glyph (widget_paint._draw_content).
         """
         try:
             cols = self._speed_columns(upload, download, config)
@@ -1117,6 +1120,8 @@ class WidgetRenderer:
             block_width = max_arrow_width + arrow_gap + number_area_width + unit_gap + max_unit_width + identity_reserve
             if right_align and slot_width and slot_width > block_width + 2 * margin:
                 x_offset += slot_width - block_width - 2 * margin
+            elif left_inset > 0 and slot_width and slot_width > block_width + 2 * margin:
+                x_offset += min(left_inset, slot_width - block_width - 2 * margin)
 
             # Fixed Offsets (Arrow and Number start are fixed)
             arrow_x = x_offset + margin
