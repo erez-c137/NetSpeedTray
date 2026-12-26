@@ -15,8 +15,9 @@ colour. The promises checked here:
   * the paused cue wins the arrow cell (and the rail); with "Hide arrows" the rail, never a pip, at the
     same place at any value, and the values are dimmed; High Contrast paints both cues in WindowText and
     the values in GrayText; one palette (>= 3:1 on every taskbar) for the pip and the rail;
-  * docked at the taskbar's left end with "Hide arrows" the rail and the pause glyph keep their margin
-    (a fixed inset, capped at the tray side's right-align shift; side bars untouched);
+  * docked at the taskbar's left end with "Hide arrows" the rail and the pause glyph keep the tray
+    side's margin (a fixed inset, capped at the tray side's right-align shift; side bars untouched) -
+    the glyph only where that margin fits it, checked in the real font (none at default sizes);
   * the pip is the same in RTL and round; the side bar's unit row dims with the values;
     the mark's colours follow the taskbar's theme, not the text colour.
 """
@@ -326,16 +327,44 @@ def test_hide_arrows_draws_the_rail_inside_the_widget_off_the_text(q_app, theme,
 PAUSE_IN_MARGIN = ("two_row", "small_taskbar", "side_by_side", "cycle_download_phase")
 
 
+@pytest.fixture
+def real_font(q_app):
+    """The app's real default font, loaded from its file for ONE test (test_hw_suffix_no_source's
+    module-wide twin would leave it loaded for this module's fallback-font tests)."""
+    import os
+    from PyQt6.QtGui import QFontDatabase
+    fonts = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+    for file, family in (("SegUIVar.ttf", "Segoe UI Variable"), ("segoeui.ttf", "Segoe UI")):
+        path = os.path.join(fonts, file)
+        font_id = QFontDatabase.addApplicationFont(path) if os.path.exists(path) else -1
+        if font_id >= 0:
+            yield family
+            QFontDatabase.removeApplicationFont(font_id)
+            return
+    pytest.skip("no Segoe UI font file on this machine")
+
+
+@pytest.mark.parametrize("font_size", [9, 12])
 @pytest.mark.parametrize("layout", PAUSE_IN_MARGIN)
-def test_pinned_hide_arrows_keeps_the_pause_glyph(q_app, theme, layout):
+def test_pinned_hide_arrows_pause_glyph_follows_the_tray_side(q_app, theme, real_font, layout, font_size):
+    """In the REAL font (VM pass 2.3.1, bug 3): the offscreen platform's fallback font paints every
+    character 12 px wide, so the widget's one-digit worst-case reserve ("8888.8" sized, "888.8" drawn)
+    read as a 12 px margin and the margin glyph (12.4 px with its pads at 48 px) fit - in Segoe UI the
+    digit is ~7 px and it never does, pinned or not: dimming alone, by design (the glyph never widens
+    the widget). The pin keeps the tray side's outcome either way; with a margin to give (a wider
+    reserve) the pinned inset makes room for the glyph left of the readout."""
     theme("dark")
     over, kind, small, phase = NO_ARROW_LAYOUTS[layout]
-    cfg = g._config(dict(over, hide_arrows=True))
+    cfg = g._config(dict(over, hide_arrows=True, font_family=real_font, font_size=font_size))
     _a, tray, _ = _paint(cfg, kind, small, phase, None, paused=True)
     _a, pin, _ = _paint(cfg, kind, small, phase, None, paused=True, pinned=True)
-    assert len(tray.pause_glyph_rects) == 1
-    assert len(pin.pause_glyph_rects) == 1, f"{layout}: pinned lost the pause glyph"
-    assert pin.pause_glyph_rects[0].right() < pin.get_content_bounds().left()
+    assert len(pin.pause_glyph_rects) == len(tray.pause_glyph_rects), layout
+    for r in (tray, pin):
+        for glyph in r.pause_glyph_rects:
+            assert glyph.right() < r.get_content_bounds().left()
+    _a, wide, _ = _paint(cfg, kind, small, phase, None, paused=True, pinned=True, extra_slot=40)
+    assert len(wide.pause_glyph_rects) == 1, f"{layout}: the pinned inset left no room for the glyph"
+    assert wide.pause_glyph_rects[0].right() < wide.get_content_bounds().left()
 
 
 @pytest.mark.parametrize("paused", [False, True])
