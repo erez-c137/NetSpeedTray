@@ -476,6 +476,19 @@ class TestMirrorRefresh:
         assert names.index("position_manager.update_position") < names.index("setVisible")
         m.position_manager.update_position.assert_called_once()
 
+    def test_a_hidden_mirror_whose_placed_spot_is_vetoed_stays_hidden(self, per_monitor):
+        """VM pass 2.3.1 #3 bug C: a return judged at 2009 showed the mirror at 2165, over Start. The
+        spot it was placed at for the show is judged first."""
+        m = _refresh_host(visible=False)
+        m.position_manager.is_yielding_to_apps.return_value = False
+        m.position_manager.app_yield_holds_first_show.return_value = False
+        m.position_manager.app_yield_vetoes_show.return_value = True
+        MirrorWidget.refresh(m, _tb(400, "C"), 0)
+        m.setVisible.assert_not_called()
+        names = [c[0] for c in m.mock_calls]
+        assert names.index("position_manager.update_position") < names.index(
+            "position_manager.app_yield_vetoes_show")
+
     def test_a_hidden_mirror_waits_for_the_first_reading_of_its_bar(self, per_monitor):
         m = _refresh_host(visible=False)
         m.position_manager.is_yielding_to_apps.return_value = False
@@ -943,6 +956,18 @@ class TestSideWatcherNeverPerMirror:
         m.dead = True
         m._refresh_after_yield_change()
         assert calls == [real_mirror.tb]
+
+    def test_a_yield_flip_places_the_mirror_from_the_layout_its_probe_landed(self, real_mirror, monkeypatch):
+        """VM pass 2.3.1 #3 bug C: the cached bar is up to a tick old - its Widgets box is re-read from
+        the layout the yield's probe just landed (taskbar_utils.with_current_widgets_box)."""
+        m = real_mirror.mirror
+        fresh = SimpleNamespace(hwnd=real_mirror.tb.hwnd)
+        calls = []
+        monkeypatch.setattr(m, "refresh", lambda tb, fg: calls.append(tb))
+        monkeypatch.setattr(mirror_mod.taskbar_utils, "with_current_widgets_box",
+                            lambda tb: fresh if tb is real_mirror.tb else tb)
+        m._refresh_after_yield_change()
+        assert calls == [fresh]
 
     def test_a_retired_mirror_ignores_a_queued_yield_refresh(self, real_mirror, monkeypatch):
         """Review L2: a yield flip queues a 0 ms refresh; the same pass destroys the mirror - the refresh

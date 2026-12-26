@@ -647,7 +647,7 @@ def refresh(monkeypatch):
     monkeypatch.setattr(widget_main, "is_window_on_screen", lambda h: bool(h))
 
     def run(yielded=False, keep_visible=False, obstructed=False, visible=True, holds_first_show=False,
-            live=None):
+            live=None, vetoes=False):
         """``live``: an AppOverlapYield whose real state the gate reads (sync / yielded / hold)."""
         state["obstructed"] = obstructed
         w = MagicMock()
@@ -661,6 +661,7 @@ def refresh(monkeypatch):
         w.position_manager.refresh_float_state.return_value = None     # not free-floating
         w.position_manager.is_yielding_to_apps.return_value = yielded
         w.position_manager.app_yield_holds_first_show.return_value = holds_first_show
+        w.position_manager.app_yield_vetoes_show.return_value = vetoes
         if live is not None:
             w.position_manager.sync_app_overlap.side_effect = lambda _tb: live.sync()
             w.position_manager.is_yielding_to_apps.side_effect = lambda: live.yielded
@@ -2456,3 +2457,42 @@ def test_a_hidden_widget_is_placed_before_it_is_shown(refresh):
     names = [c[0] for c in w.mock_calls]
     shown_at = w.mock_calls.index(call.setVisible(True))
     assert "position_manager.update_position" in names[:shown_at]
+
+
+# --- judge the spot it will show at (VM pass 2.3.1 #3, bug C) ------------------------------------------
+
+
+def test_a_return_is_re_judged_at_the_spot_the_widget_was_placed_for_its_show(rig):
+    """The return was judged at the spot the context computed (room); placed, the widget sits
+    elsewhere - on Start. Judged there before the show, it is yielded again, and nothing shows."""
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    r.start(_crowded_from(PIN_X + PIN_W + 60))   # room at the judged spot
+    assert not r.y.yielded
+    placed = (PIN_X + 156, PIN_X + 156 + PIN_W)   # where the placement actually put it
+    assert r.y.vetoes_show(placed) is True
+    assert r.y.yielded and r.pending_probe()      # aside, and measuring again
+    assert r.y.vetoes_show(placed) is False       # already aside: nothing more to decide
+
+
+def test_the_spot_check_lets_a_clear_spot_show_and_never_touches_the_tray_side(rig):
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    r.start(_crowded_from(PIN_X + PIN_W + 60))
+    assert r.y.vetoes_show((PIN_X, PIN_X + PIN_W)) is False and not r.y.yielded
+    tray = rig(OWNER_WIDGET_X)
+    tray.start(CENTERED)
+    assert tray.y.vetoes_show((1100.0, 1250.0)) is False       # over the apps, but not the pin's call
+    unknown = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    unknown.y.sync()
+    assert unknown.y.vetoes_show((PIN_X, PIN_X + PIN_W)) is False   # no reading yet: nothing known
+
+
+def test_the_gate_keeps_a_widget_hidden_when_its_placed_spot_is_vetoed(refresh):
+    w = refresh(yielded=False, visible=False, vetoes=True)
+    w.setVisible.assert_not_called()
+    names = [c[0] for c in w.mock_calls]
+    assert names.index("position_manager.update_position") < names.index("position_manager.app_yield_vetoes_show")
+
+
+def test_the_gate_shows_a_widget_whose_placed_spot_is_clear(refresh):
+    w = refresh(yielded=False, visible=False, vetoes=False)
+    w.setVisible.assert_called_once_with(True)

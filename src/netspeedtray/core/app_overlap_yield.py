@@ -343,6 +343,30 @@ class AppOverlapYield(QObject):
         probing = self._inflight or self._probe_timer.isActive()
         return probing and held_ms < t.APP_YIELD_FIRST_JUDGEMENT_PROBE_MAX_MS
 
+    def vetoes_show(self, widget: Span) -> bool:
+        """Judge, then show (VM pass 2.3.1 #3, bug C): a HIDDEN widget about to be shown has just been
+        placed at ``widget`` (logical px, the space the group is converted to) - True when the last
+        landed group reaches THAT spot, and the widget is yielded again (the caller keeps it hidden).
+        The return was judged at the spot the context computed; placed, a pinned widget could land
+        elsewhere (a Widgets label that grew back with the room), over Start, for 1.6 s until the
+        next probe. Only a context that asked for ``decide_before_show`` (the pin), only while hiding
+        is on, never against a user's drop (suppressed) or an unknown layout."""
+        if not (self._enabled and not self._suspended and self._hwnd and self._decide_first
+                and self._may_hide):
+            return False
+        if self._state.yielded or self._state.suppressed or self._model is None:
+            return False
+        if not group_reaches_widget(self._model, widget):
+            return False
+        self._state.yielded = True
+        self._state.clear_since = None
+        self._log.info("App buttons reach the spot the widget would show at (group %.0f..%.0f, widget "
+                       "%.0f..%.0f): staying aside until there is room.", self._model[0], self._model[1],
+                       widget[0], widget[1])
+        self._mark_active()
+        self._schedule(0)
+        return True
+
     @property
     def attached_hwnd(self) -> int:
         return self._hwnd

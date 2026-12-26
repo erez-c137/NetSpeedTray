@@ -12,6 +12,7 @@ import ctypes
 import threading
 import time
 from ctypes import wintypes, windll, byref, Structure
+import dataclasses
 from dataclasses import dataclass
 from typing import Tuple, Optional, List, Any, Dict
 import psutil
@@ -981,6 +982,40 @@ def taskbar_layout_for(taskbar_hwnd: Optional[int]):
         return apps, "uia", widgets, pending
     rect = find_apps_rect(taskbar_hwnd)
     return rect, ("hwnd" if rect is not None else None), widgets, pending
+
+
+def current_widgets_extent(taskbar_hwnd: Optional[int], bar_rect: Any,
+                           is_primary: bool) -> Optional[Tuple[int, int, int, int]]:
+    """The Widgets box ``get_taskbar_info`` would put in a TaskbarInfo for this bar NOW (same rules:
+    a layout probed on another edge / thickness is no answer, nor an aged one on the primary). Read
+    from the layout cache - non-blocking."""
+    if not taskbar_hwnd:
+        return None
+    _apps, _source, widgets, _pending = taskbar_layout_for(taskbar_hwnd)
+    if not taskbar_layout_matches_bar(taskbar_hwnd, bar_rect, is_primary=is_primary):
+        return None
+    if is_primary and widgets is not None and taskbar_layout_aged(taskbar_hwnd):
+        return None
+    return widgets
+
+
+def with_current_widgets_box(info: Any) -> Any:
+    """``info`` with its Widgets box re-read from the layout cache, when it changed since the snapshot
+    was taken (a TaskbarInfo is a snapshot: up to a tick old). A probe that just landed can carry a
+    Widgets button that grew back with the room the apps left - its label reappears the moment the
+    bar has space - so a judgement or a placement from the older snapshot anchored a pinned widget
+    off the compact button, 156 px left of where it then showed (VM pass 2.3.1 #3, bug C). Anything
+    but a real TaskbarInfo is returned unchanged."""
+    if not isinstance(info, TaskbarInfo) or not info.hwnd:
+        return info
+    try:
+        fresh = current_widgets_extent(info.hwnd, info.rect, bool(info.is_primary))
+    except Exception as e:  # noqa: BLE001 - the snapshot stands
+        logger.debug("Re-reading the Widgets box for HWND %s failed: %s", info.hwnd, e)
+        return info
+    if fresh == info.widgets_extent:
+        return info
+    return dataclasses.replace(info, widgets_extent=fresh)
 
 
 def get_apps_extent(taskbar_hwnd: Optional[int]) -> Tuple[Optional[Tuple[int, int, int, int]], Optional[str]]:

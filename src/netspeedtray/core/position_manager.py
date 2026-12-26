@@ -2427,6 +2427,21 @@ class PositionManager(QObject):
         shown (a pinned spot, VM pass 2.3.1 bug A - AppOverlapYield.holds_first_show)."""
         return self._app_yield.holds_first_show
 
+    def app_yield_vetoes_show(self) -> bool:
+        """Judge, then show: the HIDDEN widget has just been placed for its show - True (and yielded
+        again) when the app buttons of the last reading reach the spot it now sits at. The pinned
+        context only (AppOverlapYield.vetoes_show); VM pass 2.3.1 #3, bug C: a return judged at one
+        spot showed the widget at another, over Start."""
+        widget = self._state.widget
+        try:
+            left = float(widget.pos().x())
+            width = float(widget.width())
+        except Exception:
+            return False
+        if width <= 0:
+            return False
+        return self._app_yield.vetoes_show((left, left + width))
+
     def is_yielding_to_apps(self) -> bool:
         """True while the widget steps aside for app buttons that reach it (#24)."""
         return self._app_yield.yielded
@@ -2590,6 +2605,11 @@ class PositionManager(QObject):
         taskbar snapshot - one coordinate space per judgement, as on the tray side. Dropping a
         dragged pinned widget onto the app buttons saves ``left_anchor_drop_offset`` (the pinned
         counterpart of ``app_overlap_drop_offset``) until seen clear once or reset."""
+        # The anchored spot from the Widgets box of the probe being judged, not the (up to a tick old)
+        # snapshot's: the button's label grows back with the room the apps leave, and a return judged
+        # off the compact button showed a mirror 156 px further right - over Start (VM pass 2.3.1 #3,
+        # bug C). The placement that follows reads the same cache.
+        info = taskbar_utils.with_current_widgets_box(info)
         spot = self.left_anchor_spot_x(info)
         if spot is None:
             return None

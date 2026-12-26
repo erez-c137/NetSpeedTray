@@ -331,6 +331,10 @@ class MirrorWidget(QWidget):
                 if not self._resize_if_needed(tb):
                     self.position_manager.update_position(fresh_taskbar_info=tb, _float_refreshed=True)
                 placed = True
+                # ...and judge THAT spot before the show (VM pass 2.3.1 #3, bug C: a return judged at
+                # 2009 showed this mirror at 2165, over Start, for 1.6 s). Pinned spot only.
+                if self.position_manager.app_yield_vetoes_show() is True:
+                    visible = False
             if self.isVisible() != visible:
                 self.setVisible(visible)
             if not visible:
@@ -357,7 +361,9 @@ class MirrorWidget(QWidget):
             fg = int(win32gui.GetForegroundWindow() or 0)
         except Exception:
             fg = 0
-        self.refresh(self._tb, fg)
+        # The cached taskbar is up to a tick old: its Widgets box from the layout the yield's probe just
+        # landed, so the mirror is placed where that reading judged it (VM pass 2.3.1 #3, bug C).
+        self.refresh(taskbar_utils.with_current_widgets_box(self._tb), fg)
 
     def note_foreground_change(self) -> None:
         """A new foreground window may have added an app button to THIS bar: the yield measures it."""

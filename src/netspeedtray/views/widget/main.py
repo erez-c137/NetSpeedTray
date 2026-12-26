@@ -962,7 +962,14 @@ class NetworkSpeedWidget(QWidget):
                     # Qt applies a hidden window's new geometry as it shows it, so it appears there.
                     self.position_manager.update_position(fresh_taskbar_info=taskbar_info,
                                                           _float_refreshed=True)
-                self.setVisible(should_be_visible)
+                    # ...and judge THAT spot before the show (VM pass 2.3.1 #3, bug C): the yield's
+                    # return was judged where its context put the widget; placed from a fresher bar
+                    # layout it can sit elsewhere - on Start. Pinned spot only; ``is True``: a
+                    # stand-in position manager never vetoes.
+                    if self.position_manager.app_yield_vetoes_show() is True:
+                        should_be_visible = False
+                if self.isVisible() != should_be_visible:
+                    self.setVisible(should_be_visible)
 
             # Only update position if we are supposed to be visible.
             if self.isVisible():

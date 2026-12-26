@@ -866,6 +866,59 @@ def test_pinned_context_asks_to_be_judged_before_the_first_show(monkeypatch):
     tray = pm._app_overlap_context()
     assert not isinstance(tray, OverlapContext) or tray.decide_before_show is False
 
+def _real_bar(monkeypatch, scr, *, hwnd=6161, widgets_extent):
+    """A real TaskbarInfo (dataclasses.replace works on it) for a secondary bottom bar on ``scr``."""
+    TaskbarInfo = taskbar_utils.TaskbarInfo
+    monkeypatch.setattr(TaskbarInfo, "get_screen", lambda self: scr)
+    monkeypatch.setattr(TaskbarInfo, "get_tray_rect", lambda self: None)
+    monkeypatch.setattr(TaskbarInfo, "get_edge_position", lambda self: BOTTOM)
+    monkeypatch.setattr(taskbar_utils, "_widgets_toggle_on", lambda: True)
+    return TaskbarInfo(hwnd=hwnd, tray_hwnd=None, tasklist_rect=None, rect=(0, 1032, 1920, 1080),
+                       screen_name=scr.name(), screen_geometry=(0, 0, 1920, 1080),
+                       work_area=(0, 0, 1920, 1032), dpi_scale=1.0, is_primary=False, height=48,
+                       widgets_extent=widgets_extent)
+
+
+@contextmanager
+def _landed(hwnd, **entry):
+    with taskbar_utils._layout_lock:
+        taskbar_utils._store_landed_layout(hwnd, entry)
+    try:
+        yield
+    finally:
+        with taskbar_utils._layout_lock:
+            taskbar_utils._layout_by_hwnd.pop(int(hwnd), None)
+
+
+COMPACT_WIDGETS = (15, 1032, 81, 1080)     # icon only, while the bar is crowded
+FULL_WIDGETS = (9, 1032, 237, 1080)        # the label grew back with the room the apps left
+
+
+def test_pinned_context_judges_the_widgets_box_of_the_probe_that_landed(monkeypatch):
+    """VM pass 2.3.1 #3 bug C: the bar's TaskbarInfo is a snapshot up to a tick old; the probe being
+    judged already has the Widgets label grown back (it reappears with the room the apps leave).
+    Judged off the snapshot's compact button the return said "room" at 89..; the mirror then showed
+    at 245.., over Start, for 1.6 s. The pinned spot comes from the landed layout."""
+    _pin_alignment(monkeypatch, 1)
+    scr = _screen(0, 1920)
+    tb = _real_bar(monkeypatch, scr, widgets_extent=COMPACT_WIDGETS)
+    pm, _widget = _manager({"pin_left_edge": True, "hide_when_apps_cover": True}, scr, taskbar=tb)
+    pm._app_overlap_info = tb
+    with _landed(tb.hwnd, widgets=FULL_WIDGETS, group=(324, 1032, 1710, 1080), bar=tb.rect):
+        ctx = pm._app_overlap_context()
+    assert isinstance(ctx, OverlapContext)
+    assert ctx.widget == (237 + GAP, 237 + GAP + 85)      # not (81 + GAP, ...): the stale snapshot
+
+
+def test_a_snapshot_whose_widgets_box_is_current_is_used_as_it_is(monkeypatch):
+    scr = _screen(0, 1920)
+    tb = _real_bar(monkeypatch, scr, widgets_extent=FULL_WIDGETS)
+    with _landed(tb.hwnd, widgets=FULL_WIDGETS, bar=tb.rect):
+        assert taskbar_utils.with_current_widgets_box(tb) is tb
+    stand_in = _taskbar(scr, widgets_extent=COMPACT_WIDGETS)
+    assert taskbar_utils.with_current_widgets_box(stand_in) is stand_in   # not a TaskbarInfo
+
+
 def test_pinned_context_falls_back_when_the_pin_does_not_apply(monkeypatch):
     """Left-aligned bar (the pin falls back to the tray spot): the yield judges the widget where
     the placement put it - not the anchored spot."""
