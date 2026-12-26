@@ -153,6 +153,9 @@ class OverlapContext:
     # The weather text's extent was known when ``tray_spot_clear`` was judged (False: unknown, which
     # also reads as not clear). Hiding off only: one unknown reading never drops the tray-spot hold.
     tray_spot_text_known: bool = True
+    # Extra gap (logical px) a YIELDED widget needs before it shows again (0: one gap to hide and to
+    # show, the tray side's rule since rc.5). The pinned context sends PINNED_YIELD_RETURN_MARGIN_PX.
+    return_margin: float = 0.0
 
 
 def group_span(group_rect, dpi: float, x_origin: float = 0.0) -> Optional[Span]:
@@ -716,8 +719,13 @@ class AppOverlapYield(QObject):
         # the next judgement - hiding moves nothing (the hidden widget is judged at the same spot), so
         # a margin only made a dead zone. A bar whose group ended 8..30 px short kept a widget hidden
         # once one button had gone (and kept a shown one up). The two-reading confirmation still
-        # guards against an animating group.
-        reaches = group_reaches_widget(span, widget)
+        # guards against an animating group. The pinned spot is the exception (``return_margin``): a
+        # crowded centred group's Start edge hovering at the threshold blinked a pinned widget (VM pass
+        # 2.3.1 bug B) - hidden, it needs that much more room to show again.
+        gap = constants.layout.TRAY_EDGE_MIN_GAP_PX
+        if self._state.yielded and ctx.return_margin > 0:
+            gap += ctx.return_margin
+        reaches = group_reaches_widget(span, widget, gap)
         if reaches is None and self._state.yielded:
             if not self._hold_until:
                 # A transient unknown on this taskbar (window storm, UIA timed out): one bounded hold,
@@ -837,8 +845,12 @@ class AppOverlapYield(QObject):
                         "scale %.3g): stepping aside until there is room.", span[0], span[1],
                         ctx.widget[0], ctx.widget[1], self._last_group_rect, ctx.dpi)
         else:
-            self._log.info("App-button yield over (%s): showing the widget again.",
-                        "room again" if span is not None else "layout unknown")
+            if span is not None:
+                # The reading that ended it, as the yield line logs the one that started it.
+                self._log.info("App-button yield over (room again: group %.0f..%.0f, widget %.0f..%.0f): "
+                            "showing the widget again.", span[0], span[1], ctx.widget[0], ctx.widget[1])
+            else:
+                self._log.info("App-button yield over (layout unknown): showing the widget again.")
         # Background closes must be noticed promptly while yielded, and a fresh return re-checked.
         self._mark_active()
         try:

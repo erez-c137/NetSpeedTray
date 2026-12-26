@@ -835,6 +835,22 @@ def test_widget_and_mirror_paintevent_pass_slack_on_right(monkeypatch, q_app):
     assert paint_flag(MirrorWidget, "netspeedtray.views.widget.mirror", {"pin_left_edge": True}) is False
 
 
+
+def test_pinned_context_asks_for_the_return_margin_and_the_tray_side_does_not(monkeypatch):
+    """VM pass 2.3.1 bug B: the pinned spot needs PINNED_YIELD_RETURN_MARGIN_PX more room to show a
+    widget it hid (no blinking at a borderline Start edge); the tray side keeps one gap (rc.5, #373)."""
+    _pin_alignment(monkeypatch, 1)
+    scr = _screen(0, 1920)
+    pm, _widget = _manager({"pin_left_edge": True, "hide_when_apps_cover": True}, scr,
+                           taskbar=_overlap_info(scr))
+    pm._app_overlap_info = pm._state.taskbar_info
+    ctx = pm._app_overlap_context()
+    assert isinstance(ctx, OverlapContext)
+    assert ctx.return_margin == constants.layout.PINNED_YIELD_RETURN_MARGIN_PX > 0
+    pm._state.config["pin_left_edge"] = False
+    tray = pm._app_overlap_context()
+    assert not isinstance(tray, OverlapContext) or tray.return_margin == 0
+
 def test_pinned_context_falls_back_when_the_pin_does_not_apply(monkeypatch):
     """Left-aligned bar (the pin falls back to the tray spot): the yield judges the widget where
     the placement put it - not the anchored spot."""
