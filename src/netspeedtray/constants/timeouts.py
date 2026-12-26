@@ -237,8 +237,14 @@ class TimeoutConstants:
     # widget waits for the yield's first reading of that bar, at most this long (a slow or failing UIA
     # probe must not keep the app's only surface hidden - past it the normal gate shows it). VM pass
     # 2.3.1 bug A: every launch showed the widget over the Widgets button and Start for ~0.5 s before
-    # the first reading hid it.
+    # the first reading hid it. Only a KNOWN reading ends the wait (VM pass 3: an unknown one - a probe
+    # another bar's request took the slot from mid-UIA - showed it at once, over Start, every launch).
     APP_YIELD_FIRST_JUDGEMENT_MAX_MS: Final[int] = 3000
+    # ...except that a probe still in flight (or due) at that bound keeps the wait up to this long: on a
+    # slow start the first UIA reading of a secondary bar took > 3 s and the mirror flashed up over Start
+    # until it came (VM pass 3, samp-A3). One probe's own timeout (LAYOUT_PROBE_TIMEOUT_S, 5 s) plus the
+    # probe rate limit - past it the gate shows the widget whatever the yield knows.
+    APP_YIELD_FIRST_JUDGEMENT_PROBE_MAX_MS: Final[int] = 6000
     # #695: how long Qt's device pixel ratio for the taskbar's screen may disagree with the taskbar's
     # GetDpiForMonitor scale before the placement converts with Qt's. A live scale change reaches the
     # two a moment apart (main._resize_if_dock_changed); after a standby Qt can keep the old one for good.

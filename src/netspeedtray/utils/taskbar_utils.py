@@ -625,7 +625,9 @@ def _layout_worker() -> None:
                 _layout_landed.notify_all()
                 logger.debug("Taskbar layout probe: apps=%s widgets=%s", apps, widgets)
             elif _layout_state["hwnd"] != int(hwnd):
-                # Superseded by ANOTHER bar's request: still this bar's layout, from just now.
+                # Superseded by ANOTHER bar's request: still this bar's layout, from just now - and the
+                # answer its (still polling) caller was told is pending.
+                _layout_superseded.pop(int(hwnd), None)
                 _store_landed_layout(hwnd, entry)
             # else: superseded by a newer request for the same bar (loop re-runs it) or timed out
 
@@ -643,16 +645,21 @@ def request_taskbar_layout_probe(taskbar_hwnd: Optional[int], keep_last: bool = 
     with _layout_lock:
         h = int(taskbar_hwnd)
         old = int(_layout_state["hwnd"] or 0)
-        if (old and old != h and _layout_state["pending"]
-                and _layout_state.get("probing") != _layout_state["gen"] and old not in _layout_background):
-            # Another bar's request whose probe never started is superseded: probe that bar in the
-            # background instead of dropping it (#473 VM: on a bottom -> right change every widget and
-            # mirror asks in the same tick, and the DISPLAY2 mirror's probe was lost - it sat on the
-            # weather button until the next 30 s refresh).
-            _layout_background.append(old)
-            # Its caller (the #24 yield, the side-bar watcher) is still polling: that bar reads
-            # "pending" until the background probe lands (its landed count then moves - a fresh
-            # result) or the request's own timeout runs out.
+        if old and old != h and _layout_state["pending"] and old not in _layout_background:
+            if _layout_state.get("probing") != _layout_state["gen"]:
+                # Another bar's request whose probe never started is superseded: probe that bar in the
+                # background instead of dropping it (#473 VM: on a bottom -> right change every widget
+                # and mirror asks in the same tick, and the DISPLAY2 mirror's probe was lost - it sat on
+                # the weather button until the next 30 s refresh).
+                _layout_background.append(old)
+            # else its probe is mid-UIA: the worker stores that result as the old bar's own when it
+            # lands (the "superseded by ANOTHER bar" branch) - no second probe needed.
+            # Either way its caller (the #24 yield, the side-bar watcher) is still polling: that bar
+            # reads "pending" until its result lands (its landed count then moves - a fresh result) or
+            # the request's own timeout runs out. Without the record for a STARTED probe the old bar
+            # read "not pending, nothing landed" at once - an unknown reading - and a pinned widget's
+            # first-show hold ended on it (VM pass 2.3.1 #3, bug A: a mirror's first placement asked
+            # for its bar while the main bar's first probe was in flight, every launch).
             _layout_superseded[old] = _layout_state["started"]
         _layout_superseded.pop(h, None)           # asked for again: the slot answers it now
         _layout_state["gen"] += 1
@@ -703,6 +710,13 @@ def request_background_layout_probe(taskbar_hwnd: Optional[int]) -> None:
     with _layout_lock:
         in_slot = _layout_state["hwnd"] == h
         if in_slot and _layout_state["pending"]:
+            if _layout_state.get("probing") == _layout_state["gen"] and h not in _layout_background:
+                # That probe is already mid-UIA: it reads the bar as it was BEFORE this request, and a
+                # caller timing its landing from now (a copy's #24 yield) never counts it - it read
+                # "in flight" until the 5 s timeout, then unknown (VM pass 2.3.1 #3: a mirror's first
+                # placement probe was running when its yield first asked). Queue a fresh one behind it;
+                # the worker is running (a probe is in flight), so it gets to it.
+                _layout_background.append(h)
             return
         if not in_slot:
             if h not in _layout_background:

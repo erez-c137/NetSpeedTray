@@ -646,7 +646,9 @@ def refresh(monkeypatch):
     monkeypatch.setattr(widget_main.win32gui, "GetForegroundWindow", lambda: 0x77)
     monkeypatch.setattr(widget_main, "is_window_on_screen", lambda h: bool(h))
 
-    def run(yielded, keep_visible=False, obstructed=False, visible=True, holds_first_show=False):
+    def run(yielded=False, keep_visible=False, obstructed=False, visible=True, holds_first_show=False,
+            live=None):
+        """``live``: an AppOverlapYield whose real state the gate reads (sync / yielded / hold)."""
         state["obstructed"] = obstructed
         w = MagicMock()
         w.config = {"preferred_monitor": None, "free_move": False, "keep_visible_fullscreen": keep_visible}
@@ -659,6 +661,10 @@ def refresh(monkeypatch):
         w.position_manager.refresh_float_state.return_value = None     # not free-floating
         w.position_manager.is_yielding_to_apps.return_value = yielded
         w.position_manager.app_yield_holds_first_show.return_value = holds_first_show
+        if live is not None:
+            w.position_manager.sync_app_overlap.side_effect = lambda _tb: live.sync()
+            w.position_manager.is_yielding_to_apps.side_effect = lambda: live.yielded
+            w.position_manager.app_yield_holds_first_show.side_effect = lambda: live.holds_first_show
         widget_main.NetworkSpeedWidget._execute_refresh(w)
         w.position_manager.sync_app_overlap.assert_called_once()
         return w
@@ -2314,8 +2320,114 @@ def test_the_first_show_hold_is_bounded(rig):
     r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
     r.y.sync()
     assert r.y.holds_first_show
+    r.y._probe_timer.stop()                       # no probe on its way
     r.now += constants.timeouts.APP_YIELD_FIRST_JUDGEMENT_MAX_MS / 1000.0
     assert not r.y.holds_first_show
+
+
+def test_a_probe_in_flight_at_the_bound_keeps_the_hold_until_the_hard_bound(rig):
+    """VM pass 3 (samp-A3): on a slow start the first reading of a secondary bar took > 3 s and the
+    mirror flashed up over Start until it came. A probe still on its way keeps the wait - bounded."""
+    t = constants.timeouts
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    r.y.sync()
+    attached = r.now
+    r.y._probe_timer.stop()
+    r.y._fire_probe()                             # in flight, nothing landed yet
+    r.now = attached + t.APP_YIELD_FIRST_JUDGEMENT_MAX_MS / 1000.0 + 0.5
+    assert r.y.holds_first_show
+    r.now = attached + t.APP_YIELD_FIRST_JUDGEMENT_PROBE_MAX_MS / 1000.0
+    assert not r.y.holds_first_show
+
+
+def test_an_unknown_first_reading_keeps_the_hold_and_asks_again(rig):
+    """VM pass 3 bug A: a reading that knows nothing (no group, a probe that did not land) ended the
+    hold, and the gate showed the pinned widget over Start until the next probe hid it."""
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    r.y.sync()
+    r.probe(fail=True)                            # UIA answered nothing
+    assert r.y.holds_first_show and not r.y.yielded
+    assert r.changes == 0                         # the gate was not told to show it
+    assert r.pending_probe()                      # asked again
+    r.probe(_crowded_from(PIN_X + PIN_W + 2), advance=0.5)
+    assert r.y.yielded and not r.y.holds_first_show and r.changes == 1
+
+
+OTHER_BAR = 9292      # another taskbar (a mirror's), asking for the probe slot
+
+
+def test_launch_a_pinned_widget_never_shows_when_another_bar_takes_the_slot_mid_probe(rig, layout, refresh):
+    """VM pass 3 bug A, the launch path: the first refresh attaches the yield and holds the hidden
+    pinned widget; its first probe is mid-UIA when a mirror's first placement asks the slot for its
+    own bar. The main bar then read "not pending, nothing landed" - the hold ended on that unknown
+    reading and the gate showed the widget over Start (~0.5 s, every launch) until the next probe
+    hid it. Now that probe still counts as pending, its result lands as this bar's, and the widget
+    goes from hidden to yielded without ever showing."""
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    crowded = _crowded_from(PIN_X + PIN_W + 2)    # Start right beside the pinned spot
+    gates = []
+
+    def query(hwnd):
+        if hwnd == HWND and not gates:
+            taskbar_utils.request_taskbar_layout_probe(OTHER_BAR)   # the mirror, meanwhile
+            r.y._poll_probe()                                         # the GUI thread polls...
+            gates.append(refresh(visible=False, live=r.y))            # ...and its gate runs
+        return uia_widgets._layout_from_elements_ext(crowded, False)
+
+    first = refresh(visible=False, live=r.y)      # _delayed_initial_show's refresh: attach + hold
+    first.setVisible.assert_not_called()
+    with patch.object(taskbar_utils, "_query_taskbar_layout_blocking", side_effect=query):
+        r.probe(crowded)
+    assert gates and gates[0].setVisible.call_count == 0     # never shown mid-probe
+    assert r.changes == 1 and r.y.yielded                    # the landed reading: hide (yield)
+    refresh(visible=False, live=r.y).setVisible.assert_not_called()
+
+
+def test_a_started_slot_probe_superseded_by_another_bar_still_reads_pending_and_lands(layout):
+    """The slot bookkeeping under the launch race: a probe already mid-UIA when another bar takes
+    the slot stores its result as its own bar's - so that bar's caller must keep reading "pending"
+    until it does (it used to read "not pending" at once, with nothing landed)."""
+    before = taskbar_utils.taskbar_layout_landed_count(HWND)
+    seen = []
+
+    def query(hwnd):
+        if hwnd == HWND and not seen:
+            taskbar_utils.request_taskbar_layout_probe(OTHER_BAR)
+            seen.append(taskbar_utils.taskbar_layout_snapshot(HWND)[2])
+        return uia_widgets._layout_from_elements_ext(CENTERED, False)
+
+    taskbar_utils.request_taskbar_layout_probe(HWND, keep_last=True)
+    with patch.object(taskbar_utils, "_query_taskbar_layout_blocking", side_effect=query):
+        layout.land(CENTERED)
+    assert seen == [True]                                         # still pending mid-probe
+    assert not taskbar_utils.taskbar_layout_snapshot(HWND)[2]     # landed: no longer pending
+    assert taskbar_utils.taskbar_layout_landed_count(HWND) > before
+    assert taskbar_utils.taskbar_layout_group(HWND) == (674, 1032, 1247, 1080)
+
+
+def test_a_copy_asking_while_its_bars_slot_probe_is_mid_uia_gets_a_reading_behind_it(rig, bg):
+    """A mirror's first placement probes its bar through the slot; its yield fires while that probe
+    is mid-UIA. That landing began before the yield asked, so it never counted, and nothing else was
+    queued: the copy read "in flight" until the 5 s timeout (past its first-show hold), then unknown.
+    A fresh probe is queued behind the running one, and lands as the copy's reading."""
+    r = rig(PIN_X, width=PIN_W, centered=True, background_probes=True, decide_before_show=True)
+    crowded = _crowded_from(PIN_X + PIN_W + 2)
+    fired = []
+
+    def query(hwnd):
+        if hwnd == HWND and not fired:
+            r.y.sync()                            # the copy's first refresh attaches...
+            r.y._probe_timer.stop()
+            r.y._fire_probe()                     # ...and its yield asks, mid-UIA
+            fired.append(True)
+        return uia_widgets._layout_from_elements_ext(crowded, False)
+
+    taskbar_utils.request_taskbar_layout_probe(HWND)   # the mirror's first-sight slot probe
+    with patch.object(taskbar_utils, "_query_taskbar_layout_blocking", side_effect=query):
+        bg.land(crowded)
+    r.y._poll_probe()
+    assert fired and not r.y._inflight
+    assert r.y.yielded and r.changes == 1
 
 
 def test_the_tray_side_never_holds_the_first_show(rig):

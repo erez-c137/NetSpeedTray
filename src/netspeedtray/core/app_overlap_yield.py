@@ -335,7 +335,13 @@ class AppOverlapYield(QObject):
         if not (self._enabled and not self._suspended and self._hwnd and self._decide_first
                 and not self._judged):
             return False
-        return (self._clock() - self._attached_at) * 1000.0 < constants.timeouts.APP_YIELD_FIRST_JUDGEMENT_MAX_MS
+        t = constants.timeouts
+        held_ms = (self._clock() - self._attached_at) * 1000.0
+        if held_ms < t.APP_YIELD_FIRST_JUDGEMENT_MAX_MS:
+            return True
+        # A probe still on its way keeps the wait (a slow start), never past the hard bound.
+        probing = self._inflight or self._probe_timer.isActive()
+        return probing and held_ms < t.APP_YIELD_FIRST_JUDGEMENT_PROBE_MAX_MS
 
     @property
     def attached_hwnd(self) -> int:
@@ -760,6 +766,15 @@ class AppOverlapYield(QObject):
                 self._finish()
                 self._schedule(constants.timeouts.SIDE_BAR_NEAR_RECHECK_MS // 3)
                 return
+        if reaches is None and not self._state.yielded and self.holds_first_show:
+            # Decide first, then show: an UNKNOWN reading is no judgement of the spot. VM pass 3 (bug A):
+            # a mirror's first placement took the probe slot while this bar's probe was mid-UIA, the
+            # reading came back "nothing landed", the hold ended and every launch showed the pinned
+            # widget over Start until the next probe hid it. Ask again (rate-limited); the hold's own
+            # bound keeps a failing probe from hiding the widget for long.
+            self._finish()
+            self._schedule(0)
+            return
         if reaches is not None:
             self._hold_until = 0.0
         suppressed_before = self._state.suppressed
