@@ -298,7 +298,7 @@ def test_scales_agree_the_pin_is_unchanged(monkeypatch):
 
 # --- the graph beside the numbers (#691) x slack on the right ------------------------------------
 
-def _paint(slack_on_right: bool, position: str, style: str):
+def _paint(slack_on_right: bool, position: str, style: str, hide_arrows: bool = False, mark=None):
     from netspeedtray.constants.i18n import I18nStrings
     from netspeedtray.utils.widget_paint import WidgetMetrics, render_widget
     from netspeedtray.utils.widget_renderer import WidgetRenderer
@@ -314,13 +314,14 @@ def _paint(slack_on_right: bool, position: str, style: str):
         "graph_enabled": True,
         "graph_position": position,
         "graph_style": style,
+        "hide_arrows": hide_arrows,
     })
     renderer = WidgetRenderer(cfg, I18nStrings("en_US"))
     renderer.config.graph_enabled = True
     renderer.config.graph_position = position
     renderer.config.graph_style = style
     metrics = WidgetMetrics(upload_mbps=0.1, download_mbps=1.2, cpu_usage=8.0, gpu_usage=None,
-                            net_history=[(0.1, 1.2)] * 30)
+                            net_history=[(0.1, 1.2)] * 30, conn_mark=mark)
     slot_w = renderer.network_panel_width(0.1, 1.2, renderer.config) + 40
     img = QImage(560, 48, QImage.Format.Format_ARGB32_Premultiplied)
     p = QPainter(img)
@@ -331,6 +332,8 @@ def _paint(slack_on_right: bool, position: str, style: str):
     finally:
         p.end()
     strip = renderer.side_graph_rect
+    if mark is not None:
+        return QRect(renderer.get_content_bounds()), strip, list(renderer.conn_mark_rects)
     return QRect(renderer.get_content_bounds()), (strip.toRect() if strip is not None else None)
 
 
@@ -354,6 +357,28 @@ def test_side_graph_and_readout_hug_the_anchor_when_pinned(position, style):
     else:
         assert pin_strip.left() > pin_bounds.left() + margin
         assert pin_strip.right() == pin_bounds.right()
+
+
+@pytest.mark.parametrize("style", list(constants.config.defaults.GRAPH_STYLE_CHOICES))
+def test_pinned_hide_arrows_left_strip_stays_at_the_left_margin(style):
+    """Review of a1a1b944: with Hide arrows the pinned inset pushed the readout right - and the strip,
+    placed against the readout, with it, opening a gap beside the weather button. The strip stays
+    where it is with arrows on, and the connection rail still fits between it and the readout."""
+    lost = constants.renderer.CONN_MARK_LOST
+    _b, arrows_strip = _paint(True, "left", style)
+    bounds, strip, rails = _paint(True, "left", style, hide_arrows=True, mark=lost)
+    assert strip.toRect().left() == arrows_strip.left() <= constants.renderer.TEXT_MARGIN
+    assert len(rails) == 1
+    rail = rails[0]
+    assert strip.right() <= rail.left() and rail.right() <= bounds.right()
+
+
+@pytest.mark.parametrize("style", list(constants.config.defaults.GRAPH_STYLE_CHOICES))
+def test_pinned_hide_arrows_right_strip_keeps_the_inset(style):
+    """Only a LEFT strip drops the inset: on the right the readout keeps its margin for the cues."""
+    from netspeedtray.utils.widget_paint import _pinned_margin_inset
+    bounds, _s = _paint(True, "right", style, hide_arrows=True)
+    assert bounds.left() == constants.renderer.TEXT_MARGIN + _pinned_margin_inset(48)
 
 
 # --- Lock position x the pin: the pin governs, no spot is recorded while pinned -----------------

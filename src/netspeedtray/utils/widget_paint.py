@@ -699,9 +699,7 @@ def _draw_segment(painter: QPainter, renderer: WidgetRenderer, key: str, width: 
                                      identity_solid=metrics.identity_band_solid,
                                      identity_ssid=metrics.identity_ssid, y_offset=y_offset,
                                      right_align=not slack_on_right,
-                                     left_inset=(_pinned_margin_inset(height)
-                                                 if slack_on_right and config.hide_arrows
-                                                 and layout != "vertical" else 0))
+                                     left_inset=_pinned_inset(config, layout, height, slack_on_right))
     elif key == "cpu" and cpu_slot:
         _draw_hw(painter, renderer, width, height, config, metrics, layout, True, False,
                  x_offset=x_offset, y_offset=y_offset)
@@ -1212,6 +1210,20 @@ def _pinned_margin_inset(height: int) -> int:
     return int(math.ceil(max(glyph_w, rail_w) + 2 * pad))
 
 
+def _pinned_inset(config: RenderConfig, layout_mode: str, height: int, slack_on_right: bool) -> int:
+    """The left inset a left-anchored readout gets (_pinned_margin_inset), or 0 where it has none: with
+    arrows (their cell carries both cues), on a side taskbar, and with the graph in a strip on the LEFT
+    (#691). The strip is placed against the readout, so an inset there only opened a gap between the
+    widget's edge (beside the weather button) and the strip - the gap slack_on_right exists to avoid.
+    The rail already sits between the strip and the readout (_conn_rail_rect); the pause glyph, with no
+    margin beside the content, leaves the cue to the dimming, as on any widget without room for it."""
+    if not (slack_on_right and config.hide_arrows) or layout_mode == "vertical":
+        return 0
+    if side_graph_position(config, layout_mode) == "left":
+        return 0
+    return _pinned_margin_inset(height)
+
+
 def _draw_content(painter: QPainter, rect: QRect, renderer: WidgetRenderer, config: RenderConfig,
                   metrics: WidgetMetrics, *, layout_mode: str, cycle_mode: str,
                   network_width: Optional[int], font: Optional[QFont],
@@ -1254,10 +1266,9 @@ def _draw_content(painter: QPainter, rect: QRect, renderer: WidgetRenderer, conf
     align_dx = 0
     # A left-anchored widget with no arrow cell ("Hide arrows") still needs the free LEFT margin the
     # tray side gets from its right-align: the connection rail (2.3 C10) and the pause glyph live
-    # there. So it is shifted right by a fixed inset (_pinned_margin_inset) - mark or no mark, so the
+    # there. So it is shifted right by a fixed inset (_pinned_inset) - mark or no mark, so the
     # digits never move when one appears - capped at the full right-align shift, never more.
-    pinned_inset = (_pinned_margin_inset(height)
-                    if slack_on_right and config.hide_arrows and layout_mode != "vertical" else 0)
+    pinned_inset = _pinned_inset(config, layout_mode, height, slack_on_right)
     if ((not slack_on_right or pinned_inset > 0)
             and (mode == "side_by_side" or config.widget_display_mode == "cycle")
             and layout_mode != "vertical" and width > 0):
