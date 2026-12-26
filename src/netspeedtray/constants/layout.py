@@ -94,13 +94,17 @@ class LayoutConstants:
     # hysteresis: a group end hovering at the threshold must not swing the widget a whole Widgets
     # button left and right on every probe.
     WIDGETS_FALLBACK_RETURN_MARGIN_PX: Final[int] = 22
-    # The #24 yield for a PINNED (left-anchored) widget: a widget it hid shows again only once the app
-    # buttons are this much MORE than the usual gap clear of the anchored spot (logical px, so
-    # DPI-scaled; half a button slot, as the fallback's margin). Spatial hysteresis: a crowded centred
-    # group whose Start edge sits right at the threshold (2 px off a mirror's spot, VM pass 2.3.1 bug
-    # B) flipped the widget hidden / shown 7 times in 2 minutes. The tray side keeps one gap for both
-    # (rc.5, #373); the pin has a single spot and no fallback, so blinking is its only failure mode.
-    PINNED_YIELD_RETURN_MARGIN_PX: Final[int] = 22
+    # The #24 yield for a PINNED (left-anchored) widget: pixel-jitter hysteresis at the threshold. A
+    # widget hidden by a BORDERLINE reading - the app buttons never came more than this far inside the
+    # usual gap while it was hidden - shows again only once they are this much MORE than the gap clear
+    # (logical px, so DPI-scaled). A Start edge hovering a few px either side of the gap (VM pass 2.3.1
+    # bug B: 2 px off a mirror's spot) no longer blinks it. A widget hidden by a clear reach comes
+    # back at the usual gap: one app opening moves a centred bar's Start edge half a slot (22 px) and
+    # closing it moves it back, so that widget must return at the gap it was showing with (VM pass #3
+    # review: the 22 px margin this replaces kept a widget 8-29 px clear hidden after one app came and
+    # went - the rc.5 #373 dead zone). Must stay below APP_BUTTON_SLOT_PX / 4 (11): a borderline hide
+    # caused by one app is then always >= the gap + this once that app closes.
+    PINNED_YIELD_RETURN_JITTER_PX: Final[int] = 6
     # A Win11 SECONDARY side (left/right) taskbar has no TrayNotifyWnd, so before (or without) a UIA
     # probe of its clock, this many logical px at the bar's bottom are kept for it - the vertical twin
     # of DEFAULT_SECONDARY_CLOCK_RESERVE_PX. Probed live (VM, Win11 26300, 100 %, 2026-10-23): the

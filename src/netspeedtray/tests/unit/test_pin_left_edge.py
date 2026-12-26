@@ -836,9 +836,10 @@ def test_widget_and_mirror_paintevent_pass_slack_on_right(monkeypatch, q_app):
 
 
 
-def test_pinned_context_asks_for_the_return_margin_and_the_tray_side_does_not(monkeypatch):
-    """VM pass 2.3.1 bug B: the pinned spot needs PINNED_YIELD_RETURN_MARGIN_PX more room to show a
-    widget it hid (no blinking at a borderline Start edge); the tray side keeps one gap (rc.5, #373)."""
+def test_pinned_context_asks_for_the_return_hysteresis_and_the_tray_side_does_not(monkeypatch):
+    """VM pass 2.3.1 bug B + #3 review: the pinned spot asks for jitter hysteresis and the longer
+    return debounce (no blinking at a borderline Start edge, no dead zone after one app); the tray
+    side keeps one gap and the short confirmation (rc.5, #373)."""
     _pin_alignment(monkeypatch, 1)
     scr = _screen(0, 1920)
     pm, _widget = _manager({"pin_left_edge": True, "hide_when_apps_cover": True}, scr,
@@ -846,10 +847,11 @@ def test_pinned_context_asks_for_the_return_margin_and_the_tray_side_does_not(mo
     pm._app_overlap_info = pm._state.taskbar_info
     ctx = pm._app_overlap_context()
     assert isinstance(ctx, OverlapContext)
-    assert ctx.return_margin == constants.layout.PINNED_YIELD_RETURN_MARGIN_PX > 0
+    assert ctx.return_jitter == constants.layout.PINNED_YIELD_RETURN_JITTER_PX > 0
+    assert ctx.return_confirm_ms == constants.timeouts.PINNED_YIELD_RETURN_CONFIRM_MS
     pm._state.config["pin_left_edge"] = False
     tray = pm._app_overlap_context()
-    assert not isinstance(tray, OverlapContext) or tray.return_margin == 0
+    assert not isinstance(tray, OverlapContext) or (tray.return_jitter == 0 and tray.return_confirm_ms == 0)
 
 
 def test_pinned_context_asks_to_be_judged_before_the_first_show(monkeypatch):
@@ -969,6 +971,8 @@ def test_pinned_widget_yields_and_returns(monkeypatch):
                     ctl.workers.pop(0)()
                 pm._app_yield._poll_probe()
 
+            now = [1000.0]
+            pm._app_yield._clock = lambda: now[0]     # the return's debounce is timed
             pm._app_yield.sync()     # attach to the pinned context, schedule the first probe
             assert pm._app_yield.attached_hwnd == pm._state.taskbar_info.hwnd
             probe((674, 1032, 1247, 1080))      # a centred group, well right of the anchor
@@ -977,7 +981,8 @@ def test_pinned_widget_yields_and_returns(monkeypatch):
             assert pm._app_yield.yielded is True
             assert changes
             probe((674, 1032, 1247, 1080))      # clear once ...
-            probe((674, 1032, 1247, 1080))      # ... and a second reading: back
+            now[0] += constants.timeouts.PINNED_YIELD_RETURN_CONFIRM_MS / 1000.0
+            probe((674, 1032, 1247, 1080))      # ... and a second reading, the debounce later: back
             assert pm._app_yield.yielded is False
     finally:
         pm._app_yield.detach()

@@ -2598,8 +2598,10 @@ class PositionManager(QObject):
         "widget spot" on that side: judged shown or hidden (rc.2 H3 - a hidden window is never
         re-placed, so its stale spot must not keep it hidden) - when the app buttons' rect reaches
         it the widget hides through the same visibility gate as the tray side, and it returns once
-        two clear readings confirm room - room by PINNED_YIELD_RETURN_MARGIN_PX more than the
-        usual gap (spatial hysteresis, VM pass 2.3.1 bug B). There is no second spot (no stepped/tray_spot pair): the
+        two clear readings PINNED_YIELD_RETURN_CONFIRM_MS apart confirm room - by
+        PINNED_YIELD_RETURN_JITTER_PX more than the usual gap after a borderline hide (jitter
+        hysteresis, VM pass 2.3.1 bug B), at the gap after a clear one (one app opening and closing
+        always brings it back). There is no second spot (no stepped/tray_spot pair): the
         pin has a single place to be. ``None`` when the pin does not apply to this bar (the caller
         then judges the normal tray spot); ``BUSY`` when the monitor's scale disagrees with the
         taskbar snapshot - one coordinate space per judgement, as on the tray side. Dropping a
@@ -2648,7 +2650,8 @@ class PositionManager(QObject):
                               drop_config_key="left_anchor_drop_offset",
                               layout_key=layout_key, stepped=None, tray_spot=None,
                               may_hide=may_hide, x_origin=x_origin,
-                              return_margin=float(constants.layout.PINNED_YIELD_RETURN_MARGIN_PX),
+                              return_jitter=float(constants.layout.PINNED_YIELD_RETURN_JITTER_PX),
+                              return_confirm_ms=constants.timeouts.PINNED_YIELD_RETURN_CONFIRM_MS,
                               decide_before_show=True)
 
     @staticmethod

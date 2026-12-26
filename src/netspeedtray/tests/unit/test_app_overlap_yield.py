@@ -122,9 +122,11 @@ class Rig:
     """An AppOverlapYield on a fake bottom bar; the clock and the widget's x are the test's."""
 
     def __init__(self, layout, widget_x, *, dpi=1.0, width=WIDGET_W, centered=None, drop_key=None,
-                 saved_drop=None, enabled=True, background_probes=False, return_margin=0.0, decide_before_show=False):
+                 saved_drop=None, enabled=True, background_probes=False, return_jitter=0.0, return_confirm_ms=0,
+                 decide_before_show=False):
         self.layout = layout
-        self.return_margin = return_margin
+        self.return_jitter = return_jitter
+        self.return_confirm_ms = return_confirm_ms
         self.decide_before_show = decide_before_show
         self.widget_x = widget_x
         self.width = width
@@ -158,7 +160,8 @@ class Rig:
         return OverlapContext(hwnd=self.hwnd, dpi=self.dpi, widget=(self.widget_x, self.widget_x + self.width),
                               centered=self.centered, drop_key=self.drop_key, saved_drop=self.saved_drop,
                               layout_key=self.layout_key, stepped=self.stepped, tray_spot=self.tray_spot,
-                              tray_spot_clear=self.tray_spot_clear, return_margin=self.return_margin,
+                              tray_spot_clear=self.tray_spot_clear, return_jitter=self.return_jitter,
+                              return_confirm_ms=self.return_confirm_ms,
                               decide_before_show=self.decide_before_show)
 
     def _persist(self, value):
@@ -2255,41 +2258,100 @@ def _flap(r, start_lefts):
     return seen
 
 
-def test_a_pinned_widget_at_a_borderline_start_edge_stays_hidden_instead_of_blinking(rig):
-    """VM pass 2.3.1 bug B: Start 2 px right of the pinned mirror's spot, then a few px further on
-    the next readings - one gap to hide and to show blinked it 7 times in 2 minutes. Hidden, the
-    pinned widget needs PINNED_YIELD_RETURN_MARGIN_PX more room before it shows again."""
-    margin = constants.layout.PINNED_YIELD_RETURN_MARGIN_PX
-    r = rig(PIN_X, width=PIN_W, centered=True, return_margin=float(margin))
-    r.start(_crowded_from(PIN_X + PIN_W + 2))
-    assert r.y.yielded and r.changes == 1
+JITTER = constants.layout.PINNED_YIELD_RETURN_JITTER_PX
+CONFIRM_S = T.PINNED_YIELD_RETURN_CONFIRM_MS / 1000.0
+HALF_SLOT = constants.layout.APP_BUTTON_SLOT_PX // 2     # one app on a centred bar moves Start this far
+PINNED = dict(return_jitter=float(JITTER), return_confirm_ms=T.PINNED_YIELD_RETURN_CONFIRM_MS)
+
+
+def _readings(r, start_lefts, dt=0.5):
+    """One probe per Start edge, ``dt`` s apart (no automatic confirmation); the yielded state after
+    each - a re-check cadence the yield itself drives while hidden."""
+    seen = []
+    for left in start_lefts:
+        r.now += dt
+        r.y._schedule(0)
+        r.probe(_crowded_from(left))
+        seen.append(r.y.yielded)
+    return seen
+
+
+def _settle(r, left, within_s=CONFIRM_S + 1.0):
+    """A layout that stays put at ``left``: the probes the yield schedules, up to ``within_s``."""
+    r.now += 2.0
+    r.y.note_foreground_change()
+    waited = 0.0
+    while r.pending_probe():
+        step = max(r.y._probe_timer.remainingTime(), 0) / 1000.0
+        if waited + step > within_s:
+            break
+        waited += step
+        r.probe(_crowded_from(left), advance=step)
+        if not r.y.yielded:
+            break
+    return r.y.yielded
+
+
+@pytest.mark.parametrize("gap", range(GAP, 31))
+def test_one_app_opening_and_closing_always_brings_a_pinned_widget_back(rig, gap):
+    """VM pass #3 review of f25ca45e: a flat 22 px return margin on a centred bar, where one app moves
+    the Start edge half a slot (22 px), kept a pinned widget 8-29 px clear hidden after one app came
+    and went - the rc.5 #373 dead zone. For every gap from the usual minimum up: shown -> one app
+    opens (hidden - from 30 px on, the app leaves the gap and it stays up) -> it closes -> shown
+    again within the debounce."""
+    r = rig(PIN_X, width=PIN_W, centered=True, **PINNED)
     right = PIN_X + PIN_W
-    jitter = [right + GAP + 2, right + 2, right + GAP + 10, right + 2, right + GAP + margin - 1]
-    assert _flap(r, jitter) == [True] * len(jitter)
-    assert r.changes == 1                        # never shown in between
-    # Real room: the Start edge is the gap plus the margin clear - it shows (after the confirmation).
-    assert _flap(r, [right + GAP + margin]) == [False]
+    r.start(_crowded_from(right + gap))
+    assert not r.y.yielded                         # shown, ``gap`` px clear
+    opened = _settle(r, right + gap - HALF_SLOT)
+    assert opened is (gap - HALF_SLOT < GAP)       # an app opened: hidden when it reaches
+    assert _settle(r, right + gap) is False        # it closed: back
+
+
+def test_a_borderline_start_edge_does_not_blink_a_pinned_widget(rig):
+    """VM pass 2.3.1 bug B, kept: a Start edge hovering a few px either side of the gap (3 px inside
+    it, then exactly at it, a transient a little further) - hidden once, it stays hidden."""
+    r = rig(PIN_X, width=PIN_W, centered=True, **PINNED)
+    right = PIN_X + PIN_W
+    r.start(_crowded_from(right + GAP - 3))
+    assert r.y.yielded and r.changes == 1
+    jitter = [right + GAP, right + GAP - 3, right + GAP + 2, right + GAP - 1, right + GAP + JITTER - 1,
+              right + GAP, right + GAP - 3]
+    assert _readings(r, jitter) == [True] * len(jitter)
+    assert r.changes == 1                          # never shown in between
+    assert _settle(r, right + GAP + JITTER) is False        # real room: shows
+
+
+def test_a_one_reading_transient_does_not_show_a_pinned_widget(rig):
+    """The time debounce: a reading with room, then the buttons back within the debounce (a console
+    window's button flashing in and out - VM pass #3) - no show; room that holds shows it."""
+    r = rig(PIN_X, width=PIN_W, centered=True, **PINNED)
+    right = PIN_X + PIN_W
+    r.start(_crowded_from(right - 20))
+    assert r.y.yielded
+    assert _readings(r, [right + 60, right - 20, right + 60, right - 20]) == [True] * 4
+    assert r.changes == 1
+    assert _readings(r, [right + 60, right + 60]) == [True, True]   # 0.5 s apart: not yet
+    assert _readings(r, [right + 60]) == [False]                    # >= the debounce: back
     assert r.changes == 2
 
 
-def test_without_the_return_margin_the_same_readings_flip_it(rig):
-    """The tray side's rule (one gap to hide and to show, rc.5 #373), on the same sequence: a reading
-    GAP + 2 px clear shows it at once - the flip-flop the pinned margin removes."""
+def test_the_jitter_margin_never_delays_a_hide(rig):
+    """The margin only raises the bar for showing again: a shown pinned widget still hides on the
+    first reading within the usual gap, and stays up for one clear by just the gap."""
+    r = rig(PIN_X, width=PIN_W, centered=True, **PINNED)
+    right = PIN_X + PIN_W
+    r.start(_crowded_from(right + GAP))          # exactly the gap clear: fits
+    assert not r.y.yielded
+    assert _readings(r, [right + GAP - 1]) == [True]
+
+
+def test_the_tray_side_keeps_one_gap_and_the_short_confirmation(rig):
+    """rc.5 #373: no hysteresis on the tray side - the same borderline readings flip it."""
     r = rig(PIN_X, width=PIN_W, centered=True)
     r.start(_crowded_from(PIN_X + PIN_W + 2))
     right = PIN_X + PIN_W
     assert _flap(r, [right + GAP + 2, right + 2, right + GAP + 10]) == [False, True, False]
-
-
-def test_the_return_margin_never_delays_a_hide(rig):
-    """The margin only raises the bar for showing again: a shown pinned widget still hides on the
-    first reading within the usual gap, and stays up for one clear by just the gap."""
-    margin = float(constants.layout.PINNED_YIELD_RETURN_MARGIN_PX)
-    r = rig(PIN_X, width=PIN_W, centered=True, return_margin=margin)
-    right = PIN_X + PIN_W
-    r.start(_crowded_from(right + GAP))          # exactly the gap clear: fits
-    assert not r.y.yielded
-    assert _flap(r, [right + GAP - 1]) == [True]
 
 
 

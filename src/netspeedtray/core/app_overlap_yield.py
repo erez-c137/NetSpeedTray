@@ -153,9 +153,14 @@ class OverlapContext:
     # The weather text's extent was known when ``tray_spot_clear`` was judged (False: unknown, which
     # also reads as not clear). Hiding off only: one unknown reading never drops the tray-spot hold.
     tray_spot_text_known: bool = True
-    # Extra gap (logical px) a YIELDED widget needs before it shows again (0: one gap to hide and to
-    # show, the tray side's rule since rc.5). The pinned context sends PINNED_YIELD_RETURN_MARGIN_PX.
-    return_margin: float = 0.0
+    # Jitter hysteresis (logical px): a widget hidden by a BORDERLINE reading (the group never more than
+    # this far inside the gap while hidden) needs this much more than the gap to show again; one hidden
+    # by a clear reach returns at the gap (0: one gap to hide and to show, the tray side's rule since
+    # rc.5). The pinned context sends PINNED_YIELD_RETURN_JITTER_PX.
+    return_jitter: float = 0.0
+    # How far apart the two clear readings that end a yield must be (0: APP_YIELD_SHOW_CONFIRM_MS).
+    # The pinned context sends PINNED_YIELD_RETURN_CONFIRM_MS.
+    return_confirm_ms: int = 0
     # True: a HIDDEN widget waits for the first reading of this bar before it is shown
     # (``AppOverlapYield.holds_first_show``, bounded by APP_YIELD_FIRST_JUDGEMENT_MAX_MS). The pinned
     # context sends it: its spot sits right beside Start on a crowded bar (VM pass 2.3.1 bug A).
@@ -303,6 +308,9 @@ class AppOverlapYield(QObject):
         self._decide_first = False               # OverlapContext.decide_before_show at the last attach
         self._judged = True                      # the first reading since the last attach is in
         self._attached_at = 0.0
+        # The deepest the group reached into the gap during the current yield (logical px; None: not
+        # yielded, or not known) - OverlapContext.return_jitter applies only to a borderline one.
+        self._hide_clearance: Optional[float] = None
         self._probe_timer = self._timer(0, self._fire_probe)
         self._poll_timer = self._timer(t.SIDE_BAR_PROBE_POLL_MS, self._poll_probe)
         self._followup_timer = self._timer(t.SIDE_BAR_FOREGROUND_FOLLOWUP_MS, self._on_followup)
@@ -360,6 +368,7 @@ class AppOverlapYield(QObject):
             return False
         self._state.yielded = True
         self._state.clear_since = None
+        self._hide_clearance = span_gap(widget, self._model)
         self._log.info("App buttons reach the spot the widget would show at (group %.0f..%.0f, widget "
                        "%.0f..%.0f): staying aside until there is room.", self._model[0], self._model[1],
                        widget[0], widget[1])
@@ -385,6 +394,7 @@ class AppOverlapYield(QObject):
         self._hwnd = 0
         self._judged = True
         self._state.reset()
+        self._hide_clearance = None
         self._retreated = False
         self._step_clear_since = None
         self._spot_gone_since = None
@@ -506,6 +516,7 @@ class AppOverlapYield(QObject):
             self._log.info("App-button yield off: the 'Hide while app buttons cover the widget' "
                            "setting is off.")
         self._state.reset()
+        self._hide_clearance = None
         self._hold_until = 0.0
         return True
 
@@ -520,6 +531,7 @@ class AppOverlapYield(QObject):
             timer.stop()
         suppressed = self._state.suppressed if same_side else False
         self._state.reset()
+        self._hide_clearance = None
         self._retreated = False
         self._step_clear_since = None
         self._spot_gone_since = None
@@ -721,6 +733,8 @@ class AppOverlapYield(QObject):
         if ctx is None:
             self._finish()
             return
+        # The return's debounce for this context (the pin's is longer - PINNED_YIELD_RETURN_CONFIRM_MS).
+        self._state.confirm_ms = ctx.return_confirm_ms or constants.timeouts.APP_YIELD_SHOW_CONFIRM_MS
         was_yielded = self._state.yielded
         if self._note_may_hide(ctx) and was_yielded:
             # Hiding went off before the tick noticed: show it now (no caller's gate follows a probe).
@@ -772,12 +786,21 @@ class AppOverlapYield(QObject):
         # the next judgement - hiding moves nothing (the hidden widget is judged at the same spot), so
         # a margin only made a dead zone. A bar whose group ended 8..30 px short kept a widget hidden
         # once one button had gone (and kept a shown one up). The two-reading confirmation still
-        # guards against an animating group. The pinned spot is the exception (``return_margin``): a
-        # crowded centred group's Start edge hovering at the threshold blinked a pinned widget (VM pass
-        # 2.3.1 bug B) - hidden, it needs that much more room to show again.
-        gap = constants.layout.TRAY_EDGE_MIN_GAP_PX
-        if self._state.yielded and ctx.return_margin > 0:
-            gap += ctx.return_margin
+        # guards against an animating group. The pinned spot adds jitter hysteresis (``return_jitter``,
+        # VM pass 2.3.1 bug B: a Start edge hovering a few px either side of the gap blinked a pinned
+        # widget) - for a BORDERLINE hide only: a widget the buttons reached by more than the jitter
+        # (an app opening: half a slot) returns at the gap, so one app opening and closing always
+        # brings it back (VM pass #3 review - a flat 22 px margin re-made the rc.5 dead zone).
+        base = constants.layout.TRAY_EDGE_MIN_GAP_PX
+        clearance = span_gap(widget, span) if span is not None else None
+        if self._state.yielded and clearance is not None and clearance < base:
+            # Still reaching: the deepest reach of this yield decides how it may end.
+            self._hide_clearance = (clearance if self._hide_clearance is None
+                                    else min(self._hide_clearance, clearance))
+        gap = base
+        if (self._state.yielded and ctx.return_jitter > 0 and self._hide_clearance is not None
+                and self._hide_clearance >= base - ctx.return_jitter):
+            gap += ctx.return_jitter
         reaches = group_reaches_widget(span, widget, gap)
         if reaches is None and self._state.yielded:
             if not self._hold_until:
@@ -803,6 +826,10 @@ class AppOverlapYield(QObject):
             self._hold_until = 0.0
         suppressed_before = self._state.suppressed
         action = self._state.observe(reaches, self._fired_at)
+        if action == "yield":
+            self._hide_clearance = clearance
+        elif action == "show":
+            self._hide_clearance = None
         self._apply(action, span, ctx)
         self._note_judged(notify=action not in ("yield", "show"))   # a flip already told the caller
         if suppressed_before and reaches is True and ctx.drop_key is not None:

@@ -206,6 +206,11 @@ class TimeoutConstants:
     # (The probe rate limit, SIDE_BAR_MIN_PROBE_INTERVAL_MS, makes the real spacing >= 500 ms.) The
     # yield keeps this confirmation even with its faster nearby re-check cadence.
     APP_YIELD_SHOW_CONFIRM_MS: Final[int] = 300
+    # ...for a PINNED widget, the two clear readings must be at least this far apart (a time debounce
+    # on the return, beside PINNED_YIELD_RETURN_JITTER_PX): a Start edge that is clear for one reading
+    # and back the next (a transient, a console window's button flashing in and out - VM pass 2.3.1 #3)
+    # must not flash the widget up beside Start. Any reaching reading in between restarts the count.
+    PINNED_YIELD_RETURN_CONFIRM_MS: Final[int] = 1000
     # Horizontal app-button yield: a nearby or hidden widget needs a fresh layout every second,
     # even after long idle periods. Far-away bars still have no periodic UIA probes.
     APP_YIELD_ACTIVE_RECHECK_MS: Final[int] = 1000
