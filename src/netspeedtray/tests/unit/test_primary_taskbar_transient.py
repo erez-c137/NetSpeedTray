@@ -133,10 +133,42 @@ def test_missing_primary_is_logged_once_per_absence(caplog):
 
 # --- free-float must not mistake the transient for a taskbar-less primary ---------------------------
 
+THIRD_SCREEN = _screen("DISPLAY3", QRect(3840, 0, 1920, 480))   # a taskbar-less accessory display
+
+
 def test_preferred_primary_does_not_free_float_while_its_bar_is_recreated():
     with patch.object(tu, "get_all_taskbar_info", return_value=[_secondary_bar()]), \
-            patch.object(tu.QApplication, "screens", return_value=[PRIMARY_SCREEN, SECOND_SCREEN]):
+            patch.object(tu.QApplication, "screens", return_value=[PRIMARY_SCREEN, SECOND_SCREEN]), \
+            patch.object(tu.QApplication, "primaryScreen", return_value=PRIMARY_SCREEN):
         assert tu.get_free_float_screen("DISPLAY1") is None
+
+
+def test_taskbarless_accessory_display_keeps_floating_through_the_primary_gap():
+    """#717 review: 3 monitors, the preferred one bar-less (a Xeneon). The primary bar's gap must not
+    turn floating off - free-float users never record a real taskbar, so nothing would hold and the
+    widget landed at the fallback spot on the primary, re-sized."""
+    with patch.object(tu, "get_all_taskbar_info", return_value=[_secondary_bar()]), \
+            patch.object(tu.QApplication, "screens",
+                         return_value=[PRIMARY_SCREEN, SECOND_SCREEN, THIRD_SCREEN]), \
+            patch.object(tu.QApplication, "primaryScreen", return_value=PRIMARY_SCREEN):
+        assert tu.get_free_float_screen("DISPLAY3") is THIRD_SCREEN
+
+
+def test_shell_traywnd_wins_over_a_stale_qt_primary_label():
+    """#717 review: Qt's primary lags a Windows primary-display change (and an unmatched bar is
+    labelled primary); the bar with the TrayNotifyWnd is the real primary."""
+    stale = _secondary_bar()
+    stale.is_primary = True
+    with patch.object(tu, "get_all_taskbar_info", return_value=[stale, _primary_bar(is_primary=False)]):
+        assert tu.get_taskbar_info().hwnd == PRIMARY_HWND
+
+
+def test_the_gap_does_not_log_a_fallback_warning_every_call(caplog):
+    caplog.set_level("DEBUG", logger=tu.logger.name)
+    with patch.object(tu, "get_all_taskbar_info", return_value=[_secondary_bar()]):
+        for _ in range(5):
+            tu.get_taskbar_info()
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
 
 
 # --- end to end: PositionManager keeps the main widget on the primary bar -----------------------
