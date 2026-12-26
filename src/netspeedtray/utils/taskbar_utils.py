@@ -1733,6 +1733,37 @@ def _log_preferred_monitor_fallback(
     )
 
 
+_primary_missing_logged = False
+
+
+def _primary_taskbar(taskbars: List[TaskbarInfo]) -> Optional[TaskbarInfo]:
+    """The PRIMARY taskbar in an enumeration: the bar on Qt's primary screen, else the one with a
+    TrayNotifyWnd (only Shell_TrayWnd has it - process_taskbar's readiness gate requires it there,
+    and a Shell_SecondaryTrayWnd never has one), else None. A list holding only the hwnd-0 fallback
+    answers that fallback. Never a secondary bar: with the primary momentarily missing the main
+    widget must hold its spot, not dock to another monitor."""
+    real = [tb for tb in taskbars if getattr(tb, "hwnd", 0)]
+    if not real:
+        return taskbars[0] if taskbars else None
+    for tb in real:
+        if tb.is_primary:
+            return tb
+    for tb in real:
+        if getattr(tb, "tray_hwnd", None):
+            return tb
+    return None
+
+
+def _log_primary_taskbar_missing(taskbars: List[TaskbarInfo]) -> None:
+    """INFO once per absence (get_taskbar_info runs several times a tick); reset when it is back."""
+    global _primary_missing_logged
+    if _primary_missing_logged:
+        return
+    _primary_missing_logged = True
+    logger.info("Primary taskbar not readable (%d secondary bar(s) found) - not docking to a "
+                "secondary bar; holding the last position.", len(taskbars))
+
+
 def get_free_float_screen(preferred_screen_name: Optional[str]) -> Optional[QScreen]:
     """
     Return the QScreen the widget should FREE-FLOAT on, or None to dock to a taskbar as usual.
@@ -1753,6 +1784,11 @@ def get_free_float_screen(preferred_screen_name: Optional[str]) -> Optional[QScr
             # NO taskbar anywhere (only the hwnd-0 fallback, or nothing): Explorer is restarting, not
             # a taskbar-less display. Floating now would put the widget off the bar for the restart;
             # the docked path's hold keeps it hidden at its last spot instead (rc.2 W5, #440 M2).
+            return None
+        if _primary_taskbar(taskbars) is None:
+            # Secondary bars but no primary: Explorer is re-creating Shell_TrayWnd (restart, auto-hide
+            # toggle), not a taskbar-less display - with the primary preferred it looked bar-less and
+            # floated. The docked path holds instead (get_taskbar_info's hwnd-0 fallback).
             return None
         if _select_taskbar_for_screen(taskbars, preferred_screen_name) is not None:
             return None  # it has a taskbar of its own -> dock to it normally
@@ -1781,8 +1817,10 @@ def get_taskbar_info(preferred_screen_name: Optional[str] = None) -> TaskbarInfo
         preferred_screen_name: Optional QScreen.name() (e.g. "\\\\.\\DISPLAY2").
 
     Returns:
-        TaskbarInfo for the preferred screen if found, else primary, else fallback.
+        TaskbarInfo for the preferred screen if found, else primary, else fallback - never another
+        monitor's bar while the primary is missing (the hwnd-0 fallback then; callers hold).
     """
+    global _primary_missing_logged
     try:
         all_taskbars = get_all_taskbar_info()
 
@@ -1796,7 +1834,16 @@ def get_taskbar_info(preferred_screen_name: Optional[str] = None) -> TaskbarInfo
                 return preferred_tb
             _log_preferred_monitor_fallback(preferred_screen_name, all_taskbars)
 
-        primary_taskbar = next((tb for tb in all_taskbars if tb.is_primary), all_taskbars[0])
+        primary_taskbar = _primary_taskbar(all_taskbars)
+        if primary_taskbar is None:
+            # Secondary bars only: the primary Shell_TrayWnd is being re-created or is unreadable for a
+            # moment (Explorer restart, an auto-hide toggle). This used to return all_taskbars[0] - a
+            # SECONDARY bar - so the main widget docked onto another monitor's taskbar, over its mirror,
+            # for up to 2 s (VM pass 2026-12-25, BUG 1). The hwnd-0 fallback makes the callers hold
+            # the last good position instead (holding_for_taskbar, rc.2 W5).
+            _log_primary_taskbar_missing(all_taskbars)
+            return TaskbarInfo.create_primary_fallback_taskbar_info()
+        _primary_missing_logged = False
         logger.debug("Primary taskbar selected: HWND=%s (Is fallback: %s)", primary_taskbar.hwnd, primary_taskbar.hwnd == 0)
         return primary_taskbar
     except Exception as e:
