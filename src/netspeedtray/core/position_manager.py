@@ -1897,7 +1897,9 @@ class PositionManager(QObject):
         # The placement's scale (#695): when Qt's ratio stays out of step with the taskbar's, the
         # tray-side placement converts the physical rects with Qt's - the pin must too, or its
         # anchor (and the free-left-end test) lands in different px than the widget is placed in.
-        scale = self.placement_scale(taskbar_info)
+        # Read on the SAME screen the free-left-end test measures against: one coordinate space,
+        # even when the screen handed in is not the bar's own (VM pass 2.3.1, bug 4).
+        scale = self._calculator.placement_scale(taskbar_info, screen)
         free, span = left_end_is_free(taskbar_info, screen, self._read_taskbar_alignment(), scale)
         if not free:
             return None
@@ -1976,10 +1978,17 @@ class PositionManager(QObject):
         floats (Free Move / free-float: the user is placing it by hand, the same test
         _app_overlap_context makes) or on a bar the pin cannot serve - the drag path and the #24
         yield use that to fall back to the normal tray-side behaviour. ``screen``: the target
-        screen (the incoming position's probe in _apply_geometry); defaults to the widget's own."""
+        screen (the incoming position's probe in _apply_geometry); defaults to ``taskbar_info``'s
+        own screen when a bar is handed in (the #24 yield judges THAT bar, and the widget can sit on
+        another screen for a moment), else to the widget's."""
         if self.is_floating():
             return None   # Free Move / free-float: the pin steps aside while the widget floats
         info = taskbar_info if taskbar_info is not None else self._state.taskbar_info
+        if screen is None and taskbar_info is not None:
+            try:
+                screen = taskbar_info.get_screen()
+            except Exception:
+                screen = None
         if screen is None:
             try:
                 screen = self._state.widget.screen()
@@ -2002,7 +2011,8 @@ class PositionManager(QObject):
             return 0
         return value
 
-    def _left_anchor_drag_x(self, spot: int, screen: Any = None) -> int:
+    def _left_anchor_drag_x(self, spot: int, screen: Any = None,
+                            taskbar_info: Optional[TaskbarInfo] = None) -> int:
         """The anchored spot plus the user's drag offset (``left_anchor_drag_dx``), clamped to the
         same right limit the drag itself uses (PositionCalculator.constrain_drag_position): the
         TRAY's left edge minus the widget width and TRAY_EDGE_MIN_GAP_PX - not the screen edge, so
@@ -2012,10 +2022,12 @@ class PositionManager(QObject):
         before. A wide offset saved on one monitor (say a 2560 px bar) must not end up off-screen
         on a narrower one (a 1920 px bar) - the off-screen recovery cannot clear it, because the
         offset is measured FROM the anchor and would only be re-saved by another drag. Mirrors the
-        clamp the drop path saves with (input_handler)."""
+        clamp the drop path saves with (input_handler). ``taskbar_info``: the bar the spot was
+        anchored on - the #24 yield's (``_app_overlap_info``), which can be fresher than the
+        placement's snapshot; defaults to the placement's."""
         x = spot + self._left_anchor_drag_dx()
         try:
-            info = self._state.taskbar_info
+            info = taskbar_info if taskbar_info is not None else self._state.taskbar_info
             if screen is None:
                 screen = info.get_screen() if info is not None else None
             geo = screen.geometry() if screen is not None else None
@@ -2025,8 +2037,9 @@ class PositionManager(QObject):
                 tray = taskbar_utils.valid_rect(info.get_tray_rect())
                 if tray is not None:
                     # The placement's scale (#695) - the one the drag constraint and the drop
-                    # clamp (input_handler) convert the tray edge with.
-                    dpi = self.placement_scale(info)
+                    # clamp (input_handler) convert the tray edge with - read on the screen the
+                    # anchor was converted on (_left_anchor_base_x), so spot and limit share px.
+                    dpi = self._calculator.placement_scale(info, screen)
                     tray_limit = round(tray[0] / dpi) - width - constants.layout.TRAY_EDGE_MIN_GAP_PX
                     # Never pull the widget LEFT of its anchored spot: a degenerate tray rect (a
                     # just-restarted Explorer reports (0, 1032, 0, 1032) for seconds) must not
@@ -2583,7 +2596,7 @@ class PositionManager(QObject):
         if current is not None and abs(current - os_dpi) > 1e-3:   # OS snapshot vs OS now
             return BUSY
         dx = self._left_anchor_drag_dx()
-        anchored_x = self._left_anchor_drag_x(spot)
+        anchored_x = self._left_anchor_drag_x(spot, taskbar_info=info)
         drop_key = dx if dx != constants.config.defaults.DEFAULT_LEFT_ANCHOR_DRAG_DX else None
         saved = self._state.config.get("left_anchor_drop_offset")
         if self._app_yield_copy:

@@ -461,3 +461,110 @@ def test_a_change_in_left_anchored_repaints_the_widget(monkeypatch):
     _place(pm, scr, x=1500)               # anchored -> not
     assert pm.is_left_anchored() is False
     assert w.update.call_count == 2
+
+
+# --- VM pass bug 4: #695 at 150 % (Qt held at 1.0) with the Widgets button icon-only ---------------
+# Primary 1920 x 1080 at 150 %, QT_ENABLE_HIGHDPI_SCALING=0: Qt places in physical px while the bar
+# reports 1.5. A crowded bar shrinks the Widgets button to its icon, physical 15..81 - the pin's spot
+# is 81 + LEFT_ANCHOR_GAP_PX in Qt's px once the grace has run out (QT_SCALE_MISMATCH_GRACE_MS; during
+# it every rect converts with the bar's 1.5, by design, so the VM's 81 / 1.5 + 8 = 62 at launch).
+
+COMPACT_BUTTON = (15, 1008, 81, 1080)
+VM_TRAY = (1600, 1008, 1920, 1080)
+
+
+def _vm_screen(left: int = 0, qt_ratio: float = 1.0, name: str = "\\\\.\\DISPLAY1") -> MagicMock:
+    scr = MagicMock()
+    scr.geometry.return_value = QRect(left, 0, 1920, 1080)
+    scr.availableGeometry.return_value = QRect(left, 0, 1920, 1008)
+    scr.name.return_value = name
+    scr.devicePixelRatio.return_value = qt_ratio
+    return scr
+
+
+def _vm_info(scr, tray=VM_TRAY) -> MagicMock:
+    info = MagicMock()
+    info.hwnd = 5151
+    info.dpi_scale = 1.5
+    info.is_primary = True
+    info.get_edge_position.return_value = BOTTOM
+    info.get_screen.return_value = scr
+    info.get_tray_rect.return_value = tray
+    info.tasklist_rect = None
+    info.widgets_extent = COMPACT_BUTTON
+    info.widgets_rect = None
+    info.rect = (0, 1008, 1920, 1080)
+    info.toolbars_rect = None
+    return info
+
+
+def _vm_manager(monkeypatch, config=None):
+    monkeypatch.setattr(PositionManager, "_read_taskbar_alignment", staticmethod(lambda: 1))
+    monkeypatch.setattr("netspeedtray.utils.taskbar_utils.widgets_button_enabled", lambda: True)
+    monkeypatch.setattr("netspeedtray.utils.taskbar_utils.current_dpi_for_hwnd", lambda h: 1.5)
+    scr = _vm_screen()
+    info = _vm_info(scr)
+    w = MagicMock()
+    w.width.return_value, w.height.return_value = 125, 48
+    w.pos.return_value = QPoint(0, 0)
+    w.screen.return_value = scr
+    w.isVisible.return_value = True
+    pm = PositionManager(WindowState(config=dict(config or {}, pin_left_edge=True), widget=w,
+                                     taskbar_info=info))
+    pm._last_applied_geometry = None
+    t = [1000.0]
+    pm._calculator._clock = lambda: t[0]
+    pm.placement_scale(info)
+    t[0] += 60.0   # past the grace: Qt's 1.0 governs
+    assert pm.placement_scale(info) == 1.0
+    return pm, w, scr, info
+
+
+def _vm_context(pm, info):
+    from netspeedtray.core.app_overlap_yield import BUSY, OverlapContext
+    return pm._pinned_overlap_context(info, True, OverlapContext, BUSY)
+
+
+def test_vm_compact_button_pin_spot_in_qt_px(monkeypatch):
+    pm, w, scr, info = _vm_manager(monkeypatch)
+    assert _place(pm, scr, x=1400, y=1020) == COMPACT_BUTTON[2] + GAP
+    ctx = _vm_context(pm, info)
+    assert ctx.dpi == 1.0 and ctx.widget == (COMPACT_BUTTON[2] + GAP, COMPACT_BUTTON[2] + GAP + 125)
+
+
+def test_vm_yield_judges_its_bar_on_that_bars_screen(monkeypatch):
+    """The widget sits on another display for a moment (VM bug 1: the main widget lands on a
+    secondary bar while auto-hide flips): the #24 yield judging the primary bar must still read the
+    primary's screen - not the widget's, whose geometry put the primary's tray in the "left half"
+    (no pin at all) while the scale came from the primary."""
+    pm, w, scr, info = _vm_manager(monkeypatch)
+    w.screen.return_value = _vm_screen(left=1920, qt_ratio=1.5, name="\\\\.\\DISPLAY2")
+    ctx = _vm_context(pm, info)
+    assert ctx is not None
+    assert ctx.dpi == 1.0 and ctx.widget == (COMPACT_BUTTON[2] + GAP, COMPACT_BUTTON[2] + GAP + 125)
+
+
+def test_vm_yield_clamps_the_drag_with_its_own_bar(monkeypatch):
+    """The yield's bar (``_app_overlap_info``) can be fresher than the placement's snapshot: the
+    dragged spot's tray clamp reads the yield's bar, not a stale one whose tray sat far left."""
+    pm, w, scr, info = _vm_manager(monkeypatch, {"left_anchor_drag_dx": 300})
+    stale = _vm_info(scr, tray=(240, 1008, 560, 1080))
+    pm._state.taskbar_info = stale
+    pm._app_overlap_info = info
+    ctx = _vm_context(pm, info)
+    spot = COMPACT_BUTTON[2] + GAP
+    assert ctx.widget == (spot + 300, spot + 300 + 125)
+
+
+def test_vm_anchor_and_clamp_convert_on_the_screen_they_measure(monkeypatch):
+    """_apply_geometry hands the pin the screen its incoming position falls on. The anchor, the
+    free-left-end test and the drag offset's tray clamp all convert with THAT screen's placement
+    scale - a screen whose Qt ratio agrees with the bar (1.5) gets the bar's px, even while the bar's
+    recorded screen is the stuck one (Qt 1.0): never one screen's geometry with another's scale."""
+    pm, w, scr, info = _vm_manager(monkeypatch, {"left_anchor_drag_dx": 5000})
+    healthy = _vm_screen(qt_ratio=1.5, name="\\\\.\\DISPLAY9")
+    healthy.geometry.return_value = QRect(0, 0, 1280, 720)
+    healthy.availableGeometry.return_value = QRect(0, 0, 1280, 672)
+    spot = round(COMPACT_BUTTON[2] / 1.5) + GAP
+    assert pm.left_anchor_spot_x(info, healthy) == spot
+    assert pm._left_anchor_drag_x(spot, healthy) == round(VM_TRAY[0] / 1.5) - 125 - TGAP
