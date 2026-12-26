@@ -568,3 +568,22 @@ def test_vm_anchor_and_clamp_convert_on_the_screen_they_measure(monkeypatch):
     spot = round(COMPACT_BUTTON[2] / 1.5) + GAP
     assert pm.left_anchor_spot_x(info, healthy) == spot
     assert pm._left_anchor_drag_x(spot, healthy) == round(VM_TRAY[0] / 1.5) - 125 - TGAP
+
+
+def test_an_applied_locked_spot_does_not_ask_for_the_pin_anchor(monkeypatch):
+    """Review nit: _apply_locked_position computed the pin's anchor (a free-left-end test, maybe a
+    layout snapshot) on every pass, though only the "record nothing" and "spot does not fit" branches
+    use it. A recorded spot that applies never asks for it."""
+    config = {"position_locked": True}
+    pm, state, saved, refresh, tb = _locked_pinned(monkeypatch, config)
+    refresh()                                   # records the spot, unpinned
+    assert len(saved) == 1
+    config["pin_left_edge"] = True              # pinned now: the spot is kept and still applies
+    asked = []
+    real = pm.left_anchor_spot_x
+    monkeypatch.setattr(pm, "left_anchor_spot_x",
+                        lambda taskbar_info=None, screen=None: (asked.append(taskbar_info),
+                                                                real(taskbar_info, screen))[1])
+    refresh()
+    assert [a for a in asked if a is not None] == []
+    assert state["pos"].x() == constants.layout.LEFT_ANCHOR_GAP_PX   # the pin still places it

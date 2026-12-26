@@ -1190,7 +1190,9 @@ class PositionManager(QObject):
         # is needed, and a HWND key lost it - the screen keeps it across the restart. Stored with
         # the scale and geometry it was read at: a DPI or geometry change (see
         # _left_anchor_last_good_get) invalidates the stored logical x.
-        self._left_anchor_last_good: Optional[Tuple[str, int, float, Tuple[int, int, int, int]]] = None
+        # (screen name, anchor x, (the taskbar's scale, the scale the x was converted with), geometry)
+        self._left_anchor_last_good: Optional[
+            Tuple[str, int, Tuple[float, float], Tuple[int, int, int, int]]] = None
         # The Widgets re-enable (widgets_toggle_generation's on_at) the primary's follow-up probe ran for.
         self._primary_interim_probe_for: Optional[float] = None
         from netspeedtray.core.app_overlap_yield import AppOverlapYield
@@ -1812,9 +1814,11 @@ class PositionManager(QObject):
         # with it), and Lock only stops its drags: with no spot recorded for this layout yet, record
         # NONE - the normal (tray-side) spot recorded now is a place the widget never was. A spot
         # recorded before pinning is kept, so unpinning returns there.
-        pinned = (bool(self._state.config.get('pin_left_edge', False))
-                  and self.left_anchor_spot_x(info) is not None)
-        if status == "none" and pinned:
+        # Asked only in the two branches below that need it - an applied recorded spot does not.
+        def pinned() -> bool:
+            return (bool(self._state.config.get('pin_left_edge', False))
+                    and self.left_anchor_spot_x(info) is not None)
+        if status == "none" and pinned():
             return False
         if status == "none":
             wait = self._lock_record_wait(info)
@@ -1828,7 +1832,7 @@ class PositionManager(QObject):
             self._record_lock(info, size, normal)
             pos = normal
         elif pos is None:
-            if pinned:
+            if pinned():
                 # The pin places the widget, not the tray-side fallback: nothing to warn about.
                 self._lock_fallback_logged = None
             elif self._lock_fallback_logged != status:
