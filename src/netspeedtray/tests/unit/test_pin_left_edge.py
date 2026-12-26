@@ -864,6 +864,11 @@ def test_pinned_context_asks_to_be_judged_before_the_first_show(monkeypatch):
     pm._app_overlap_info = pm._state.taskbar_info
     ctx = pm._app_overlap_context()
     assert isinstance(ctx, OverlapContext) and ctx.decide_before_show is True
+    # Hiding off: nothing will hide the widget, so its first show is not held.
+    from netspeedtray.core.app_overlap_yield import BUSY
+    off = pm._pinned_overlap_context(pm._state.taskbar_info, False, OverlapContext, BUSY)
+    assert isinstance(off, OverlapContext) and off.may_hide is False
+    assert off.decide_before_show is False
     pm._state.config["pin_left_edge"] = False
     tray = pm._app_overlap_context()
     assert not isinstance(tray, OverlapContext) or tray.decide_before_show is False

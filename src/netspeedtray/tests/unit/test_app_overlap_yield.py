@@ -123,8 +123,9 @@ class Rig:
 
     def __init__(self, layout, widget_x, *, dpi=1.0, width=WIDGET_W, centered=None, drop_key=None,
                  saved_drop=None, enabled=True, background_probes=False, return_jitter=0.0, return_confirm_ms=0,
-                 decide_before_show=False):
+                 decide_before_show=False, hiding=True):
         self.layout = layout
+        self.hiding = hiding
         self.return_jitter = return_jitter
         self.return_confirm_ms = return_confirm_ms
         self.decide_before_show = decide_before_show
@@ -161,7 +162,7 @@ class Rig:
                               centered=self.centered, drop_key=self.drop_key, saved_drop=self.saved_drop,
                               layout_key=self.layout_key, stepped=self.stepped, tray_spot=self.tray_spot,
                               tray_spot_clear=self.tray_spot_clear, return_jitter=self.return_jitter,
-                              return_confirm_ms=self.return_confirm_ms,
+                              return_confirm_ms=self.return_confirm_ms, may_hide=self.hiding,
                               decide_before_show=self.decide_before_show)
 
     def _persist(self, value):
@@ -2546,6 +2547,20 @@ def test_the_spot_check_lets_a_clear_spot_show_and_never_touches_the_tray_side(r
     unknown = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
     unknown.y.sync()
     assert unknown.y.vetoes_show((PIN_X, PIN_X + PIN_W)) is False   # no reading yet: nothing known
+
+
+def test_a_pin_attached_with_hiding_off_judges_its_shows_once_hiding_turns_on(rig):
+    """decide_before_show follows may_hide for the pin, and the yield stays attached across the
+    flip: turning hiding on must bring the first-show judgement and the placed-spot check with it."""
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=False, hiding=False)
+    r.start(_crowded_from(PIN_X + PIN_W - 22))
+    assert not r.y.holds_first_show
+    assert r.y.vetoes_show((PIN_X, PIN_X + PIN_W)) is False      # hiding off: never
+    r.hiding = r.decide_before_show = True
+    r.y.sync()
+    r.probe(_crowded_from(PIN_X + PIN_W - 22))
+    r.y._state.yielded = False                                    # as just after a return
+    assert r.y.vetoes_show((PIN_X, PIN_X + PIN_W)) is True
 
 
 def test_the_gate_keeps_a_widget_hidden_when_its_placed_spot_is_vetoed(refresh):

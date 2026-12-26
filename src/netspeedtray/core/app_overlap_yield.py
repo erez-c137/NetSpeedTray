@@ -518,6 +518,9 @@ class AppOverlapYield(QObject):
         self._state.reset()
         self._hide_clearance = None
         self._hold_until = 0.0
+        # The pin asks to be judged before a show only while hiding is on (decide_before_show follows
+        # may_hide): keep that in step, or a pin attached with hiding off would never veto a show.
+        self._decide_first = bool(ctx.decide_before_show)
         return True
 
     def _attach(self, ctx: OverlapContext) -> None:

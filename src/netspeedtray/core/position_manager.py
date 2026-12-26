@@ -2652,7 +2652,9 @@ class PositionManager(QObject):
                               may_hide=may_hide, x_origin=x_origin,
                               return_jitter=float(constants.layout.PINNED_YIELD_RETURN_JITTER_PX),
                               return_confirm_ms=constants.timeouts.PINNED_YIELD_RETURN_CONFIRM_MS,
-                              decide_before_show=True)
+                              # Only while hiding is on: with it off the yield never hides the widget,
+                              # so holding its first show would only delay it.
+                              decide_before_show=may_hide)
 
     @staticmethod
     def _read_taskbar_alignment():
