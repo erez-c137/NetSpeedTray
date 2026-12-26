@@ -2570,6 +2570,17 @@ def test_the_gate_keeps_a_widget_hidden_when_its_placed_spot_is_vetoed(refresh):
     assert names.index("position_manager.update_position") < names.index("position_manager.app_yield_vetoes_show")
 
 
+def test_a_widget_placed_for_its_show_is_not_placed_again_in_the_same_tick(refresh):
+    """Place-then-show already put it where the visible path would: one placement per tick."""
+    w = refresh(yielded=False, visible=False, vetoes=False)
+    w.setVisible.assert_called_once_with(True)
+    w.position_manager.update_position.assert_called_once()
+
+
+def test_a_visible_widget_is_still_placed_on_every_tick(refresh):
+    refresh(yielded=False, visible=True).position_manager.update_position.assert_called_once()
+
+
 def test_the_gate_shows_a_widget_whose_placed_spot_is_clear(refresh):
     w = refresh(yielded=False, visible=False, vetoes=False)
     w.setVisible.assert_called_once_with(True)

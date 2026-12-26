@@ -954,6 +954,7 @@ class NetworkSpeedWidget(QWidget):
                 # The slide's last event never came: back to the docked spot, then the normal gate.
                 self._cancel_autohide_ride()
 
+            placed_for_show = False
             if self.isVisible() != should_be_visible:
                 if should_be_visible and not self.config.get("free_move", False):
                     # Place, then show (VM pass 2.3.1 bug A): a hidden window is never re-placed, so
@@ -962,6 +963,7 @@ class NetworkSpeedWidget(QWidget):
                     # Qt applies a hidden window's new geometry as it shows it, so it appears there.
                     self.position_manager.update_position(fresh_taskbar_info=taskbar_info,
                                                           _float_refreshed=True)
+                    placed_for_show = True
                     # ...and judge THAT spot before the show (VM pass 2.3.1 #3, bug C): the yield's
                     # return was judged where its context put the widget; placed from a fresher bar
                     # layout it can sit elsewhere - on Start. Pinned spot only; ``is True``: a
@@ -981,7 +983,10 @@ class NetworkSpeedWidget(QWidget):
                 if not self.config.get("free_move", False):
                     # _float_refreshed=True: we already called refresh_float_state() above for the
                     # visibility check this tick, so don't re-enumerate taskbars inside (#188).
-                    self.position_manager.update_position(fresh_taskbar_info=taskbar_info, _float_refreshed=True)
+                    # Not twice in one tick: a widget just placed for its show is where this would put it.
+                    if not placed_for_show:
+                        self.position_manager.update_position(fresh_taskbar_info=taskbar_info,
+                                                              _float_refreshed=True)
                     # Side bars: the icon alignment and the bounded "apps near the widget" re-check.
                     self.position_manager.side_bar_tick()
                 
