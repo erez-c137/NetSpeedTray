@@ -81,6 +81,10 @@ class TimeoutConstants:
     # event for this long lost its last one (auto-hide turned off mid-slide, Explorer restarting):
     # the refresh tick cancels it and puts the widget back on its docked spot (#135).
     AUTOHIDE_SLIDE_STUCK_MS: Final[int] = 600
+    # A ride-in show (the widget appearing with its bar's reveal) slower than this is logged once per
+    # session: the VM pass saw the reveal ridden by no event until the bar was out, consistent with
+    # the show / taskbar-owner re-seat waiting on Explorer's busy UI thread (2.3.1 bug 2).
+    AUTOHIDE_SHOW_SLOW_LOG_MS: Final[int] = 100
     # Bound on waiting for the elevated update shell to have created the installer, before the
     # launch guards are dropped anyway (update_installer.launch_installer).
     UPDATE_GUARD_WAIT_MS: Final[int] = 10_000

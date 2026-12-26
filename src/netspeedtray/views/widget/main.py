@@ -1047,10 +1047,28 @@ class NetworkSpeedWidget(QWidget):
         if action.move_to is not None:
             self.move(QPoint(*action.move_to))
         if action.show:
+            started = time.perf_counter()
             self.setVisible(True)
+            shown = time.perf_counter()
             self._ensure_win32_topmost()
+            self._note_slow_ride_show(started, shown, time.perf_counter())
         if action.refresh:
             self._schedule_autohide_refresh()
+
+    def _note_slow_ride_show(self, started: float, shown: float, done: float) -> None:
+        """Log (once per session, INFO) a ride-in show that blocked the GUI thread: while it blocks,
+        the bar's further reveal events queue up and are read only once the bar is out, so the
+        widget cannot ride in (VM pass 2.3.1, bug 2). Split into the show and the topmost / owner
+        re-seat, the two calls that can wait on Explorer's UI thread mid-animation."""
+        total_ms = (done - started) * 1000.0
+        if total_ms < constants.timeouts.AUTOHIDE_SHOW_SLOW_LOG_MS:
+            return
+        if getattr(self, "_slow_ride_show_logged", False) is True:
+            return
+        self._slow_ride_show_logged = True
+        self.logger.info("Auto-hide ride-in: showing the widget took %d ms (show %d ms, topmost %d ms); "
+                         "the reveal can't be ridden while the GUI thread waits.",
+                         round(total_ms), round((shown - started) * 1000.0), round((done - shown) * 1000.0))
 
     def _schedule_autohide_refresh(self) -> None:
         """The full refresh a ride asks for once the bar is out, run from the event loop and

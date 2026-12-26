@@ -477,3 +477,27 @@ def test_reattaching_to_a_new_bar_cancels_a_slide(monkeypatch, hooks):
     w._sync_autohide_hook(SimpleNamespace(hwnd=5151))   # Explorer restarted: a new bar window
     assert hooks[0].stopped and hooks[1].hwnd == 5151
     assert not w._autohide_ride_state.sliding
+
+
+def _show_timed(monkeypatch, w, ticks):
+    """Apply one ride-in show with ``time.perf_counter`` stepping through ``ticks`` (seconds)."""
+    it = iter(ticks)
+    monkeypatch.setattr(widget_main.time, "perf_counter", lambda: next(it))
+    w._apply_autohide_action(RideAction(move_to=(1700, 1076), show=True))
+
+
+def test_a_ride_in_show_that_blocks_is_logged_once(monkeypatch):
+    """VM pass 2.3.1, bug 2: the reveal was never ridden - every event after the first was read only
+    once the bar was out, as if the GUI thread waited through the reveal. A ride-in show (or the
+    topmost / owner re-seat after it) that blocks says so in the log, once a session, with the split."""
+    w = _widget(visible=False)
+    w.logger = MagicMock()
+    w._note_slow_ride_show = types.MethodType(widget_main.NetworkSpeedWidget._note_slow_ride_show, w)
+    _show_timed(monkeypatch, w, [10.0, 10.01, 10.02])           # 20 ms: nothing
+    w.logger.info.assert_not_called()
+    _show_timed(monkeypatch, w, [20.0, 20.03, 20.25])           # 250 ms, 220 of it in the re-seat
+    w.logger.info.assert_called_once()
+    args = w.logger.info.call_args[0]
+    assert args[1:] == (250, 30, 220)
+    _show_timed(monkeypatch, w, [30.0, 30.2, 30.4])             # once a session
+    w.logger.info.assert_called_once()
