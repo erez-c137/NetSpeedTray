@@ -573,3 +573,90 @@ def test_release_owner_for_show_clears_the_owner_and_never_reorders():
             patch("netspeedtray.core.position_manager._SetWindowLongPtr") as set_owner:
         pm.release_owner_for_show()                 # not owned: nothing to do
         set_owner.assert_not_called()
+
+
+# --- a ride-in show that blocks (VM pass 2.3.1, bug D) ------------------------------------------------
+
+
+def test_a_ride_in_show_that_blocks_through_the_reveal_re_reads_the_bar_and_re_docks(monkeypatch):
+    """samp-I2 cycle 0: the show blocked 495 ms. By the time it returned the bar was fully out, but the
+    widget sat at the y of the first reveal step, unowned, through the bar's slide-out. After a show
+    that blocks, the bar is read once more: the widget goes back to its dock and the bar-out refresh
+    re-docks it (owner + HWND_TOPMOST seat)."""
+    monkeypatch.setattr(widget_main.QTimer, "singleShot", lambda ms, fn: fn())
+    _refresh_world(monkeypatch)
+    w, calls = _ride_in_widget()
+    _refresh_self(w)
+    w._recover_if_buried = MagicMock()
+    w._note_slow_ride_show = MagicMock()
+    for name in ("_schedule_autohide_refresh", "_run_autohide_refresh", "_execute_refresh",
+                 "_reread_bar_after_slow_show"):
+        setattr(w, name, types.MethodType(getattr(widget_main.NetworkSpeedWidget, name), w))
+    w._autohide_refresh_pending = False
+    clock = {"t": 50.0, "rect": bar(40)}
+    monkeypatch.setattr(widget_main.time, "perf_counter", lambda: clock["t"])
+    monkeypatch.setattr(widget_main.win32gui, "GetWindowRect", lambda h: clock["rect"])
+
+    def blocking_show(v):
+        calls.append("show" if v else "hide")
+        w._visible = v
+        if v:                                   # Explorer finishes the reveal while the show waits
+            clock["t"] += 0.495
+            clock["rect"] = bar(0)
+    w.setVisible.side_effect = blocking_show
+    w._on_taskbar_moved(4242)                   # the first reveal step: ride in
+    assert calls[:3] == [("move", 1700, 1076), "drop owner", "show"]
+    assert (w.move.call_args.args[0].x(), w.move.call_args.args[0].y()) == DOCK
+    assert not w._autohide_ride_state.sliding
+    assert calls[-1] == "re-seat"
+    w._recover_if_buried.assert_called()
+
+
+def test_a_ride_in_show_that_does_not_block_reads_nothing_more(monkeypatch):
+    w, calls = _ride_in_widget()
+    w._note_slow_ride_show = MagicMock()
+    w._reread_bar_after_slow_show = MagicMock()
+    _slide(monkeypatch, w, 40)
+    w._reread_bar_after_slow_show.assert_not_called()
+
+
+def test_a_slide_that_ends_hidden_puts_the_owner_back_on_the_hidden_widget(monkeypatch):
+    """A widget shown for a ride-in has no owner until the bar-out refresh re-docks it. If the bar
+    hides again first, the hidden widget ends owned anyway."""
+    w = _widget()
+    _slide(monkeypatch, w, 10, 30)
+    w.position_manager.restore_owner_while_hidden.assert_not_called()
+    _slide(monkeypatch, w, 46)
+    assert w._visible is False
+    names = [c[0] for c in w.mock_calls]
+    assert names.index("setVisible") < names.index("position_manager.restore_owner_while_hidden")
+
+
+def _owner_pm(visible, hwnd=0x1000):
+    from netspeedtray.core.position_manager import PositionManager, WindowState
+    widget = MagicMock()
+    widget.isVisible.return_value = visible
+    widget.internalWinId.return_value = hwnd
+    return PositionManager(WindowState(config={}, widget=widget, taskbar_info=SimpleNamespace(hwnd=0xABC)))
+
+
+def test_restore_owner_while_hidden_sets_the_owner_field_and_never_reorders():
+    from unittest.mock import patch
+    with patch("netspeedtray.core.position_manager.win32gui") as win32, \
+            patch("netspeedtray.core.position_manager._GetWindowLongPtr", return_value=0), \
+            patch("netspeedtray.core.position_manager._SetWindowLongPtr") as set_owner:
+        win32.IsWindow.return_value = True
+        _owner_pm(visible=False).restore_owner_while_hidden()
+        set_owner.assert_called_once_with(0x1000, -8, 0xABC)
+        win32.SetWindowPos.assert_not_called()
+
+
+@pytest.mark.parametrize("visible, hwnd", [(True, 0x1000), (False, 0)])
+def test_restore_owner_while_hidden_leaves_a_shown_or_never_created_widget_alone(visible, hwnd):
+    from unittest.mock import patch
+    with patch("netspeedtray.core.position_manager.win32gui") as win32, \
+            patch("netspeedtray.core.position_manager._GetWindowLongPtr", return_value=0), \
+            patch("netspeedtray.core.position_manager._SetWindowLongPtr") as set_owner:
+        win32.IsWindow.return_value = True
+        _owner_pm(visible=visible, hwnd=hwnd).restore_owner_while_hidden()
+        set_owner.assert_not_called()

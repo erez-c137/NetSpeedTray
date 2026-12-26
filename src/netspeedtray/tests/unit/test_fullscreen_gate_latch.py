@@ -430,6 +430,8 @@ def mirror_host(monkeypatch):
     shown = {"v": True}
     m.isVisible.side_effect = lambda: shown["v"]
     m.setVisible.side_effect = lambda v: shown.update(v=v)
+    m._set_visible_without_owner_wait = types.MethodType(
+        mirror_mod.MirrorWidget._set_visible_without_owner_wait, m)
     m.position_manager.is_yielding_to_apps.return_value = False
     m._obstructed = False
     tb = types.SimpleNamespace(hwnd=TB_HWND)

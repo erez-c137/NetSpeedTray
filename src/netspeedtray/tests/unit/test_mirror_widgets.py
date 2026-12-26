@@ -19,6 +19,7 @@ Design: Docs/releases/v2.2/design-229-all-monitors.md §4.1. What is pinned here
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import types
 import pytest
 from PyQt6.QtCore import QObject, QPoint, QRect, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QWidget
@@ -397,6 +398,7 @@ def _refresh_host(keep_visible=False, visible=False, menu=False):
     m.isVisible.return_value = visible
     m._resize_if_needed.return_value = False
     m._mode_for.return_value = "horizontal"
+    m._set_visible_without_owner_wait = types.MethodType(MirrorWidget._set_visible_without_owner_wait, m)
     return m
 
 
@@ -510,6 +512,37 @@ class TestMirrorRefresh:
         MirrorWidget.refresh(m, _tb(400, "C"), 0)
         assert m.dead is True
         m.setVisible.assert_not_called()
+
+    def test_a_mirror_show_drops_its_owner_first_and_re_docks_after(self, per_monitor):
+        """VM pass 2.3.1: 16.5 s frozen in the mirror's setVisible. Qt's show of a taskbar-OWNED
+        window waits on Explorer's thread. The owner is dropped first, and the ensure_topmost() after
+        the show re-docks it (owner + HWND_TOPMOST seat), so the end state is unchanged."""
+        m = _refresh_host(visible=False)
+        m.position_manager.is_yielding_to_apps.return_value = False
+        m.position_manager.app_yield_holds_first_show.return_value = False
+        m.position_manager.app_yield_vetoes_show.return_value = False
+        MirrorWidget.refresh(m, _tb(400, "C"), 0)
+        m.setVisible.assert_called_once_with(True)
+        names = [c[0] for c in m.mock_calls]
+        assert names.index("detach_owner") < names.index("setVisible") < names.index(
+            "position_manager.ensure_topmost")
+        m.position_manager.restore_owner_while_hidden.assert_not_called()
+
+    def test_a_mirror_hide_drops_its_owner_and_puts_it_back_once_hidden(self, per_monitor):
+        """The freeze was a hide (a yield flip). The hidden mirror ends owned, as before."""
+        m = _refresh_host(visible=True)
+        MirrorWidget.refresh(m, _tb(200, "B"), 9)
+        m.setVisible.assert_called_once_with(False)
+        names = [c[0] for c in m.mock_calls]
+        assert names.index("detach_owner") < names.index("setVisible") < names.index(
+            "position_manager.restore_owner_while_hidden")
+
+    def test_a_mirror_whose_visibility_holds_never_touches_its_owner(self, per_monitor):
+        m = _refresh_host(visible=True)
+        MirrorWidget.refresh(m, _tb(400, "C"), 0)
+        m.setVisible.assert_not_called()
+        m.detach_owner.assert_not_called()
+        m.position_manager.restore_owner_while_hidden.assert_not_called()
 
     def test_lost_owner_is_detached_first(self, per_monitor):
         m = _refresh_host(visible=True)

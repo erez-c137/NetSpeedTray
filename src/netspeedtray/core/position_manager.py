@@ -2895,6 +2895,25 @@ class PositionManager(QObject):
         except Exception as e:
             self._logger.debug("Dropping the taskbar owner before a ride-in show failed: %s", e)
 
+    def restore_owner_while_hidden(self) -> None:
+        """
+        Put the taskbar owner back on a HIDDEN widget whose owner was dropped for a show or a hide
+        that must not wait on Explorer's thread (release_owner_for_show, a mirror's show / hide;
+        VM pass 2.3.1 bug D and the 16.5 s mirror freeze). Owner field only: a hidden window has
+        no Z-order to keep, and setting the field never waits on the owner's thread. A visible
+        widget is left to ensure_topmost(), which re-docks AND seats HWND_TOPMOST. Never creates
+        a native window.
+        """
+        try:
+            widget = self._state.widget
+            if widget is None or widget.isVisible():
+                return
+            hwnd = int(widget.internalWinId() or 0)
+            if hwnd and win32gui.IsWindow(hwnd):
+                self._ensure_taskbar_owner(hwnd)
+        except Exception as e:
+            self._logger.debug("Restoring the taskbar owner on a hidden widget failed: %s", e)
+
     def ensure_topmost(self) -> None:
         """
         Keep the widget docked above the taskbar -- WITHOUT re-inserting it at the top of

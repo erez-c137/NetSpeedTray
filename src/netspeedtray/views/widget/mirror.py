@@ -336,7 +336,7 @@ class MirrorWidget(QWidget):
                 if self.position_manager.app_yield_vetoes_show() is True:
                     visible = False
             if self.isVisible() != visible:
-                self.setVisible(visible)
+                self._set_visible_without_owner_wait(visible)
             if not visible:
                 self.position_manager.note_on_top_unverified()
                 return
@@ -346,6 +346,21 @@ class MirrorWidget(QWidget):
             self.recover_if_buried()
         except Exception as e:
             self.logger.error("[%s] refresh failed: %s", self._tag, e, exc_info=True)
+
+    def _set_visible_without_owner_wait(self, visible: bool) -> None:
+        """Show or hide without waiting on Explorer's UI thread. Qt's show / hide of a taskbar-OWNED
+        window waits on the owner's thread, so a busy Explorer (a UIA client walking the bars, an
+        animation) froze the GUI thread for 16.5 s in this call (VM pass 2.3.1, mirror.py setVisible,
+        from a yield flip). The main widget's ride-in drops its owner for the same reason (#624).
+        The owner is dropped first. After a show, the ensure_topmost() that follows in refresh()
+        re-docks (owner + one HWND_TOPMOST seat). After a hide, the owner field goes back right away,
+        so a hidden mirror stays owned as before."""
+        self.detach_owner()
+        try:
+            self.setVisible(visible)
+        finally:
+            if not visible:
+                self.position_manager.restore_owner_while_hidden()
 
     def retire(self) -> None:
         """Being destroyed: a refresh queued by a yield flip must not re-show it from a stale bar."""

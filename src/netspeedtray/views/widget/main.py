@@ -1064,6 +1064,13 @@ class NetworkSpeedWidget(QWidget):
     def _apply_autohide_action(self, action: RideAction) -> None:
         if action.hide:
             self.setVisible(False)
+            # The slide ended with the bar hidden. A widget shown for a ride-in had its owner dropped,
+            # and the re-dock is deferred while a slide is on; if the bar slid back out and away before
+            # a refresh could re-dock it (VM pass 2.3.1, bug D), the hidden widget would be left
+            # unowned. Put the owner back now (owner field only, no Z change).
+            pm = getattr(self, "position_manager", None)
+            if pm is not None:
+                pm.restore_owner_while_hidden()
         if action.move_to is not None:
             self.move(QPoint(*action.move_to))
         if action.show:
@@ -1076,9 +1083,26 @@ class NetworkSpeedWidget(QWidget):
             self._show_for_ride()
             shown = time.perf_counter()
             self._ensure_win32_topmost()
-            self._note_slow_ride_show(started, shown, time.perf_counter())
+            done = time.perf_counter()
+            self._note_slow_ride_show(started, shown, done)
+            if (done - started) * 1000.0 >= constants.timeouts.AUTOHIDE_SHOW_SLOW_LOG_MS:
+                self._reread_bar_after_slow_show()
         if action.refresh:
             self._schedule_autohide_refresh()
+
+    def _reread_bar_after_slow_show(self) -> None:
+        """A ride-in show blocked the GUI thread (VM pass 2.3.1, bug D: 495 ms on a short reveal). The
+        bar kept moving during the block, so the widget sits at the y of the first reveal step. The
+        events queued meanwhile may not show where the bar is now. Read the bar once more, right away:
+        the widget then rides to the bar's real offset. If the bar is out, it goes back to its dock
+        and the refresh re-docks it. If the bar is hidden, it hides. Never re-entered."""
+        if getattr(self, "_ride_rereading", False) is True:
+            return
+        self._ride_rereading = True
+        try:
+            self._on_taskbar_moved()
+        finally:
+            self._ride_rereading = False
 
     def _show_for_ride(self) -> None:
         """Show the widget for an auto-hide ride-in without waiting on the taskbar's thread: drop its
