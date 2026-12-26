@@ -660,3 +660,20 @@ def test_restore_owner_while_hidden_leaves_a_shown_or_never_created_widget_alone
         win32.IsWindow.return_value = True
         _owner_pm(visible=visible, hwnd=hwnd).restore_owner_while_hidden()
         set_owner.assert_not_called()
+
+
+def test_no_ride_in_while_the_yield_still_holds_the_first_show(monkeypatch):
+    """Decide first, then show (VM pass 2.3.1 bug A) holds for a ride-in too: a pinned widget on a
+    newly watched bar waits for the yield's first reading of it."""
+    w = _widget()
+    _slide(monkeypatch, w, 10, 46)                  # bar hides: widget hidden by its bar
+    assert w._autohide_ride_state.hid_widget
+    w.position_manager.app_yield_holds_first_show.return_value = True
+    monkeypatch.setattr(widget_main, "is_taskbar_obstructed", lambda tb, hwnd: False)
+    w.move.reset_mock()
+    _slide(monkeypatch, w, 40, 20)
+    w._show_for_ride.assert_not_called()
+    w.move.assert_not_called()
+    w.position_manager.app_yield_holds_first_show.return_value = False
+    _slide(monkeypatch, w, 10)                      # the reading landed: the next step rides in
+    w._show_for_ride.assert_called_once()

@@ -1146,10 +1146,14 @@ class NetworkSpeedWidget(QWidget):
 
     def _autohide_ride_in_allowed(self, taskbar_info) -> bool:
         """May a widget hidden by its bar's slide ride back in with it? Not while the #24 yield holds
-        it, the fullscreen latch is covered, or a fullscreen window sits over the bar right now (the
+        it (or still holds its first show), the fullscreen latch is covered, or a fullscreen window sits over the bar right now (the
         250 ms fullscreen poll may not have seen a game started while the bar was hidden)."""
         try:
             if self.position_manager.is_yielding_to_apps() is True:
+                return False
+            # Decide first, then show (VM pass 2.3.1 bug A) holds for a ride-in too: a pinned spot on a
+            # newly watched bar waits for the yield's first reading of it, as the refresh gate does.
+            if self.position_manager.app_yield_holds_first_show() is True:
                 return False
             if _fullscreen_latch(self).covered:
                 return False
