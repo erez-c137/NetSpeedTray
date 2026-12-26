@@ -1047,13 +1047,26 @@ class NetworkSpeedWidget(QWidget):
         if action.move_to is not None:
             self.move(QPoint(*action.move_to))
         if action.show:
+            # Mid-reveal: nothing here may wait on Explorer's UI thread, which is animating the bar
+            # (VM pass 2.3.1, bug 2). The move above is applied before the show (Qt places a hidden
+            # window as it shows it), the owner is dropped first so the show doesn't wait on the
+            # taskbar, and the owner / topmost re-seat is NOT run here: _ensure_win32_topmost
+            # defers it while the slide is on, and the refresh once the bar is out runs it.
             started = time.perf_counter()
-            self.setVisible(True)
+            self._show_for_ride()
             shown = time.perf_counter()
             self._ensure_win32_topmost()
             self._note_slow_ride_show(started, shown, time.perf_counter())
         if action.refresh:
             self._schedule_autohide_refresh()
+
+    def _show_for_ride(self) -> None:
+        """Show the widget for an auto-hide ride-in without waiting on the taskbar's thread: drop its
+        owner first (PositionManager.release_owner_for_show), then the normal Qt show."""
+        pm = getattr(self, "position_manager", None)
+        if pm is not None:
+            pm.release_owner_for_show()
+        self.setVisible(True)
 
     def _note_slow_ride_show(self, started: float, shown: float, done: float) -> None:
         """Log (once per session, INFO) a ride-in show that blocked the GUI thread: while it blocks,
@@ -3118,11 +3131,18 @@ class NetworkSpeedWidget(QWidget):
  
 
     def _ensure_win32_topmost(self) -> None:
-        """Delegates to PositionManager. No-op while hidden (e.g. over a fullscreen app)."""
+        """Delegates to PositionManager. No-op while hidden (e.g. over a fullscreen app), and deferred
+        while the widget rides an auto-hide slide (#624): the owner re-dock and its HWND_TOPMOST seat
+        move the taskbar's owner cluster, a call that waits on Explorer mid-animation and froze the
+        ride-in (VM pass 2.3.1, bug 2). The refresh the ride asks for once the bar is fully out runs
+        it in full; a stuck slide (its last event never came) does not hold it back."""
         if not self.isVisible():
             pm = getattr(self, "position_manager", None)
             if pm is not None:
                 pm.note_on_top_unverified()   # hidden time never counts as "held" on top
+            return
+        ride = _autohide_ride(self)
+        if ride.sliding and not ride.stuck():
             return
         self._allow_taskbar_created()
         self.position_manager.ensure_topmost()

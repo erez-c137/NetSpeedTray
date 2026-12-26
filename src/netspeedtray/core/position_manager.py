@@ -2844,6 +2844,26 @@ class PositionManager(QObject):
             self._logger.error("Failed to set taskbar owner: %s", e)
         return False
 
+    def release_owner_for_show(self) -> None:
+        """
+        Drop the HIDDEN widget's taskbar owner just before Qt shows it for an auto-hide ride-in
+        (#624, VM pass 2.3.1 bug 2). Qt's show of an OWNED window waits on the owner's thread -
+        Explorer's, busy animating the very reveal the widget is meant to ride - so the GUI thread
+        froze for the whole slide-in and the widget appeared only once the bar was out (measured
+        live: 163-208 ms, the length of the slide; reproduced with a busy owner: a 2 s block).
+        Qt drops the owner across that show anyway (updateTransientParent), so dropping it first
+        changes nothing but the wait. Never reorders Z (owner field only).
+
+        The owner and the one HWND_TOPMOST seat come back through the normal ensure_topmost()
+        re-dock, which the widget defers to the refresh that runs once the bar is fully out.
+        """
+        try:
+            hwnd = int(self._state.widget.winId())
+            if hwnd and (_GetWindowLongPtr(hwnd, _GWLP_HWNDPARENT) or 0):
+                _SetWindowLongPtr(hwnd, _GWLP_HWNDPARENT, 0)
+        except Exception as e:
+            self._logger.debug("Dropping the taskbar owner before a ride-in show failed: %s", e)
+
     def ensure_topmost(self) -> None:
         """
         Keep the widget docked above the taskbar -- WITHOUT re-inserting it at the top of

@@ -501,3 +501,75 @@ def test_a_ride_in_show_that_blocks_is_logged_once(monkeypatch):
     assert args[1:] == (250, 30, 220)
     _show_timed(monkeypatch, w, [30.0, 30.2, 30.4])             # once a session
     w.logger.info.assert_called_once()
+
+
+# --- the ride-in never waits on Explorer (VM pass 2.3.1, bug 2) ----------------------------------------
+
+
+def _ride_in_widget():
+    """A widget hidden by its bar, wired to record the order of the native calls of a ride-in show."""
+    w = _widget(visible=False)
+    calls = []
+    w.position_manager.release_owner_for_show.side_effect = lambda: calls.append("drop owner")
+    w.position_manager.ensure_topmost.side_effect = lambda: calls.append("re-seat")
+    w.move.side_effect = lambda p: calls.append(("move", p.x(), p.y()))
+    w.setVisible.side_effect = lambda v: (calls.append(("show" if v else "hide")), setattr(w, "_visible", v))
+    for name in ("_show_for_ride", "_ensure_win32_topmost"):
+        setattr(w, name, types.MethodType(getattr(widget_main.NetworkSpeedWidget, name), w))
+    w._autohide_ride_state.hid_widget = True
+    return w, calls
+
+
+def test_a_ride_in_moves_then_drops_the_owner_then_shows_and_defers_the_re_seat(monkeypatch):
+    """Qt's show of a taskbar-OWNED window, and the HWND_TOPMOST re-seat after it, wait on Explorer's
+    thread - busy animating the reveal - so the GUI thread froze for the whole slide-in. The ride-in
+    places first, drops the owner before the show, and leaves the re-seat to the bar-out refresh."""
+    w, calls = _ride_in_widget()
+    _slide(monkeypatch, w, 40)                      # the first reveal step
+    assert calls == [("move", 1700, 1076), "drop owner", "show"]
+    _slide(monkeypatch, w, 20)                      # still mid-slide: still no re-seat
+    assert "re-seat" not in calls
+
+
+def test_the_re_seat_runs_in_full_once_the_bar_is_out(monkeypatch):
+    """The deferral never weakens the final state: the refresh once the bar is out re-docks (owner +
+    HWND_TOPMOST seat, PositionManager.ensure_topmost) and checks burial, as before the ride."""
+    monkeypatch.setattr(widget_main.QTimer, "singleShot", lambda ms, fn: fn())
+    _refresh_world(monkeypatch)
+    w, calls = _ride_in_widget()
+    _refresh_self(w)
+    w._recover_if_buried = MagicMock()
+    for name in ("_schedule_autohide_refresh", "_run_autohide_refresh", "_execute_refresh"):
+        setattr(w, name, types.MethodType(getattr(widget_main.NetworkSpeedWidget, name), w))
+    w._autohide_refresh_pending = False
+    _slide(monkeypatch, w, 40, 20)
+    assert "re-seat" not in calls
+    _slide(monkeypatch, w, 0)                       # fully out
+    assert calls[-1] == "re-seat"
+    w._recover_if_buried.assert_called()
+
+
+def test_a_stuck_slide_does_not_hold_the_re_seat_back(monkeypatch):
+    w, calls = _ride_in_widget()
+    _slide(monkeypatch, w, 40)
+    w._autohide_ride_state._clock.t += constants.timeouts.AUTOHIDE_SLIDE_STUCK_MS / 1000.0 + 0.1
+    w._ensure_win32_topmost()
+    assert calls[-1] == "re-seat"
+
+
+def test_release_owner_for_show_clears_the_owner_and_never_reorders():
+    from unittest.mock import patch
+    from netspeedtray.core.position_manager import PositionManager, WindowState
+    widget = MagicMock()
+    widget.winId.return_value = 0x1000
+    pm = PositionManager(WindowState(config={}, widget=widget, taskbar_info=SimpleNamespace(hwnd=0xABC)))
+    with patch("netspeedtray.core.position_manager.win32gui") as win32, \
+            patch("netspeedtray.core.position_manager._GetWindowLongPtr", return_value=0xABC), \
+            patch("netspeedtray.core.position_manager._SetWindowLongPtr") as set_owner:
+        pm.release_owner_for_show()
+        set_owner.assert_called_once_with(0x1000, -8, 0)
+        win32.SetWindowPos.assert_not_called()
+    with patch("netspeedtray.core.position_manager._GetWindowLongPtr", return_value=0), \
+            patch("netspeedtray.core.position_manager._SetWindowLongPtr") as set_owner:
+        pm.release_owner_for_show()                 # not owned: nothing to do
+        set_owner.assert_not_called()
