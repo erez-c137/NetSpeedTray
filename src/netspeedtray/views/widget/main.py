@@ -924,6 +924,12 @@ class NetworkSpeedWidget(QWidget):
                 # position manager without the yield never hides the widget.
                 if self.position_manager.is_yielding_to_apps() is True:
                     should_be_visible = False
+                elif (not self.isVisible()
+                      and self.position_manager.app_yield_holds_first_show() is True):
+                    # Decide first, then show (VM pass 2.3.1 bug A): a pinned spot on a newly watched
+                    # bar stays hidden until the yield's first reading of it (bounded), instead of
+                    # flashing up over the Widgets button and Start until that reading hides it.
+                    should_be_visible = False
                 elif (taskbar_shown and not keep_visible and self.isVisible() != should_be_visible
                       and (fs_covered or latch.reason in FullscreenLatch.RELEASE_REASONS)):
                     self.logger.debug("Fullscreen gate: %s widget (reason=%s, %s)",
@@ -949,6 +955,13 @@ class NetworkSpeedWidget(QWidget):
                 self._cancel_autohide_ride()
 
             if self.isVisible() != should_be_visible:
+                if should_be_visible and not self.config.get("free_move", False):
+                    # Place, then show (VM pass 2.3.1 bug A): a hidden window is never re-placed, so
+                    # one hidden for a while (the #24 yield, a fullscreen app) still sits where it was
+                    # placed then - during #695's start-up grace that can be ON the Widgets button.
+                    # Qt applies a hidden window's new geometry as it shows it, so it appears there.
+                    self.position_manager.update_position(fresh_taskbar_info=taskbar_info,
+                                                          _float_refreshed=True)
                 self.setVisible(should_be_visible)
 
             # Only update position if we are supposed to be visible.

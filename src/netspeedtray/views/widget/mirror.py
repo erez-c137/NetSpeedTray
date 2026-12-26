@@ -318,14 +318,25 @@ class MirrorWidget(QWidget):
             # does; ANDed with the fullscreen hide like there. ``is True``: a stand-in is never yielded.
             self.position_manager.sync_app_overlap(tb)
             yielded = self.position_manager.is_yielding_to_apps() is True
+            # Decide first, then show (VM pass 2.3.1 bug A, as main's gate): a hidden pinned mirror
+            # waits for the yield's first reading of its bar (bounded).
+            held = (not self.isVisible()
+                    and self.position_manager.app_yield_holds_first_show() is True)
             visible = (bool(tb.hwnd) and is_taskbar_visible(tb) and (keep_visible or not self._obstructed)
-                       and not yielded)
+                       and not yielded and not held)
+            placed = False
+            if visible and not self.isVisible():
+                # Place, then show: a hidden window is never re-placed, so it would appear at the spot
+                # it was hidden at (Qt applies a hidden window's new geometry as it shows it).
+                if not self._resize_if_needed(tb):
+                    self.position_manager.update_position(fresh_taskbar_info=tb, _float_refreshed=True)
+                placed = True
             if self.isVisible() != visible:
                 self.setVisible(visible)
             if not visible:
                 self.position_manager.note_on_top_unverified()
                 return
-            if not self._resize_if_needed(tb):
+            if not placed and not self._resize_if_needed(tb):
                 self.position_manager.update_position(fresh_taskbar_info=tb, _float_refreshed=True)
             self.position_manager.ensure_topmost()
             self.recover_if_buried()

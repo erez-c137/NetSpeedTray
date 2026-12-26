@@ -156,6 +156,10 @@ class OverlapContext:
     # Extra gap (logical px) a YIELDED widget needs before it shows again (0: one gap to hide and to
     # show, the tray side's rule since rc.5). The pinned context sends PINNED_YIELD_RETURN_MARGIN_PX.
     return_margin: float = 0.0
+    # True: a HIDDEN widget waits for the first reading of this bar before it is shown
+    # (``AppOverlapYield.holds_first_show``, bounded by APP_YIELD_FIRST_JUDGEMENT_MAX_MS). The pinned
+    # context sends it: its spot sits right beside Start on a crowded bar (VM pass 2.3.1 bug A).
+    decide_before_show: bool = False
 
 
 def group_span(group_rect, dpi: float, x_origin: float = 0.0) -> Optional[Span]:
@@ -296,6 +300,9 @@ class AppOverlapYield(QObject):
         self._text_unknown_since: Optional[float] = None  # hiding off: first held reading, text unknown
         self._may_hide = True                    # OverlapContext.may_hide at the last attach / sync
         self._relayout_burst_at = -1e9           # when a layout change last armed the follow-up burst
+        self._decide_first = False               # OverlapContext.decide_before_show at the last attach
+        self._judged = True                      # the first reading since the last attach is in
+        self._attached_at = 0.0
         self._probe_timer = self._timer(0, self._fire_probe)
         self._poll_timer = self._timer(t.SIDE_BAR_PROBE_POLL_MS, self._poll_probe)
         self._followup_timer = self._timer(t.SIDE_BAR_FOREGROUND_FOLLOWUP_MS, self._on_followup)
@@ -320,6 +327,17 @@ class AppOverlapYield(QObject):
         return self._enabled and not self._suspended and bool(self._hwnd) and self._retreated
 
     @property
+    def holds_first_show(self) -> bool:
+        """True while a hidden widget must not be shown yet: the bar was (re)attached with
+        ``decide_before_show`` and its first reading has not been judged, for at most
+        APP_YIELD_FIRST_JUDGEMENT_MAX_MS. The judgement then calls ``on_change`` once, so the caller's
+        gate shows (or keeps hidden) the widget at once instead of on its next tick."""
+        if not (self._enabled and not self._suspended and self._hwnd and self._decide_first
+                and not self._judged):
+            return False
+        return (self._clock() - self._attached_at) * 1000.0 < constants.timeouts.APP_YIELD_FIRST_JUDGEMENT_MAX_MS
+
+    @property
     def attached_hwnd(self) -> int:
         return self._hwnd
 
@@ -335,6 +353,7 @@ class AppOverlapYield(QObject):
         if self._hwnd and self._state.yielded:
             self._log.info("App-button yield off: %s.", reason)
         self._hwnd = 0
+        self._judged = True
         self._state.reset()
         self._retreated = False
         self._step_clear_since = None
@@ -486,6 +505,9 @@ class AppOverlapYield(QObject):
         self._model_dpi = None
         self._hold_until = 0.0
         self._hwnd = int(ctx.hwnd)
+        self._decide_first = bool(ctx.decide_before_show)
+        self._judged = False
+        self._attached_at = self._clock()
         self._layout_key = ctx.layout_key
         self._may_hide = ctx.may_hide
         self._drop_config_key = ctx.drop_config_key
@@ -712,6 +734,7 @@ class AppOverlapYield(QObject):
         if not ctx.may_hide:
             # The setting is off: the fallback above was the whole judgement - never a hide, no hold,
             # no drop baseline (2.2.1 item 6).
+            self._note_judged()
             self._finish()
             return
         # One gap to hide and to show. No return margin for a widget hidden at the stepped spot (rc.5,
@@ -733,18 +756,33 @@ class AppOverlapYield(QObject):
                 self._hold_until = self._clock() + constants.timeouts.APP_YIELD_UNKNOWN_HOLD_MS / 1000.0
             if self._clock() < self._hold_until:
                 # No buttons reported (a re-created taskbar, or a busy one): stay aside, ask again shortly.
+                self._note_judged()
                 self._finish()
                 self._schedule(constants.timeouts.SIDE_BAR_NEAR_RECHECK_MS // 3)
                 return
         if reaches is not None:
             self._hold_until = 0.0
         suppressed_before = self._state.suppressed
-        self._apply(self._state.observe(reaches, self._fired_at), span, ctx)
+        action = self._state.observe(reaches, self._fired_at)
+        self._apply(action, span, ctx)
+        self._note_judged(notify=action not in ("yield", "show"))   # a flip already told the caller
         if suppressed_before and reaches is True and ctx.drop_key is not None:
             self._persist_drop(ctx.drop_key)          # on the buttons by choice: keep it after a restart
         elif reaches is False and (self._persisted_drop is not None or ctx.saved_drop is not None):
             self._persist_drop(None, force=True)      # seen clear: the baseline is spent
         self._finish()
+
+    def _note_judged(self, notify: bool = True) -> None:
+        """The first reading since the attach is judged: a widget ``holds_first_show`` kept hidden may
+        show now - re-run the caller's gate at once (``notify``) rather than on its next tick."""
+        if self._judged:
+            return
+        self._judged = True
+        if notify and self._decide_first:
+            try:
+                self._on_change()
+            except Exception as e:
+                self._log.error("App-yield visibility update failed: %s", e, exc_info=True)
 
     def _judge_fallback(self, span: Optional[Span], ctx: OverlapContext, at: float) -> bool:
         """The full-bar fallback (rc.3, owner decision): with a Widgets button beside the tray, app

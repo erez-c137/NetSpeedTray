@@ -465,6 +465,25 @@ class TestMirrorRefresh:
         m.position_manager.sync_app_overlap.assert_called_once()
         m.setVisible.assert_called_once_with(True)
 
+    def test_placed_before_it_is_shown_again(self, per_monitor):
+        """VM pass 2.3.1 bug A: a hidden window is never re-placed - shown as it was, it appears at the
+        spot it was hidden at. The mirror is placed first, then shown, and placed only once."""
+        m = _refresh_host(visible=False)
+        m.position_manager.is_yielding_to_apps.return_value = False
+        m.position_manager.app_yield_holds_first_show.return_value = False
+        MirrorWidget.refresh(m, _tb(400, "C"), 0)
+        names = [c[0] for c in m.mock_calls]
+        assert names.index("position_manager.update_position") < names.index("setVisible")
+        m.position_manager.update_position.assert_called_once()
+
+    def test_a_hidden_mirror_waits_for_the_first_reading_of_its_bar(self, per_monitor):
+        m = _refresh_host(visible=False)
+        m.position_manager.is_yielding_to_apps.return_value = False
+        m.position_manager.app_yield_holds_first_show.return_value = True
+        MirrorWidget.refresh(m, _tb(400, "C"), 0)
+        m.setVisible.assert_not_called()
+        m.position_manager.update_position.assert_not_called()
+
     def test_skipped_while_the_shared_menu_is_open(self, per_monitor):
         m = _refresh_host(visible=True, menu=True)
         MirrorWidget.refresh(m, _tb(400, "C"), 0)

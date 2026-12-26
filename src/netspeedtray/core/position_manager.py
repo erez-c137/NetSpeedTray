@@ -2422,6 +2422,11 @@ class PositionManager(QObject):
         button's padding, instead of left of it (AppOverlapYield.retreated, rc.3)."""
         return self._app_yield.retreated
 
+    def app_yield_holds_first_show(self) -> bool:
+        """True while a HIDDEN widget must wait for the yield's first reading of its bar before it is
+        shown (a pinned spot, VM pass 2.3.1 bug A - AppOverlapYield.holds_first_show)."""
+        return self._app_yield.holds_first_show
+
     def is_yielding_to_apps(self) -> bool:
         """True while the widget steps aside for app buttons that reach it (#24)."""
         return self._app_yield.yielded
@@ -2623,7 +2628,8 @@ class PositionManager(QObject):
                               drop_config_key="left_anchor_drop_offset",
                               layout_key=layout_key, stepped=None, tray_spot=None,
                               may_hide=may_hide, x_origin=x_origin,
-                              return_margin=float(constants.layout.PINNED_YIELD_RETURN_MARGIN_PX))
+                              return_margin=float(constants.layout.PINNED_YIELD_RETURN_MARGIN_PX),
+                              decide_before_show=True)
 
     @staticmethod
     def _read_taskbar_alignment():

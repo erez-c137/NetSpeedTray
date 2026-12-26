@@ -233,6 +233,12 @@ class TimeoutConstants:
     # ~1 s meanwhile; past this a still-unknown layout shows the widget (it is the app's only surface).
     # Covers three 5 s probe timeouts. Never stacked with APP_YIELD_NEW_TASKBAR_HOLD_MS.
     APP_YIELD_UNKNOWN_HOLD_MS: Final[int] = 15000
+    # A PINNED widget's spot is judged before the widget first shows on a (newly) watched bar: a hidden
+    # widget waits for the yield's first reading of that bar, at most this long (a slow or failing UIA
+    # probe must not keep the app's only surface hidden - past it the normal gate shows it). VM pass
+    # 2.3.1 bug A: every launch showed the widget over the Widgets button and Start for ~0.5 s before
+    # the first reading hid it.
+    APP_YIELD_FIRST_JUDGEMENT_MAX_MS: Final[int] = 3000
     # #695: how long Qt's device pixel ratio for the taskbar's screen may disagree with the taskbar's
     # GetDpiForMonitor scale before the placement converts with Qt's. A live scale change reaches the
     # two a moment apart (main._resize_if_dock_changed); after a standby Qt can keep the old one for good.

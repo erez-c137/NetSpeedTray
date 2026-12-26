@@ -851,6 +851,21 @@ def test_pinned_context_asks_for_the_return_margin_and_the_tray_side_does_not(mo
     tray = pm._app_overlap_context()
     assert not isinstance(tray, OverlapContext) or tray.return_margin == 0
 
+
+def test_pinned_context_asks_to_be_judged_before_the_first_show(monkeypatch):
+    """VM pass 2.3.1 bug A: a pinned spot beside Start is judged before a hidden widget first shows
+    (decide_before_show); the tray side keeps today's behaviour."""
+    _pin_alignment(monkeypatch, 1)
+    scr = _screen(0, 1920)
+    pm, _widget = _manager({"pin_left_edge": True, "hide_when_apps_cover": True}, scr,
+                           taskbar=_overlap_info(scr))
+    pm._app_overlap_info = pm._state.taskbar_info
+    ctx = pm._app_overlap_context()
+    assert isinstance(ctx, OverlapContext) and ctx.decide_before_show is True
+    pm._state.config["pin_left_edge"] = False
+    tray = pm._app_overlap_context()
+    assert not isinstance(tray, OverlapContext) or tray.decide_before_show is False
+
 def test_pinned_context_falls_back_when_the_pin_does_not_apply(monkeypatch):
     """Left-aligned bar (the pin falls back to the tray spot): the yield judges the widget where
     the placement put it - not the anchored spot."""

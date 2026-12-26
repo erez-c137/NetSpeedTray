@@ -10,7 +10,7 @@ moves the widget (#200). Fixtures: the owner's bottom-centred probe (scratchpad
 ``d24/bottom_centered_probe.txt``, 1920x1080 @ 96 DPI, 11 apps, Start 674..719, last app ..1247).
 """
 import types
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 from PyQt6.QtCore import QPoint, QRect
@@ -122,9 +122,10 @@ class Rig:
     """An AppOverlapYield on a fake bottom bar; the clock and the widget's x are the test's."""
 
     def __init__(self, layout, widget_x, *, dpi=1.0, width=WIDGET_W, centered=None, drop_key=None,
-                 saved_drop=None, enabled=True, background_probes=False, return_margin=0.0):
+                 saved_drop=None, enabled=True, background_probes=False, return_margin=0.0, decide_before_show=False):
         self.layout = layout
         self.return_margin = return_margin
+        self.decide_before_show = decide_before_show
         self.widget_x = widget_x
         self.width = width
         self.dpi = dpi
@@ -157,7 +158,8 @@ class Rig:
         return OverlapContext(hwnd=self.hwnd, dpi=self.dpi, widget=(self.widget_x, self.widget_x + self.width),
                               centered=self.centered, drop_key=self.drop_key, saved_drop=self.saved_drop,
                               layout_key=self.layout_key, stepped=self.stepped, tray_spot=self.tray_spot,
-                              tray_spot_clear=self.tray_spot_clear, return_margin=self.return_margin)
+                              tray_spot_clear=self.tray_spot_clear, return_margin=self.return_margin,
+                              decide_before_show=self.decide_before_show)
 
     def _persist(self, value):
         self.persisted.append(value)
@@ -644,7 +646,7 @@ def refresh(monkeypatch):
     monkeypatch.setattr(widget_main.win32gui, "GetForegroundWindow", lambda: 0x77)
     monkeypatch.setattr(widget_main, "is_window_on_screen", lambda h: bool(h))
 
-    def run(yielded, keep_visible=False, obstructed=False, visible=True):
+    def run(yielded, keep_visible=False, obstructed=False, visible=True, holds_first_show=False):
         state["obstructed"] = obstructed
         w = MagicMock()
         w.config = {"preferred_monitor": None, "free_move": False, "keep_visible_fullscreen": keep_visible}
@@ -656,6 +658,7 @@ def refresh(monkeypatch):
         w.setVisible.side_effect = lambda v: shown.update(v=v)
         w.position_manager.refresh_float_state.return_value = None     # not free-floating
         w.position_manager.is_yielding_to_apps.return_value = yielded
+        w.position_manager.app_yield_holds_first_show.return_value = holds_first_show
         widget_main.NetworkSpeedWidget._execute_refresh(w)
         w.position_manager.sync_app_overlap.assert_called_once()
         return w
@@ -2281,3 +2284,63 @@ def test_the_return_margin_never_delays_a_hide(rig):
     assert not r.y.yielded
     assert _flap(r, [right + GAP - 1]) == [True]
 
+
+
+# --- decide first, then show; place, then show (VM pass 2.3.1, bug A) ---------------------------------
+
+
+def test_a_pinned_bar_holds_a_hidden_widget_until_its_first_reading(rig):
+    """Every launch showed the pinned widget over the Widgets button and Start for ~0.5 s before the
+    yield's first reading hid it. Attached with decide_before_show, the yield holds the first show
+    until that reading is judged - then tells the caller at once (one on_change, not the next tick)."""
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    r.y.sync()
+    assert r.y.holds_first_show
+    r.probe(_crowded_from(PIN_X + PIN_W + 60))   # room: no yield
+    assert not r.y.yielded and not r.y.holds_first_show
+    assert r.changes == 1                         # the gate is re-run now, to show it
+
+
+def test_a_first_reading_that_reaches_yields_with_one_notification(rig):
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    r.y.sync()
+    r.probe(_crowded_from(PIN_X + PIN_W + 2))
+    assert r.y.yielded and not r.y.holds_first_show
+    assert r.changes == 1                         # the yield's own flip, not a second one
+
+
+def test_the_first_show_hold_is_bounded(rig):
+    """A probe that never lands must not keep the app's only surface hidden."""
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    r.y.sync()
+    assert r.y.holds_first_show
+    r.now += constants.timeouts.APP_YIELD_FIRST_JUDGEMENT_MAX_MS / 1000.0
+    assert not r.y.holds_first_show
+
+
+def test_the_tray_side_never_holds_the_first_show(rig):
+    r = rig(OWNER_WIDGET_X)
+    r.y.sync()
+    assert not r.y.holds_first_show
+
+
+def test_the_gate_keeps_a_hidden_widget_hidden_while_the_first_reading_is_pending(refresh):
+    w = refresh(yielded=False, visible=False, holds_first_show=True)
+    w.setVisible.assert_not_called()
+
+
+def test_the_hold_never_hides_a_widget_that_is_showing(refresh):
+    w = refresh(yielded=False, visible=True, holds_first_show=True)
+    w.setVisible.assert_not_called()
+    w.position_manager.update_position.assert_called_once()
+
+
+def test_a_hidden_widget_is_placed_before_it_is_shown(refresh):
+    """A yield-hidden window is never re-placed: during #695's start-up grace the pin converted with
+    the bar's 1.5 (x=62, ON the compact Widgets button) and the window stayed there all session. The
+    gate re-places it BEFORE the show (Qt applies the geometry as it shows it), so it never appears
+    at the stale spot."""
+    w = refresh(yielded=False, visible=False)
+    names = [c[0] for c in w.mock_calls]
+    shown_at = w.mock_calls.index(call.setVisible(True))
+    assert "position_manager.update_position" in names[:shown_at]
