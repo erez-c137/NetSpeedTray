@@ -21,8 +21,6 @@ numpy==2.5.5
     #   -r requirements.in
     #   contourpy
     #   matplotlib
-nvidia-ml-py==13.620.70 ; sys_platform == "win32"
-    # via -r requirements.in
 packaging==26.3
     # via matplotlib
 pillow==13.0.0
@@ -49,35 +47,23 @@ python-dateutil==2.9.0.post0
     # via
     #   -r requirements.in
     #   matplotlib
-pywin32==312 ; sys_platform == "win32"
-    # via
-    #   -r requirements.in
-    #   wmi
-pyzes==0.1.5 ; sys_platform == "win32"
-    # via -r requirements.in
 six==1.17.0
     # via python-dateutil
 truststore==0.10.5
     # via -r requirements.in
 typing-extensions==4.16.0
     # via winrt-runtime
-winrt-runtime==3.2.1 ; sys_platform == "win32"
+winrt-runtime==4.2.1
     # via
-    #   -r requirements.in
-    #   winrt-windows-data-xml-dom
     #   winrt-windows-foundation
     #   winrt-windows-foundation-collections
-    #   winrt-windows-networking-connectivity
     #   winrt-windows-ui-notifications
-winrt-windows-data-xml-dom==3.2.1 ; sys_platform == "win32"
-    # via -r requirements.in
-winrt-windows-foundation==3.2.1 ; sys_platform == "win32"
-    # via -r requirements.in
-winrt-windows-foundation-collections==3.2.1 ; sys_platform == "win32"
-    # via -r requirements.in
-winrt-windows-networking-connectivity==3.2.1 ; sys_platform == "win32"
-    # via -r requirements.in
-winrt-windows-ui-notifications==3.2.1 ; sys_platform == "win32"
-    # via -r requirements.in
-wmi==1.5.1 ; sys_platform == "win32"
-    # via -r requirements.in
+winrt-windows-foundation==4!10.0.28000.3231
+    # via
+    #   winrt-windows-foundation-collections
+    #   winrt-windows-ui-notifications
+winrt-windows-foundation-collections==4!10.0.28000.3231
+    # via
+    #   winrt-windows-foundation
+    #   winrt-windows-ui-notifications
+winrt-windows-ui-notifications==4!10.0.28000.3231
