@@ -1322,6 +1322,16 @@ class NetworkSpeedWidget(QWidget):
                     return "fullscreen app"
         except Exception:
             pass
+        try:
+            # #716: a live Z-order look too - a fullscreen app on our monitor with the focus on another
+            # one is seen by neither the foreground hook nor (when the gate raised first) the latch.
+            if not self.config.get("keep_visible_fullscreen", False):
+                taskbar_info = getattr(self, "_fs_taskbar_info", None) or get_taskbar_info(
+                    preferred_screen_name=self.config.get("preferred_monitor"))
+                if taskbar_fullscreen_cover(taskbar_info, _fullscreen_latch(self).cover_hwnd):
+                    return "fullscreen app (Z-order)"
+        except Exception:
+            pass
         pm = getattr(self, "position_manager", None)
         try:
             if pm is not None and pm.is_yielding_to_apps() is True:

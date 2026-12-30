@@ -34,7 +34,7 @@ def startup(monkeypatch):
     stand-in widget. Timers are recorded, not fired: ``timers`` holds (ms, fn)."""
     timers = []
     monkeypatch.setattr(widget_main.QTimer, "singleShot", lambda ms, fn: timers.append((ms, fn)))
-    state = {"taskbar_error": None, "taskbar_shown": True, "fullscreen": False}
+    state = {"taskbar_error": None, "taskbar_shown": True, "fullscreen": False, "zcover": 0}
 
     def taskbar(preferred_screen_name=None):
         if state["taskbar_error"]:
@@ -43,11 +43,13 @@ def startup(monkeypatch):
     monkeypatch.setattr(widget_main, "get_taskbar_info", taskbar)
     monkeypatch.setattr(widget_main, "is_taskbar_visible", lambda tb, **_: state["taskbar_shown"])
     monkeypatch.setattr(widget_main, "_judge_fullscreen", lambda *a, **k: state["fullscreen"])
+    monkeypatch.setattr(widget_main, "taskbar_fullscreen_cover", lambda *a, **k: state["zcover"])
     monkeypatch.setattr(widget_main.win32gui, "GetForegroundWindow", lambda: 0x77)
 
     def run(yielded=False, holds_first_show=False, holding_for_taskbar=False, taskbar_error=None,
-            taskbar_shown=True, fullscreen=False):
-        state.update(taskbar_error=taskbar_error, taskbar_shown=taskbar_shown, fullscreen=fullscreen)
+            taskbar_shown=True, fullscreen=False, zcover=0, fs_taskbar=None):
+        state.update(taskbar_error=taskbar_error, taskbar_shown=taskbar_shown, fullscreen=fullscreen,
+                     zcover=zcover)
         w = MagicMock()
         w.config = {"preferred_monitor": None, "free_move": False, "keep_visible_fullscreen": False}
         w._is_context_menu_visible = False
@@ -57,6 +59,8 @@ def startup(monkeypatch):
         w._will_quit_app = False
         w._gate_hold = None
         w._gate_last_error = None
+        w._fs_taskbar_info = fs_taskbar           # the taskbar an earlier gate run judged
+        w._fs_latch = None
         w.logger = logging.getLogger("test.startup_first_show")
         shown = {"v": False}                       # __init__ leaves the widget hidden
 
@@ -131,7 +135,11 @@ def test_a_gate_that_raises_before_deciding_is_backstopped_with_a_warning(startu
                                  dict(fullscreen=True),
                                  # the gate failing while a fullscreen app / the yield holds live:
                                  dict(taskbar_error=RuntimeError("x"), fullscreen=True),
-                                 dict(taskbar_error=RuntimeError("x"), yielded=True)])
+                                 dict(taskbar_error=RuntimeError("x"), yielded=True),
+                                 # #716: the gate failing while a fullscreen app covers our bar with
+                                 # the focus on another monitor - only the Z-order knows it:
+                                 dict(taskbar_error=RuntimeError("x"), zcover=0xF00D,
+                                      fs_taskbar=types.SimpleNamespace(hwnd=HWND))])
 def test_the_backstop_never_overrides_a_known_hold_and_checks_again(startup, why):
     w, shown = startup(**why)
     (backstop,) = _backstops(startup.timers)
