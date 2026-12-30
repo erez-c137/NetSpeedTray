@@ -568,6 +568,9 @@ class NetworkSpeedWidget(QWidget):
         self._is_context_menu_visible: bool = False
         self.last_tray_rect: Optional[Tuple[int, int, int, int]] = None
         self._taskbar_lost_count: int = 0
+        self._ever_shown: bool = False          # shown at least once this session (showEvent)
+        self._gate_hold: Optional[str] = None   # why the gate's last decision kept it hidden
+        self._gate_last_error: Optional[str] = None
         self._no_taskbar_ticks: int = 0   # consecutive refreshes holding for a missing taskbar (W5)
         self._will_quit_app: bool = False # Flag to distinguish hide vs exit
         self._shutdown_armed_hwnd: int = 0  # HWND the --shutdown channel was armed on
@@ -836,15 +839,6 @@ class NetworkSpeedWidget(QWidget):
         self._fs_recheck_pending = False
         self._execute_refresh()
 
-    def show_at_startup(self) -> None:
-        """The first show (monitor.py, once the event loop runs). Through the visibility gate, never a
-        bare show(): it has the only say (fullscreen, the #24 yield and its first-reading hold, the
-        no-taskbar hold), and places the widget before showing it. A bare show() put a pinned widget
-        with no room over the Widgets button and Start for 0.4-0.5 s at every launch, after the
-        yield had already decided to keep it aside (VM pass 4, bug 1). A widget the gate keeps hidden
-        now is shown by a later refresh (the 1 s tick, the yield's own refresh) once it may be."""
-        self._execute_refresh()
-
     def _execute_refresh(self, hwnd: int = 0) -> None:
         """
         The AUTHORITATIVE refresh trigger. This version includes a grace period
@@ -852,7 +846,10 @@ class NetworkSpeedWidget(QWidget):
         """
         if self._is_context_menu_visible or self._dragging:
             return
-        
+        # Why this tick's gate keeps the widget hidden - None until it has decided (an exception
+        # before the decision leaves None). The startup backstop reads it (_startup_show_backstop).
+        self._gate_hold = None
+
         try:
             # Resolve the widget's OWN taskbar (honoring the preferred_monitor
             # setting, #72), not the primary. Using a bare get_taskbar_info()
@@ -899,11 +896,13 @@ class NetworkSpeedWidget(QWidget):
                 if ticks >= constants.timeouts.TASKBAR_ABSENT_HIDE_AFTER_TICKS and self.isVisible():
                     self.dismiss_hover_card()
                     self.setVisible(False)
+                self._gate_hold = "no taskbar (Explorer restarting)"
                 return
             self._no_taskbar_ticks = 0
 
             # Allow user override to keep widget visible even when a fullscreen window is present
             keep_visible = self.config.get("keep_visible_fullscreen", False)
+            hold = None   # why should_be_visible is False, for _gate_hold
             # #24 app-button yield: attach / detach for this taskbar first (floating detaches it).
             self.position_manager.sync_app_overlap(taskbar_info)
             if free_float_active:
@@ -917,6 +916,7 @@ class NetworkSpeedWidget(QWidget):
                 fs_covered = (taskbar_shown and not keep_visible
                               and _judge_fullscreen(self, taskbar_info, hwnd))
                 should_be_visible = taskbar_shown and not fs_covered
+                hold = ("fullscreen app" if fs_covered else None) if taskbar_shown else "taskbar hidden"
                 latch = _fullscreen_latch(self)
                 if taskbar_shown and not keep_visible and latch.reason == "no-foreground-timeout":
                     # Rare, and the one case a support bundle should show (the file log is INFO): a
@@ -934,12 +934,14 @@ class NetworkSpeedWidget(QWidget):
                 # position manager without the yield never hides the widget.
                 if self.position_manager.is_yielding_to_apps() is True:
                     should_be_visible = False
+                    hold = "app-button yield"
                 elif (not self.isVisible()
                       and self.position_manager.app_yield_holds_first_show() is True):
                     # Decide first, then show (VM pass 2.3.1 bug A): a pinned spot on a newly watched
                     # bar stays hidden until the yield's first reading of it (bounded), instead of
                     # flashing up over the Widgets button and Start until that reading hides it.
                     should_be_visible = False
+                    hold = "app-button yield's first reading"
                 elif (taskbar_shown and not keep_visible and self.isVisible() != should_be_visible
                       and (fs_covered or latch.reason in FullscreenLatch.RELEASE_REASONS)):
                     self.logger.debug("Fullscreen gate: %s widget (reason=%s, %s)",
@@ -959,6 +961,7 @@ class NetworkSpeedWidget(QWidget):
                 if not ride.stuck():
                     # Mid-slide, riding along with the bar (_on_taskbar_moved): neither re-place the
                     # widget on its docked spot nor flip its visibility under it.
+                    self._gate_hold = hold or "auto-hide slide"
                     self._ensure_win32_topmost()
                     return
                 # The slide's last event never came: back to the docked spot, then the normal gate.
@@ -980,8 +983,11 @@ class NetworkSpeedWidget(QWidget):
                     # stand-in position manager never vetoes.
                     if self.position_manager.app_yield_vetoes_show() is True:
                         should_be_visible = False
+                        hold = "app-button yield (placed spot)"
                 if self.isVisible() != should_be_visible:
                     self.setVisible(should_be_visible)
+            # Decided: from here an exception no longer means "the gate never got to say".
+            self._gate_hold = None if should_be_visible else (hold or "hidden by the gate")
 
             # A hidden docked widget is owned by its taskbar on every tick (VM pass 4, bug 2): a ride-in
             # show, Qt's show or a hide outside the ride (this gate, the fullscreen hide) can leave it
@@ -1017,6 +1023,7 @@ class NetworkSpeedWidget(QWidget):
                 self._maybe_nudge_widgets_overlap(taskbar_info)
 
         except Exception as e:
+            self._gate_last_error = f"{type(e).__name__}: {e}"
             self.logger.error(f"Critical error in _execute_refresh (failure count: {self._taskbar_lost_count}): {e}")
             # If we've had many consecutive failures, only then hide as a last resort.
             # Otherwise, keep it visible and hope for recovery on next tick.
@@ -1218,8 +1225,15 @@ class NetworkSpeedWidget(QWidget):
         self._apply_autohide_action(action)
 
     def _delayed_initial_show(self) -> None:
-        """Triggers the initial authoritative visibility check."""
+        """The first show (scheduled by __init__, so it runs once the event loop does): the gate's
+        first run. The gate has the only say over whether the widget is visible (fullscreen, the #24
+        yield and its first-reading hold, the no-taskbar hold) and places it before showing it - a
+        bare show() here put a pinned widget with no room over the Widgets button and Start for
+        ~0.5 s at every launch (VM pass 4, bug 1). A widget the gate keeps hidden now is shown by a
+        later refresh once it may be; the startup backstop shows it if the gate itself keeps failing."""
         self.logger.debug("Executing delayed initial show...")
+        # Armed before the gate runs: a gate that raises must not take the backstop down with it.
+        QTimer.singleShot(constants.timeouts.STARTUP_SHOW_BACKSTOP_MS, self._startup_show_backstop)
         try:
             # Replace the call to the old manager with the proven, authoritative function.
             self._execute_refresh()
@@ -1232,6 +1246,64 @@ class NetworkSpeedWidget(QWidget):
             self.setVisible(False)
         # One-time 2.0 welcome, once the widget has settled.
         QTimer.singleShot(1200, self._maybe_show_welcome)
+
+    def _startup_known_hold(self) -> Optional[str]:
+        """Why the never-shown widget may rightly still be hidden, or None. The gate's own decision on
+        its last run (_gate_hold: None when it raised before deciding), plus a live look at the two
+        holds that must never be overridden even when the gate cannot run: a fullscreen app (the
+        latch or the event handler) and the #24 yield. ``is True``: a stand-in manager never holds."""
+        hold = getattr(self, "_gate_hold", None)
+        if isinstance(hold, str) and hold:
+            return hold
+        try:
+            if not self.config.get("keep_visible_fullscreen", False):
+                handler = getattr(self, "system_event_handler", None)
+                if _fullscreen_latch(self).covered or (
+                        handler is not None and handler.is_fullscreen_active() is True):
+                    return "fullscreen app"
+        except Exception:
+            pass
+        pm = getattr(self, "position_manager", None)
+        try:
+            if pm is not None and pm.is_yielding_to_apps() is True:
+                return "app-button yield"
+            if pm is not None and pm.app_yield_holds_first_show() is True:
+                return "app-button yield's first reading"
+        except Exception:
+            pass
+        return None
+
+    def _startup_show_backstop(self) -> None:
+        """STARTUP_SHOW_BACKSTOP_MS after the first gate run: a widget never shown this session, with no
+        known reason to stay hidden, is shown anyway - with a WARNING naming the gate's state.
+
+        The refresh gate is the only path that shows the widget (VM pass 4, bug 1), and its except can
+        only hide. A gate that raises before deciding, every tick, would keep the app's only surface
+        hidden for the whole session - no widget, no tray icon: the app looks dead. While a known
+        reason holds (a fullscreen app, the #24 yield or its first-reading hold, no taskbar, a hidden
+        auto-hide bar), the check comes back every STARTUP_SHOW_BACKSTOP_MS until the widget has shown
+        once; after that the normal gate owns visibility."""
+        if getattr(self, "_ever_shown", False) is True or self.isVisible():
+            return
+        if getattr(self, "_will_quit_app", False) is True:
+            return
+        hold = self._startup_known_hold()
+        if hold is not None:
+            self.logger.debug("Startup backstop: the widget is still hidden (%s); checking again.", hold)
+            QTimer.singleShot(constants.timeouts.STARTUP_SHOW_BACKSTOP_MS, self._startup_show_backstop)
+            return
+        self.logger.warning(
+            "The widget has not been shown %d s after start and nothing holds it hidden (gate decision: "
+            "%s; last gate error: %s; taskbar lookups failing: %s) - showing it.",
+            constants.timeouts.STARTUP_SHOW_BACKSTOP_MS // 1000,
+            "none - the gate did not decide" if getattr(self, "_gate_hold", None) is None else self._gate_hold,
+            getattr(self, "_gate_last_error", None) or "none", getattr(self, "_taskbar_lost_count", 0))
+        if not self.config.get("free_move", False):
+            try:
+                self.position_manager.update_position()
+            except Exception as e:
+                self.logger.error("Startup backstop: placing the widget failed (%s); showing it where it is.", e)
+        self.setVisible(True)
 
     def _maybe_show_welcome(self) -> None:
         """First-run onboarding, once the widget has settled. A 1.x upgrader gets the one-time 2.0
@@ -3090,6 +3162,7 @@ class NetworkSpeedWidget(QWidget):
     def showEvent(self, event: QShowEvent) -> None:
         self.logger.debug(f"Widget showEvent triggered. New visibility: {self.isVisible()}")
         super().showEvent(event)
+        self._ever_shown = True   # the startup backstop stands down (_startup_show_backstop)
         self._arm_shutdown_channel()
         # Windows broadcasts the theme change (WM_SETTINGCHANGE "ImmersiveColorSet") to top-level
         # windows, and an owned window that was hidden (fullscreen app) may not get it. One registry

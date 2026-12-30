@@ -267,6 +267,12 @@ class TimeoutConstants:
     # ...and it hides only from this many CONSECUTIVE no-taskbar refreshes (~1 s apart): the first one
     # just holds the position, so a single transient failed lookup can't flicker it (#440 review L5).
     TASKBAR_ABSENT_HIDE_AFTER_TICKS: Final[int] = 2
+    # The startup backstop (main._startup_show_backstop): the refresh gate is the only path that shows
+    # the widget, and its except can only hide. A widget never shown this long after the first gate
+    # run, with no known reason to stay hidden (fullscreen, the #24 yield or its first-reading hold -
+    # at most APP_YIELD_FIRST_JUDGEMENT_PROBE_MAX_MS - no taskbar, a hidden auto-hide bar), is shown
+    # with a WARNING. Re-checked this often while a known reason holds, until the first show.
+    STARTUP_SHOW_BACKSTOP_MS: Final[int] = 10000
 
     # A widget drag whose left-button release never arrives (a UAC prompt, Win+L, Alt+Tab or a modal
     # mid-drag) left ``_dragging`` True for good, and the #24 yield read BUSY every tick until a restart

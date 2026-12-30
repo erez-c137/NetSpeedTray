@@ -449,15 +449,6 @@ def _install_exception_hooks(logger: logging.Logger) -> None:
     threading.excepthook = thread_excepthook
 
 
-def _schedule_first_show(widget) -> None:
-    """Show the widget once the event loop runs, through its visibility gate (``show_at_startup``).
-    A bare ``widget.show`` here showed a pinned widget with no room over the Widgets button and Start
-    for 0.4-0.5 s at every launch, after the #24 yield had already decided to keep it aside (VM pass 4,
-    bug 1): the gate (fullscreen, the yield and its first-reading hold, the no-taskbar hold) has the
-    only say over whether the widget is visible."""
-    QTimer.singleShot(500, widget.show_at_startup)
-
-
 def _stop_started_widget(widget, logger: logging.Logger) -> None:
     """After a startup failure: stop whatever the widget already started (monitor thread, DB
     worker, latency probe, event hooks), so the process does not exit with QThreads still
@@ -610,9 +601,9 @@ def main() -> int:
             signal.signal(signal.SIGINT, lambda s, f: QApplication.instance().quit())
             signal.signal(signal.SIGTERM, lambda s, f: QApplication.instance().quit())
 
-            # 8. The first show, after a short delay so the event loop is running - through the
-            # widget's visibility gate, never a bare show() (VM pass 4, bug 1).
-            _schedule_first_show(widget)
+            # 8. No show() here: the widget's __init__ schedules its first show through the visibility
+            # gate (_delayed_initial_show, with the startup backstop). A bare show() put a pinned widget
+            # with no room over the Widgets button and Start at every launch (VM pass 4, bug 1).
 
             # 8a. Startup has succeeded once the widget is up and the first stats ticks have run:
             # turn the crash log's fault handler off (it also reports access violations that
