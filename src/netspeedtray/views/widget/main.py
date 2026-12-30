@@ -831,24 +831,33 @@ class NetworkSpeedWidget(QWidget):
 
     def _on_zorder_for_fullscreen(self) -> None:
         """The Z-order changed (#716): refresh at once when the Z-order's answer to "is a fullscreen window
-        over our taskbar?" differs from the gate's - the video was minimized or closed from another
-        monitor, or appeared without taking the focus. One short Z-order walk otherwise; nothing while
-        the gate is not consulted (Keep visible in fullscreen, free-float, our menu, a drag)."""
+        over our taskbar?" CHANGED and differs from the gate's - the video was minimized or closed from
+        another monitor, or appeared without taking the focus. One short Z-order walk otherwise; nothing
+        while the gate is not consulted (Keep visible in fullscreen, free-float, our menu, a drag).
+
+        Only on a change of the Z answer: a refresh does not always bring the gate round to it (an
+        auto-hidden taskbar is never judged; a cover seen only from the foreground - a NonRudeHWND or
+        exclusive-mode window with the taskbar still topmost - has no Z cover), and re-refreshing on
+        every coalesced reorder would then churn for as long as that lasts."""
         try:
-            if self._is_context_menu_visible or self._dragging:
-                return
-            if self.config.get("keep_visible_fullscreen", False):
+            if self._is_context_menu_visible or self._dragging \
+                    or self.config.get("keep_visible_fullscreen", False):
+                self._fs_last_zcover = None
                 return
             pm = getattr(self, "position_manager", None)
             if pm is not None and pm.is_free_float_active() is True:
+                self._fs_last_zcover = None
                 return
             taskbar_info = getattr(self, "_fs_taskbar_info", None)
             if taskbar_info is None:
                 return
             latch = getattr(self, "_fs_latch", None)
-            covered = isinstance(latch, FullscreenLatch) and latch.covered
-            known = latch.cover_hwnd if isinstance(latch, FullscreenLatch) else 0
-            if bool(taskbar_fullscreen_cover(taskbar_info, known)) != covered:
+            is_latch = isinstance(latch, FullscreenLatch)
+            covered = is_latch and latch.covered
+            zcover = bool(taskbar_fullscreen_cover(taskbar_info, latch.cover_hwnd if is_latch else 0))
+            changed = zcover != getattr(self, "_fs_last_zcover", None)
+            self._fs_last_zcover = zcover
+            if changed and zcover != covered:
                 self._execute_refresh()
         except Exception as e:
             self.logger.debug("Z-order fullscreen re-check failed: %s", e)

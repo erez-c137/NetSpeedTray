@@ -785,23 +785,36 @@ class MirrorManager(QObject):
     def _on_zorder_for_fullscreen(self, *_args) -> None:
         """#716: re-tick at once when a fullscreen window appeared over, or left, a mirror's taskbar with
         no foreground change on its monitor (minimized / closed from another monitor, shown without
-        activating). One short Z-order walk per mirror; a tick only when the answer differs."""
+        activating). One short Z-order walk per mirror; a tick only when a mirror's Z answer CHANGED and
+        differs from its gate - a tick that can't settle it (an auto-hidden bar, a foreground-only cover)
+        must not repeat on every coalesced reorder (see NetworkSpeedWidget._on_zorder_for_fullscreen)."""
         if self._shut or not self.mirrors:
             return
+        last = getattr(self, "_fs_last_zcover", None)
+        if not isinstance(last, dict):
+            last = self._fs_last_zcover = {}
         try:
             if self._main.config.get("keep_visible_fullscreen",
                                      constants.config.defaults.DEFAULT_KEEP_VISIBLE_FULLSCREEN):
+                last.clear()
                 return
         except Exception:
             pass
-        for mirror in list(self.mirrors.values()):
+        want_tick = False
+        for key, mirror in list(self.mirrors.items()):
             tb = getattr(mirror, "_tb", None)
             if getattr(mirror, "dead", False) or tb is None or not getattr(tb, "hwnd", 0):
+                last.pop(key, None)
                 continue
-            if bool(taskbar_fullscreen_cover(tb, _mirror_latch(mirror).cover_hwnd)) != \
-                    bool(getattr(mirror, "_obstructed", False)):
-                self.tick()
-                return
+            zcover = bool(taskbar_fullscreen_cover(tb, _mirror_latch(mirror).cover_hwnd))
+            changed = zcover != last.get(key)
+            last[key] = zcover
+            if changed and zcover != bool(getattr(mirror, "_obstructed", False)):
+                want_tick = True
+        for key in [k for k in last if k not in self.mirrors]:
+            del last[key]
+        if want_tick:
+            self.tick()
 
     def _staggered_ticks(self) -> None:
         self.tick()

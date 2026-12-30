@@ -268,3 +268,29 @@ def test_a_dead_gate_taskbar_falls_back_to_the_preferred_one(q_app):
             assert handler._is_fullscreen_obstruction(VIDEO) is True
     finally:
         handler.stop()
+
+
+# --- the Z re-check refreshes on a CHANGE of the Z answer only (PR #722 review) ------------------------
+
+@pytest.mark.parametrize("covered, change", [
+    (False, {}),                    # Z covered, but the refresh can't latch it (an auto-hidden bar is never judged)
+    (True, {"nonrude": True}),      # a foreground-only cover: the gate covered, no Z cover
+])
+def test_a_refresh_that_cannot_settle_the_gate_is_not_repeated_on_every_reorder(q_app, covered, change):
+    from netspeedtray.views.widget import main as main_mod
+    stub = _widget_stub(covered)
+    with patch_desktop(base(**change)):
+        for _ in range(5):
+            main_mod.NetworkSpeedWidget._on_zorder_for_fullscreen(stub)
+    assert stub._execute_refresh.call_count == 1
+
+
+def test_mirror_manager_does_not_retick_on_every_reorder_when_the_tick_cannot_settle(q_app):
+    from netspeedtray.views.widget import mirror as mirror_mod
+    mgr = SimpleNamespace(_shut=False, _main=SimpleNamespace(config={"keep_visible_fullscreen": False}),
+                          tick=MagicMock())
+    mgr.mirrors = {"k": SimpleNamespace(dead=False, _tb=taskbar(), _obstructed=False)}   # auto-hidden: never judged
+    with patch_desktop(base()):
+        for _ in range(5):
+            mirror_mod.MirrorManager._on_zorder_for_fullscreen(mgr)
+    assert mgr.tick.call_count == 1
