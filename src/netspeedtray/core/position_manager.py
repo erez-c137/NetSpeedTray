@@ -1104,6 +1104,10 @@ class PositionManager(QObject):
         self._last_seen_tray: Optional[tuple] = None
         self._last_dock_owner: int = 0   # taskbar HWND of the last dock that started a settle window
         self._owner_set_to: int = 0      # taskbar HWND _ensure_taskbar_owner last set as the owner
+        # The owner was put back on the HIDDEN widget (restore_owner_while_hidden): that re-dock had
+        # no HWND_TOPMOST seat, settle or pin re-place - the next ensure_topmost on a visible widget
+        # owes them, though it finds the owner already set.
+        self._seat_owed: bool = False
         # (widget band, taskbar band) of the last owner set Windows refused - logged once per episode.
         self._owner_refused: Optional[tuple] = None
         # Start of the current continuous on-top stretch (is_buried_behind_taskbar);
@@ -2966,8 +2970,13 @@ class PositionManager(QObject):
             if widget is None or widget.isVisible():
                 return
             hwnd = existing_hwnd(widget)
-            if hwnd and win32gui.IsWindow(hwnd):
-                self._ensure_taskbar_owner(hwnd)
+            if hwnd and win32gui.IsWindow(hwnd) and self._ensure_taskbar_owner(hwnd):
+                # A re-dock with no seat: a hidden window has no Z-order to seat. Once the owner is
+                # back, the show finds it set and _ensure_taskbar_owner reports no change - so the
+                # one-time HWND_TOPMOST seat, the dock settle and the pin_left_edge re-place would
+                # never run after e.g. a fullscreen exit, and staying on top would rest on burial
+                # recovery alone. The first ensure_topmost on the visible widget pays them.
+                self._seat_owed = True
         except Exception as e:
             self._logger.debug("Restoring the taskbar owner on a hidden widget failed: %s", e)
 
@@ -3004,7 +3013,18 @@ class PositionManager(QObject):
             # Dock (or re-dock) to the taskbar. Only reorders Z when the owner is actually
             # (re)established; a single topmost assert then seats it in the band. This
             # never runs in steady state, so open shell menus are left alone (#200).
-            if self._ensure_taskbar_owner(hwnd):
+            docked = self._ensure_taskbar_owner(hwnd)
+            if not docked and self._seat_owed and self._state.widget.isVisible():
+                # The owner went back while hidden (restore_owner_while_hidden); this is the first
+                # visible call since: the re-dock's seat is still owed - if the owner is still set
+                # (a refused or dropped one is retried by _ensure_taskbar_owner above, not seated).
+                docked = bool(self._owner_set_to) and (
+                    (_GetWindowLongPtr(hwnd, _GWLP_HWNDPARENT) or 0) == self._owner_set_to)
+            if docked and self._state.widget.isVisible():
+                self._seat_owed = False
+            elif docked:
+                self._seat_owed = True   # re-docked while hidden (Reset position): seat on the show
+            if docked:
                 win32gui.SetWindowPos(
                     hwnd, win32con.HWND_TOPMOST, 0, 0, 0, 0,
                     win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE

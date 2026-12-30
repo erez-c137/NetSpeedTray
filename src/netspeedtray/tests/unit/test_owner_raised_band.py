@@ -136,3 +136,71 @@ def test_a_mirror_show_or_hide_keeps_its_owner_in_a_raised_band(monkeypatch, ban
     MirrorWidget._set_visible_without_owner_wait(m, True)
     assert m.detach_owner.called is detached
     m.setVisible.assert_called_once_with(True)
+
+
+# --- the owner put back while hidden still owes its seat (review of 4fab940a) ----------------------
+
+def _seat_pm(config=None):
+    widget = MagicMock()
+    widget.winId.return_value = W
+    widget.effectiveWinId.return_value = W
+    vis = {"v": False}
+    widget.isVisible.side_effect = lambda: vis["v"]
+    pm = PositionManager(WindowState(config=config or {}, widget=widget,
+                                     taskbar_info=SimpleNamespace(hwnd=TB)))
+    return pm, vis
+
+
+def test_an_owner_restored_while_hidden_still_gets_the_full_redock_on_the_next_show():
+    f, get, set_ = _field(0)                             # Qt / a ride left the hidden widget unowned
+    pm, vis = _seat_pm(config={"pin_left_edge": True})
+    with patch.object(pm_mod, "win32gui") as win32, \
+            patch.object(pm_mod, "_GetWindowLongPtr", side_effect=get), \
+            patch.object(pm_mod, "_SetWindowLongPtr", side_effect=set_), \
+            patch.object(pm_mod, "_window_band", return_value=1), \
+            patch.object(PositionManager, "note_layout_settle") as settle, \
+            patch.object(PositionManager, "update_position") as place:
+        win32.IsWindow.return_value = True
+        pm.restore_owner_while_hidden()
+        assert f["v"] == TB                              # owned again, while hidden...
+        win32.SetWindowPos.assert_not_called()           # ...with no Z work on a hidden window
+        vis["v"] = True                                  # e.g. a fullscreen app ended: shown
+        pm.ensure_topmost()
+        assert win32.SetWindowPos.call_count == 1        # the one HWND_TOPMOST seat
+        assert win32.SetWindowPos.call_args[0][1] == pm_mod.win32con.HWND_TOPMOST
+        settle.assert_called_once_with("dock")           # first dock to this taskbar
+        place.assert_called_once_with()                  # pin_left_edge re-place at the seat
+        pm.ensure_topmost()                              # steady state: nothing more (#200)
+        assert win32.SetWindowPos.call_count == 1 and place.call_count == 1
+        assert f["v"] == TB                              # the owner was never dropped for it
+
+
+def test_the_owed_seat_waits_for_a_visible_widget_and_an_owner_that_held():
+    f, get, set_ = _field(0)
+    pm, vis = _seat_pm()
+    with patch.object(pm_mod, "win32gui") as win32, \
+            patch.object(pm_mod, "_GetWindowLongPtr", side_effect=get), \
+            patch.object(pm_mod, "_SetWindowLongPtr", side_effect=set_), \
+            patch.object(pm_mod, "_window_band", return_value=1):
+        win32.IsWindow.return_value = True
+        pm.restore_owner_while_hidden()
+        pm.ensure_topmost()                              # still hidden (e.g. Reset position)
+        win32.SetWindowPos.assert_not_called()
+        vis["v"] = True
+        pm.ensure_topmost()                              # the show: owner already set, seat still owed
+        assert win32.SetWindowPos.call_count == 1
+        # Again, but the bar changed band before the show: the owner is gone and refused.
+        vis["v"] = False
+        f["v"] = 0
+        pm.restore_owner_while_hidden()
+        assert f["v"] == TB
+        vis["v"] = True
+        f["v"] = 0
+        f["refuse"] = True
+        pm.ensure_topmost()
+        assert win32.SetWindowPos.call_count == 1        # refused: no seat for a dock that did not happen
+        f["refuse"] = False
+        pm.ensure_topmost()
+        assert win32.SetWindowPos.call_count == 2        # docked: the seat
+        pm.ensure_topmost()
+        assert win32.SetWindowPos.call_count == 2        # paid once
