@@ -2036,6 +2036,85 @@ def fullscreen_cover_window(hwnd: int) -> int:
     return 0
 
 
+_SHELL_COVER_EXEMPT_CLASSES = ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd")
+
+
+def _is_non_rude(hwnd: int) -> bool:
+    """True when ``hwnd`` carries the shell's NonRudeHWND property (never treated as fullscreen)."""
+    try:
+        return bool(windll.user32.GetPropW(wintypes.HWND(int(hwnd)), constants.shell.shell.NON_RUDE_WINDOW_PROP))
+    except Exception:
+        return False
+
+
+def _covers_monitor_rect(hwnd: int, monitor_rect: Tuple[int, int, int, int]) -> bool:
+    """``hwnd``'s rect is exactly ``monitor_rect``, or it is a caption-less RDP client containing it (#132)."""
+    if tuple(win32gui.GetWindowRect(hwnd)) == tuple(monitor_rect):
+        return True
+    class_name = win32gui.GetClassName(hwnd)
+    return class_name in constants.shell.shell.RDP_CLIENT_WINDOW_CLASSES and \
+        is_rdp_client_covering_monitor(hwnd, class_name, monitor_rect)
+
+
+def _is_cover_candidate(hwnd: int, monitor_rect: Tuple[int, int, int, int], own_pid: int) -> bool:
+    """A window that, sitting above a taskbar, hides it: drawn (visible, not cloaked, not minimized),
+    not ours, not the shell's, not see-through, not NonRudeHWND, and filling the taskbar's monitor."""
+    if not _covers_monitor_rect(hwnd, monitor_rect):
+        return False
+    if not is_window_on_screen(hwnd) or win32gui.IsIconic(hwnd):
+        return False
+    if win32process.GetWindowThreadProcessId(hwnd)[1] == own_pid:
+        return False
+    if win32gui.GetClassName(hwnd) in _SHELL_COVER_EXEMPT_CLASSES:
+        return False
+    if _is_passive_overlay(hwnd) or _is_non_rude(hwnd):
+        return False
+    return get_process_name_from_hwnd(hwnd) != "explorer.exe"
+
+
+def taskbar_fullscreen_cover(taskbar_info: Optional[TaskbarInfo]) -> int:
+    """
+    The fullscreen window that covers ``taskbar_info``'s taskbar right now, or 0 (#716).
+
+    Not judged from the foreground: walks the Z-order UP from the taskbar window and returns the
+    first window above it that fills the taskbar's monitor (see _is_cover_candidate). That is what
+    the user sees - the taskbar under a fullscreen window - whichever monitor has the focus.
+
+    Windows' own rule is per monitor: when the top window on a monitor is fullscreen, Explorer drops
+    THAT monitor's taskbar out of the topmost band, and the video then sits above it until it is
+    minimized, closed or leaves fullscreen - a click on another monitor changes nothing there (VM
+    probe, Win11 26300: Shell_TrayWnd and Shell_SecondaryTrayWnd alike). The walk reads the result
+    of that rule instead of re-implementing it: whenever Explorer brings the taskbar back on top
+    (the user clicks it, a window is minimized), the video is below it again and this returns 0.
+
+    Cheap: with the taskbar topmost only the topmost band is above it.
+    """
+    try:
+        tb = int(getattr(taskbar_info, "hwnd", 0) or 0) if taskbar_info else 0
+        if not tb or not win32gui.IsWindow(tb):
+            return 0
+        monitor_rect = win32api.GetMonitorInfo(
+            win32api.MonitorFromWindow(tb, MONITOR_DEFAULTTONEAREST)).get('Monitor')
+        if not monitor_rect or len(tuple(monitor_rect)) != 4:
+            return 0
+        monitor_rect = tuple(monitor_rect)
+        own_pid = os.getpid()
+        cur = tb
+        for _ in range(constants.shell.shell.FULLSCREEN_ZORDER_WALK_LIMIT):
+            cur = win32gui.GetWindow(cur, win32con.GW_HWNDPREV)
+            if not isinstance(cur, int) or not cur:
+                return 0
+            try:
+                if win32gui.IsWindowVisible(cur) and _is_cover_candidate(cur, monitor_rect, own_pid):
+                    return int(cur)
+            except win32gui.error:
+                continue   # closed mid-walk
+        return 0
+    except Exception as e:
+        logger.debug("Z-order fullscreen cover check failed: %s", e)
+        return 0
+
+
 def is_taskbar_obstructed(taskbar_info: Optional[TaskbarInfo], hwnd_to_check: int) -> bool:
     """
     Checks if the taskbar is obstructed by a specific window.
