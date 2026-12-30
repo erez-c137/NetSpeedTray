@@ -311,7 +311,7 @@ class MirrorWidget(QWidget):
                 obstructs=lambda h: is_taskbar_obstructed(tb, h),
                 is_desktop=lambda h: _window_class(h) in constants.shell.shell.DESKTOP_WINDOW_CLASSES,
                 cover_of=fullscreen_cover_window,
-                zcover=lambda: taskbar_fullscreen_cover(tb))   # #716: whatever has the focus
+                zcover=lambda: taskbar_fullscreen_cover(tb, latch.cover_hwnd))   # #716: whatever has the focus
             self.fs_recheck_wanted = bool(tb.hwnd) and latch.recheck_wanted
             keep_visible = main.config.get("keep_visible_fullscreen",
                                            constants.config.defaults.DEFAULT_KEEP_VISIBLE_FULLSCREEN)
@@ -798,7 +798,8 @@ class MirrorManager(QObject):
             tb = getattr(mirror, "_tb", None)
             if getattr(mirror, "dead", False) or tb is None or not getattr(tb, "hwnd", 0):
                 continue
-            if bool(taskbar_fullscreen_cover(tb)) != bool(getattr(mirror, "_obstructed", False)):
+            if bool(taskbar_fullscreen_cover(tb, _mirror_latch(mirror).cover_hwnd)) != \
+                    bool(getattr(mirror, "_obstructed", False)):
                 self.tick()
                 return
 

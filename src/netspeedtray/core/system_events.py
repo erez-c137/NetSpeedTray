@@ -377,7 +377,9 @@ class SystemEventHandler(QObject):
 
     def taskbar_cover(self) -> int:
         """The fullscreen window above the widget's taskbar in Z-order, or 0 (#716). The taskbar is the
-        one the widget's gate last judged (cover_taskbar_provider), else the preferred monitor's."""
+        one the widget's gate last judged (cover_taskbar_provider), else the preferred monitor's.
+        ``_fs_hwnd`` - the window this handler judged fullscreen from the foreground - counts even when
+        layered (taskbar_fullscreen_cover's known_cover)."""
         taskbar_info = None
         provider = self.cover_taskbar_provider
         if callable(provider):
@@ -387,7 +389,7 @@ class SystemEventHandler(QObject):
                 taskbar_info = None
         if taskbar_info is None:
             taskbar_info = get_taskbar_info(preferred_screen_name=self._preferred_monitor())
-        return taskbar_fullscreen_cover(taskbar_info)
+        return taskbar_fullscreen_cover(taskbar_info, self._fs_hwnd)
 
     def _is_fullscreen_obstruction(self, hwnd: int) -> bool:
         """

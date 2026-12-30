@@ -207,3 +207,18 @@ def test_zorder_recheck_stands_down_with_keep_visible_in_fullscreen(q_app):
     stub._execute_refresh.assert_not_called()
 
 
+
+
+def test_a_layered_fullscreen_game_judged_from_the_foreground_stays_covered_when_the_focus_moves(q_app):
+    """The gate passes its own cover to the walk: a per-pixel-alpha fullscreen window it caught from the
+    foreground keeps the widget hidden after a click on another monitor (guard for the layered rule)."""
+    import win32con
+    from netspeedtray.views.widget import main as main_mod
+    clock = Clock()
+    stub = _gate_stub(clock)
+    desk = base(ex=win32con.WS_EX_LAYERED, layered=None)
+    with patch_desktop(desk), patch.object(main_mod, "win32gui", tu.win32gui):
+        tu.win32gui.GetForegroundWindow.return_value = VIDEO
+        assert main_mod._judge_fullscreen(stub, taskbar(), 0) is True
+        tu.win32gui.GetForegroundWindow.return_value = WORK
+        assert _readings(lambda: main_mod._judge_fullscreen(stub, taskbar(), 0), clock) == [True, True, True]

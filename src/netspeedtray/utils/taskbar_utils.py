@@ -2069,7 +2069,24 @@ def _covers_monitor_rect(hwnd: int, monitor_rect: Tuple[int, int, int, int]) -> 
         is_rdp_client_covering_monitor(hwnd, class_name, monitor_rect)
 
 
-def _is_cover_candidate(hwnd: int, monitor_rect: Tuple[int, int, int, int], own_pid: int) -> bool:
+def _is_opaque_enough_layered(hwnd: int, known_cover: int) -> bool:
+    """For the Z-order walk only: a WS_EX_LAYERED window hides the taskbar only when it reads back an
+    LWA_ALPHA of at least FULLSCREEN_LAYERED_COVER_MIN_ALPHA, or it is ``known_cover`` - the window the
+    gate already judged covering from the foreground. A color-keyed or per-pixel-alpha overlay can't be
+    read and is usually see-through (a desktop pet, a crosshair, a recorder frame), yet Explorer drops
+    the taskbar's topmost for it all the same; counting it would hide the widget all day."""
+    if known_cover and int(hwnd) == int(known_cover):
+        return True
+    try:
+        _key, alpha, flags = win32gui.GetLayeredWindowAttributes(hwnd)
+    except Exception:
+        return False   # drawn with UpdateLayeredWindow: nothing to read
+    return bool(flags & win32con.LWA_ALPHA) and \
+        int(alpha) >= constants.shell.shell.FULLSCREEN_LAYERED_COVER_MIN_ALPHA
+
+
+def _is_cover_candidate(hwnd: int, monitor_rect: Tuple[int, int, int, int], own_pid: int,
+                        known_cover: int = 0) -> bool:
     """A window that, sitting above a taskbar, hides it: drawn (visible, not cloaked, not minimized),
     not ours, not the shell's, not see-through, not NonRudeHWND, and filling the taskbar's monitor."""
     if not _covers_monitor_rect(hwnd, monitor_rect):
@@ -2082,10 +2099,40 @@ def _is_cover_candidate(hwnd: int, monitor_rect: Tuple[int, int, int, int], own_
         return False
     if _is_passive_overlay(hwnd) or _is_non_rude(hwnd):
         return False
+    if win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE) & win32con.WS_EX_LAYERED and \
+            not _is_opaque_enough_layered(hwnd, known_cover):
+        return False
     return get_process_name_from_hwnd(hwnd) != "explorer.exe"
 
 
-def taskbar_fullscreen_cover(taskbar_info: Optional[TaskbarInfo]) -> int:
+_zwalk_trouble_logged = False
+
+
+def _log_zwalk_trouble_once(message: str, *args: Any) -> None:
+    """The walk fell back to "no cover" (it raised, or hit FULLSCREEN_ZORDER_WALK_LIMIT): the gate then
+    judges from the foreground alone, as before #716. Once per run at INFO, so a support bundle shows it."""
+    global _zwalk_trouble_logged
+    if _zwalk_trouble_logged:
+        logger.debug(message, *args)
+        return
+    _zwalk_trouble_logged = True
+    logger.info(message, *args)
+
+
+def _taskbar_monitor_rect(taskbar_info: Any, tb: int) -> Optional[Tuple[int, int, int, int]]:
+    """The taskbar's monitor rect: TaskbarInfo's own (physical, from GetMonitorInfo) when it has one,
+    else looked up from the taskbar window."""
+    own = getattr(taskbar_info, "monitor_rect", None)
+    if isinstance(own, tuple) and len(own) == 4 and all(isinstance(v, int) for v in own):
+        return own
+    monitor_rect = win32api.GetMonitorInfo(
+        win32api.MonitorFromWindow(tb, MONITOR_DEFAULTTONEAREST)).get('Monitor')
+    if not monitor_rect or len(tuple(monitor_rect)) != 4:
+        return None
+    return tuple(monitor_rect)
+
+
+def taskbar_fullscreen_cover(taskbar_info: Optional[TaskbarInfo], known_cover: int = 0) -> int:
     """
     The fullscreen window that covers ``taskbar_info``'s taskbar right now, or 0 (#716).
 
@@ -2101,30 +2148,34 @@ def taskbar_fullscreen_cover(taskbar_info: Optional[TaskbarInfo]) -> int:
     (the user clicks it, a window is minimized), the video is below it again and this returns 0.
 
     Cheap: with the taskbar topmost only the topmost band is above it.
+
+    ``known_cover``: the window the caller's gate already judges covering from the foreground; a
+    layered window counts only as that or when readably opaque (_is_opaque_enough_layered).
     """
     try:
         tb = int(getattr(taskbar_info, "hwnd", 0) or 0) if taskbar_info else 0
         if not tb or not win32gui.IsWindow(tb):
             return 0
-        monitor_rect = win32api.GetMonitorInfo(
-            win32api.MonitorFromWindow(tb, MONITOR_DEFAULTTONEAREST)).get('Monitor')
-        if not monitor_rect or len(tuple(monitor_rect)) != 4:
+        monitor_rect = _taskbar_monitor_rect(taskbar_info, tb)
+        if monitor_rect is None:
             return 0
-        monitor_rect = tuple(monitor_rect)
         own_pid = os.getpid()
+        known_cover = int(known_cover or 0) if isinstance(known_cover, int) else 0
         cur = tb
         for _ in range(constants.shell.shell.FULLSCREEN_ZORDER_WALK_LIMIT):
             cur = win32gui.GetWindow(cur, win32con.GW_HWNDPREV)
             if not isinstance(cur, int) or not cur:
                 return 0
             try:
-                if win32gui.IsWindowVisible(cur) and _is_cover_candidate(cur, monitor_rect, own_pid):
+                if win32gui.IsWindowVisible(cur) and _is_cover_candidate(cur, monitor_rect, own_pid, known_cover):
                     return int(cur)
             except win32gui.error:
                 continue   # closed mid-walk
+        _log_zwalk_trouble_once("Z-order fullscreen cover check stopped at %d windows above the taskbar; "
+                                "judging from the foreground only", constants.shell.shell.FULLSCREEN_ZORDER_WALK_LIMIT)
         return 0
     except Exception as e:
-        logger.debug("Z-order fullscreen cover check failed: %s", e)
+        _log_zwalk_trouble_once("Z-order fullscreen cover check failed (%s); judging from the foreground only", e)
         return 0
 
 

@@ -347,7 +347,7 @@ def _judge_fullscreen(widget: Any, taskbar_info: Any, hwnd_hint: int) -> bool:
     covered = latch.judge(fg, on_screen=is_window_on_screen,
                           obstructs=lambda h: is_taskbar_obstructed(taskbar_info, h),
                           is_desktop=_is_desktop_window, cover_of=fullscreen_cover_window,
-                          zcover=lambda: taskbar_fullscreen_cover(taskbar_info))
+                          zcover=lambda: taskbar_fullscreen_cover(taskbar_info, latch.cover_hwnd))
     if latch.recheck_wanted and getattr(widget, "_fs_recheck_pending", False) is not True:
         widget._fs_recheck_pending = True
         QTimer.singleShot(latch.confirm_ms, Qt.TimerType.PreciseTimer, widget._fullscreen_recheck)
@@ -847,7 +847,8 @@ class NetworkSpeedWidget(QWidget):
                 return
             latch = getattr(self, "_fs_latch", None)
             covered = isinstance(latch, FullscreenLatch) and latch.covered
-            if bool(taskbar_fullscreen_cover(taskbar_info)) != covered:
+            known = latch.cover_hwnd if isinstance(latch, FullscreenLatch) else 0
+            if bool(taskbar_fullscreen_cover(taskbar_info, known)) != covered:
                 self._execute_refresh()
         except Exception as e:
             self.logger.debug("Z-order fullscreen re-check failed: %s", e)

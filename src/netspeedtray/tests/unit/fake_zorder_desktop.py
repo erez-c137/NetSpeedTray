@@ -19,9 +19,11 @@ PLAYER_PID = 4321
 
 
 def win(rect, *, pid=PLAYER_PID, cls="Chrome_WidgetWin_1", proc="msedge.exe", visible=True, iconic=False,
-       cloaked=False, ex=0, style=0, nonrude=False, owner=0):
+       cloaked=False, ex=0, style=0, nonrude=False, owner=0, layered=None):
+    """``layered``: what GetLayeredWindowAttributes returns, (color_key, alpha, flags); None makes it
+    fail, as it does for a window drawn with UpdateLayeredWindow (per-pixel alpha)."""
     return SimpleNamespace(rect=rect, pid=pid, cls=cls, proc=proc, visible=visible, iconic=iconic,
-                           cloaked=cloaked, ex=ex, style=style, nonrude=nonrude, owner=owner)
+                           cloaked=cloaked, ex=ex, style=style, nonrude=nonrude, owner=owner, layered=layered)
 
 
 class Desk:
@@ -77,7 +79,11 @@ def patch_desktop(desk):
         return 0
     gui.GetWindow.side_effect = get_window
     gui.GetWindowLong.side_effect = lambda h, i: w[h].ex if i == win32con.GWL_EXSTYLE else w[h].style
-    gui.GetLayeredWindowAttributes.side_effect = Exception("UpdateLayeredWindow")
+    def layered_attributes(h):
+        if w[h].layered is None:
+            raise Exception("UpdateLayeredWindow")
+        return w[h].layered
+    gui.GetLayeredWindowAttributes.side_effect = layered_attributes
     gui.GetForegroundWindow.return_value = 0
     api = MagicMock()
     api.MonitorFromWindow.side_effect = lambda h, flags=0: desk.monitor_of(h)

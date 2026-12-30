@@ -41,6 +41,12 @@ class ShellConstants:
     # The property a window sets to tell the shell it is never a fullscreen ("rude") window - Alt+Tab
     # and Task View do. Explorer keeps the taskbar on top of it, so it never covers the taskbar.
     NON_RUDE_WINDOW_PROP: Final[str] = "NonRudeHWND"
+    # A layered (WS_EX_LAYERED) window found by that walk covers the taskbar only when its
+    # SetLayeredWindowAttributes alpha is at least this (half opaque) - or it is the cover the gate
+    # already judged from the foreground. A color-keyed or per-pixel-alpha (UpdateLayeredWindow) one
+    # can't be read and is usually see-through: desktop pets, crosshair and annotation tools, recorder
+    # frames. Explorer drops the taskbar's topmost for those too, so Explorer's view is no guide here.
+    FULLSCREEN_LAYERED_COVER_MIN_ALPHA: Final[int] = 128
 
 
     def __init__(self) -> None:
