@@ -31,8 +31,12 @@ def _patches(owner_value):
     """Patch the win32 surface ensure_topmost touches. IsWindow is always True."""
     m = _manager(owner_value)
     p_win32 = patch("netspeedtray.core.position_manager.win32gui")
-    p_get = patch("netspeedtray.core.position_manager._GetWindowLongPtr", return_value=owner_value)
-    p_set = patch("netspeedtray.core.position_manager._SetWindowLongPtr")
+    # The owner field: SetWindowLongPtr writes it, GetWindowLongPtr reads it back (the dock verifies).
+    field = {"v": owner_value}
+    p_get = patch("netspeedtray.core.position_manager._GetWindowLongPtr",
+                  side_effect=lambda h, i: field["v"])
+    p_set = patch("netspeedtray.core.position_manager._SetWindowLongPtr",
+                  side_effect=lambda h, i, v: field.update(v=v))
     return m, p_win32, p_get, p_set
 
 

@@ -982,6 +982,13 @@ class NetworkSpeedWidget(QWidget):
                 if self.isVisible() != should_be_visible:
                     self.setVisible(should_be_visible)
 
+            # A hidden docked widget is owned by its taskbar on every tick (VM pass 4, bug 2): a ride-in
+            # show, Qt's show or a hide outside the ride (this gate, the fullscreen hide) can leave it
+            # unowned, and before this only the ride's own hide put the owner back. Owner field only,
+            # a no-op once it is set. A visible one is re-docked by _ensure_win32_topmost below.
+            if not self.isVisible() and not free_float_active:
+                self.position_manager.restore_owner_while_hidden()
+
             # Only update position if we are supposed to be visible.
             if self.isVisible():
                 # Taskbar thickness/edge changed while running (#322): re-size (which repositions).

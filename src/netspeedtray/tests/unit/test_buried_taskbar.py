@@ -108,9 +108,12 @@ def _env(order, owner=TB, visible=True, bands=None, topmost=None, clock=None):
         setattr(win32, name, MagicMock(side_effect=getattr(z, name)))
     band = (lambda h: None) if bands is None else (lambda h: bands.get(h))
     clock = clock or _Clock()
+    # The owner field: SetWindowLongPtr writes it, GetWindowLongPtr reads it back (the dock verifies).
+    field = {"v": owner}
+    m._owner_field = field
     with patch.object(pm_mod, "win32gui", win32), \
-         patch.object(pm_mod, "_GetWindowLongPtr", return_value=owner), \
-         patch.object(pm_mod, "_SetWindowLongPtr"), \
+         patch.object(pm_mod, "_GetWindowLongPtr", side_effect=lambda h, i: field["v"]), \
+         patch.object(pm_mod, "_SetWindowLongPtr", side_effect=lambda h, i, v: field.update(v=v)), \
          patch.object(pm_mod, "_window_band", side_effect=band), \
          patch.object(pm_mod.time, "monotonic", side_effect=clock.monotonic):
         yield m, z, win32, clock
@@ -1190,6 +1193,7 @@ def test_owner_reset_to_the_same_taskbar_is_not_a_new_dock(caplog):
         with caplog.at_level(logging.DEBUG, logger=pm_mod.logger.name):
             m.ensure_topmost()                       # first dock to TB: settle
             clock.t += 60
+            m._owner_field["v"] = 0                  # Qt dropped it across a show
             m.ensure_topmost()                       # owner re-set to TB again (fullscreen exit)
             _bury(z)
             clock.t += 1

@@ -354,8 +354,19 @@ class MirrorWidget(QWidget):
         from a yield flip). The main widget's ride-in drops its owner for the same reason (#624).
         The owner is dropped first. After a show, the ensure_topmost() that follows in refresh()
         re-docks (owner + one HWND_TOPMOST seat). After a hide, the owner field goes back right away,
-        so a hidden mirror stays owned as before."""
-        self.detach_owner()
+        so a hidden mirror stays owned as before.
+
+        The owner stays while the bar or the mirror is in a raised Z-band (Start / Task View, or a
+        bar left in band 6): Windows refuses to put an owner back across bands, and an unowned band-6
+        window drops out of EnumWindows (VM pass 4, bug 2 - PositionManager._owner_in_raised_band)."""
+        try:
+            hwnd = int(self._hwnd())
+            owner = int(_GetWindowLongPtr(hwnd, _GWLP_HWNDPARENT) or 0) if hwnd else 0
+            raised = bool(owner) and PositionManager._owner_in_raised_band(hwnd, owner)
+        except Exception:
+            raised = False
+        if not raised:
+            self.detach_owner()
         try:
             self.setVisible(visible)
         finally:

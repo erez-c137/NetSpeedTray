@@ -1087,6 +1087,8 @@ class PositionManager(QObject):
         self._last_seen_tray: Optional[tuple] = None
         self._last_dock_owner: int = 0   # taskbar HWND of the last dock that started a settle window
         self._owner_set_to: int = 0      # taskbar HWND _ensure_taskbar_owner last set as the owner
+        # (widget band, taskbar band) of the last owner set Windows refused - logged once per episode.
+        self._owner_refused: Optional[tuple] = None
         # Start of the current continuous on-top stretch (is_buried_behind_taskbar);
         # None while we have not verified we are on top. Gates backoff retirement.
         self._on_top_since: Optional[float] = None
@@ -2870,11 +2872,39 @@ class PositionManager(QObject):
                 return False
             if (_GetWindowLongPtr(hwnd, _GWLP_HWNDPARENT) or 0) != tb_hwnd:
                 _SetWindowLongPtr(hwnd, _GWLP_HWNDPARENT, tb_hwnd)
+                # Read it back: Windows refuses an owner in another Z-band WITHOUT an error (a band-1
+                # window owned by a band-6 one keeps owner 0, last error 0 - local probe 2026-12-30).
+                # The taskbar sits in band 6 while Start / Task View is open, and an auto-hide bar
+                # can stay there after Start closes (VM pass 4, bug 2). A refused set is not a dock:
+                # no HWND_TOPMOST seat for it, and the next tick (or ride exit) tries again.
+                if (_GetWindowLongPtr(hwnd, _GWLP_HWNDPARENT) or 0) != tb_hwnd:
+                    bands = (_window_band(hwnd), _window_band(tb_hwnd))
+                    if self._owner_refused != bands:
+                        self._owner_refused = bands
+                        self._logger.info("Docking to the taskbar was refused (widget Z-band %s, taskbar "
+                                          "Z-band %s) - retrying until the bands match again.", *bands)
+                    return False
+                if self._owner_refused is not None:
+                    self._owner_refused = None
+                    self._logger.info("Docked to the taskbar again after a refused owner change.")
                 self._owner_set_to = tb_hwnd
                 self._logger.debug("Widget docked to taskbar HWND %s (owner Z-order).", tb_hwnd)
                 return True
         except Exception as e:
             self._logger.error("Failed to set taskbar owner: %s", e)
+        return False
+
+    @staticmethod
+    def _owner_in_raised_band(hwnd: int, owner: int) -> bool:
+        """True when the widget or its owner sits ABOVE the desktop Z-band (Start / Task View open, or
+        an auto-hide bar Windows left in band 6 after Start closed). An owner dropped there cannot be
+        put back: Windows refuses an owner in another band, and a band-6 window without an owner
+        stays in band 6 - hidden from EnumWindows - until the bar's band changes (VM pass 4, bug 2).
+        Unknown bands (no API, a failed call) count as not raised: that is the pre-2.3.1 path."""
+        for h in (hwnd, owner):
+            band = _window_band(h) if h else None
+            if band is not None and band > _ZBID_DESKTOP:
+                return True
         return False
 
     def release_owner_for_show(self) -> None:
@@ -2889,10 +2919,18 @@ class PositionManager(QObject):
 
         The owner and the one HWND_TOPMOST seat come back through the normal ensure_topmost()
         re-dock, which the widget defers to the refresh that runs once the bar is fully out.
+
+        NOT while the bar or the widget is in a raised Z-band (_owner_in_raised_band; VM pass 4,
+        bug 2): after Start on an auto-hide bar the bar can stay in band 6, and an owner dropped
+        there never came back - not on the next tick, not after an Explorer restart - and the
+        unowned band-6 window vanished from EnumWindows (--shutdown, the second launch and Setup's
+        graceful close could not find it). That ride-in show may wait on Explorer instead, as every
+        ride-in did before #624.
         """
         try:
             hwnd = int(self._state.widget.winId())
-            if hwnd and (_GetWindowLongPtr(hwnd, _GWLP_HWNDPARENT) or 0):
+            owner = int(_GetWindowLongPtr(hwnd, _GWLP_HWNDPARENT) or 0) if hwnd else 0
+            if owner and not self._owner_in_raised_band(hwnd, owner):
                 _SetWindowLongPtr(hwnd, _GWLP_HWNDPARENT, 0)
         except Exception as e:
             self._logger.debug("Dropping the taskbar owner before a ride-in show failed: %s", e)
