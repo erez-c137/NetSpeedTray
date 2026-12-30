@@ -835,6 +835,15 @@ class NetworkSpeedWidget(QWidget):
         self._fs_recheck_pending = False
         self._execute_refresh()
 
+    def show_at_startup(self) -> None:
+        """The first show (monitor.py, once the event loop runs). Through the visibility gate, never a
+        bare show(): it has the only say (fullscreen, the #24 yield and its first-reading hold, the
+        no-taskbar hold), and places the widget before showing it. A bare show() put a pinned widget
+        with no room over the Widgets button and Start for 0.4-0.5 s at every launch, after the
+        yield had already decided to keep it aside (VM pass 4, bug 1). A widget the gate keeps hidden
+        now is shown by a later refresh (the 1 s tick, the yield's own refresh) once it may be."""
+        self._execute_refresh()
+
     def _execute_refresh(self, hwnd: int = 0) -> None:
         """
         The AUTHORITATIVE refresh trigger. This version includes a grace period
@@ -3587,7 +3596,12 @@ class NetworkSpeedWidget(QWidget):
                 self.logger.info("A fullscreen app is active - the widget comes back when it ends.")
                 return
             self._taskbar_lost_count = 0
-            if not self.isVisible():
+            # The one show outside the refresh gate (the user asked for the widget). It still never
+            # shows a widget the #24 yield keeps aside or still holds for its first reading of the
+            # bar (a launch while starting, VM pass 4, bug 1): the refresh below shows it once the
+            # reading lands. A widget the yield HAD hidden was stood down above.
+            if not self.isVisible() and pm.is_yielding_to_apps() is not True \
+                    and pm.app_yield_holds_first_show() is not True:
                 self.setVisible(True)
             pm.reset_reseat_state()
             pm.update_position()   # a saved spot on a monitor that is gone already falls back here
