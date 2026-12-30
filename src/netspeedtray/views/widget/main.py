@@ -1242,7 +1242,11 @@ class NetworkSpeedWidget(QWidget):
                 return False
             if self.config.get("keep_visible_fullscreen", False):
                 return True
-            return not is_taskbar_obstructed(taskbar_info, win32gui.GetForegroundWindow())
+            if is_taskbar_obstructed(taskbar_info, win32gui.GetForegroundWindow()):
+                return False
+            # #716: a fullscreen window above this bar in Z-order with the focus on another monitor.
+            # The gate does not judge fullscreen while the bar is hidden, so the latch may not know it.
+            return not taskbar_fullscreen_cover(taskbar_info, _fullscreen_latch(self).cover_hwnd)
         except Exception:
             return False
 

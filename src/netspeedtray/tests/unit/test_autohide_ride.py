@@ -285,6 +285,19 @@ def test_no_ride_in_while_the_fullscreen_latch_is_covered(monkeypatch):
     assert w._visible is False
 
 
+def test_no_ride_in_under_a_fullscreen_window_the_z_order_shows_over_the_bar(monkeypatch):
+    """#716: a fullscreen app on this monitor with the focus on another one - neither the foreground
+    nor the latch (not judged while the bar is hidden) knows it; the Z-order above the bar does."""
+    w = _widget()
+    _slide(monkeypatch, w, 10, 46)
+    monkeypatch.setattr(widget_main, "is_taskbar_obstructed", lambda tb, hwnd: False)
+    monkeypatch.setattr(widget_main, "taskbar_fullscreen_cover", lambda tb, known=0: 0xF00D)
+    w.move.reset_mock()
+    _slide(monkeypatch, w, 40, 20)
+    assert w._visible is False
+    w.move.assert_not_called()
+
+
 def test_immediate_fullscreen_hide_drops_the_ride_in_claim(monkeypatch):
     w = _widget()
     _slide(monkeypatch, w, 10, 46)
