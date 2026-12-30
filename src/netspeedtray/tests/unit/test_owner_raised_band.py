@@ -204,3 +204,143 @@ def test_the_owed_seat_waits_for_a_visible_widget_and_an_owner_that_held():
         assert win32.SetWindowPos.call_count == 2        # docked: the seat
         pm.ensure_topmost()
         assert win32.SetWindowPos.call_count == 2        # paid once
+
+
+# --- a widget stuck in a raised band after the bar came back (review item 3) ----------------------------
+
+W2 = 0x2000   # the rebuilt native window
+
+
+class _Desk:
+    """Owner fields and Z-bands per window. An owner set across bands is refused silently, as Windows
+    does (probe 2026-12-30); a rebuilt window starts in the desktop band."""
+
+    def __init__(self, widget_band=6, taskbar_band=1):
+        self.owner = {W: 0, W2: 0}
+        self.band = {W: widget_band, W2: 1, TB: taskbar_band}
+        self.band_fails = False
+
+    def get(self, h, i):
+        return self.owner.get(h, 0)
+
+    def set_(self, h, i, v):
+        if v == 0 or self.band.get(h) == self.band.get(v):
+            self.owner[h] = v
+
+    def band_of(self, h):
+        return None if self.band_fails and h == W else self.band.get(h)
+
+
+def _stuck_pm(visible=True):
+    widget = MagicMock()
+    ids = {"v": W}
+    widget.winId.side_effect = lambda: ids["v"]
+    widget.effectiveWinId.side_effect = lambda: ids["v"]
+    vis = {"v": visible}
+    widget.isVisible.side_effect = lambda: vis["v"]
+    widget.setVisible.side_effect = lambda v: vis.update(v=v)
+
+    def rebuild():
+        ids["v"] = W2
+    widget.create.side_effect = rebuild
+    pm = PositionManager(WindowState(config={}, widget=widget, taskbar_info=SimpleNamespace(hwnd=TB)))
+    return pm, widget, vis
+
+
+@pytest.fixture
+def desk(monkeypatch):
+    d = _Desk()
+    timers = []
+    monkeypatch.setattr(pm_mod, "_GetWindowLongPtr", d.get)
+    monkeypatch.setattr(pm_mod, "_SetWindowLongPtr", d.set_)
+    monkeypatch.setattr(pm_mod, "_window_band", d.band_of)
+    monkeypatch.setattr(pm_mod.QTimer, "singleShot", lambda ms, fn: timers.append(fn))
+    win32 = MagicMock()
+    win32.IsWindow.return_value = True
+    monkeypatch.setattr(pm_mod, "win32gui", win32)
+    d.timers, d.win32 = timers, win32
+    return d
+
+
+def test_a_widget_stuck_above_the_bar_is_rebuilt_owned_and_seated(desk, caplog):
+    pm, widget, vis = _stuck_pm(visible=True)
+    with caplog.at_level(logging.INFO, logger=pm_mod.logger.name):
+        for _ in range(constants_refusals()):
+            pm.ensure_topmost()                          # refused every tick: bands 6 vs 1
+        assert len(desk.timers) == 1                     # one escape queued, out of the Z-order call
+        for _ in range(3):
+            pm.ensure_topmost()
+        assert len(desk.timers) == 1                     # ...and only one while it is pending
+        desk.timers.pop()()
+    widget.destroy.assert_called_once_with()             # hide + re-own was refused too: rebuilt
+    assert desk.owner[W2] == TB and vis["v"] is True     # the new window is owned, shown again
+    widget.dismiss_hover_card.assert_called_once_with()
+    desk.win32.SetWindowPos.assert_not_called()
+    pm.ensure_topmost()                                  # the next tick pays the owed seat
+    assert desk.win32.SetWindowPos.call_count == 1
+    assert any("rebuilt native window" in r.getMessage() for r in caplog.records)
+
+
+def test_hide_and_re_own_is_tried_before_a_rebuild(desk):
+    """Should a hide bring the window back to the desktop band, the same window is re-owned - no rebuild."""
+    pm, widget, vis = _stuck_pm(visible=True)
+    for _ in range(constants_refusals()):
+        pm.ensure_topmost()
+    show = widget.setVisible.side_effect
+
+    def set_visible(v):
+        show(v)
+        if not v:
+            desk.band[W] = 1
+    widget.setVisible.side_effect = set_visible
+    desk.timers.pop()()
+    widget.destroy.assert_not_called()
+    assert desk.owner[W] == TB and vis["v"] is True
+
+
+def test_no_escape_while_the_bar_itself_is_raised_or_a_band_is_unknown(desk):
+    desk.band[TB] = 6                                    # Start open / the auto-hide quirk: wait for the bar
+    desk.band[W] = 1
+    pm, widget, _ = _stuck_pm(visible=True)
+    for _ in range(10):
+        pm.ensure_topmost()
+    desk.band.update({W: 6, TB: 1})
+    desk.band_fails = True                               # GetWindowBand failing: not a known stuck state
+    for _ in range(10):
+        pm.ensure_topmost()
+    assert desk.timers == []
+    desk.band_fails = False                              # now KNOWN: widget 6, bar 1 - the count starts
+    for _ in range(constants_refusals()):
+        pm.ensure_topmost()
+    assert len(desk.timers) == 1
+
+
+def test_the_refusal_log_is_once_per_episode_even_when_get_window_band_flickers(desk, caplog):
+    pm, widget, _ = _stuck_pm(visible=True)
+    with caplog.at_level(logging.INFO, logger=pm_mod.logger.name):
+        for i in range(6):
+            desk.band_fails = bool(i % 2)                # (6, 1), (None, 1), (6, 1), ...
+            pm.ensure_topmost()
+    assert len([r for r in caplog.records if "refused" in r.getMessage()]) == 1
+
+
+def test_escapes_are_bounded_per_session(desk, caplog):
+    from netspeedtray import constants
+    pm, widget, vis = _stuck_pm(visible=True)
+    widget.create.side_effect = None                     # the rebuild never gets it out (pathological)
+    with caplog.at_level(logging.INFO, logger=pm_mod.logger.name):
+        for _ in range(constants.timeouts.OWNER_STUCK_BAND_ESCAPES_MAX + 2):
+            for _ in range(constants_refusals()):
+                pm.ensure_topmost()
+            while desk.timers:
+                desk.timers.pop()()
+        for _ in range(10):
+            pm.ensure_topmost()
+    assert widget.destroy.call_count == constants.timeouts.OWNER_STUCK_BAND_ESCAPES_MAX
+    spent = [r for r in caplog.records if r.levelno == logging.WARNING and "leaving it" in r.getMessage()]
+    assert len(spent) == 1
+
+
+def constants_refusals():
+    from netspeedtray import constants
+    return constants.timeouts.OWNER_STUCK_BAND_REFUSALS

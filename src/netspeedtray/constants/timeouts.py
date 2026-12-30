@@ -143,6 +143,15 @@ class TimeoutConstants:
     # nothing from this and still trips the cap exactly as before.
     SHOW_DESKTOP_GRACE_MS: Final[int] = 1000
     SHOW_DESKTOP_GRACE_REBURIALS: Final[int] = 2
+    # A widget left in a raised Z-band without its owner (Qt dropped it on a show / flag change while
+    # the bar was in band 6 after Start) stays there once the bar is back in band 1, and Windows refuses
+    # an owner across bands for good (PositionManager._escape_raised_band). After this many refused
+    # owner sets IN A ROW with the bar known to be in the desktop band and the widget known to be
+    # above it (~1 s apart, a refresh tick each), the widget is hidden and re-owned, and failing that
+    # its native window is rebuilt (a new window starts in the desktop band).
+    OWNER_STUCK_BAND_REFUSALS: Final[int] = 3
+    # ...at most this many times a session: past it, one WARNING and burial recovery alone.
+    OWNER_STUCK_BAND_ESCAPES_MAX: Final[int] = 3
     # The one INFO "recovered from taskbar burial" line per episode is meant for a REAL burial
     # (#327 note, rc.2 W8). The widget is also buried for a moment when it first docks (startup,
     # an Explorer restart) and when a tray icon arrives - the shell re-lays the taskbar and the

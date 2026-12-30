@@ -1108,8 +1108,15 @@ class PositionManager(QObject):
         # no HWND_TOPMOST seat, settle or pin re-place - the next ensure_topmost on a visible widget
         # owes them, though it finds the owner already set.
         self._seat_owed: bool = False
-        # (widget band, taskbar band) of the last owner set Windows refused - logged once per episode.
+        # (widget band, taskbar band) at the first refused owner set of the current episode (None: no
+        # refusal since the last dock). Logged once per episode, whatever GetWindowBand reads later.
         self._owner_refused: Optional[tuple] = None
+        # Refused owner sets in a row with the bar in the desktop band and the widget above it, the
+        # escapes from that state tried this session, and whether one is queued (_escape_raised_band).
+        self._owner_stuck_refusals: int = 0
+        self._band_escapes: int = 0
+        self._band_escape_pending: bool = False
+        self._band_escapes_spent_logged: bool = False
         # Start of the current continuous on-top stretch (is_buried_behind_taskbar);
         # None while we have not verified we are on top. Gates backoff retirement.
         self._on_top_since: Optional[float] = None
@@ -2900,11 +2907,16 @@ class PositionManager(QObject):
                 # no HWND_TOPMOST seat for it, and the next tick (or ride exit) tries again.
                 if (_GetWindowLongPtr(hwnd, _GWLP_HWNDPARENT) or 0) != tb_hwnd:
                     bands = (_window_band(hwnd), _window_band(tb_hwnd))
-                    if self._owner_refused != bands:
+                    # Once per episode (first refusal -> next dock): a GetWindowBand call failing on
+                    # alternate ticks flips the pair between (1, 6) and (None, 6) and would log every
+                    # tick if the pair keyed the log.
+                    if self._owner_refused is None:
                         self._owner_refused = bands
                         self._logger.info("Docking to the taskbar was refused (widget Z-band %s, taskbar "
                                           "Z-band %s) - retrying until the bands match again.", *bands)
+                    self._note_refused_owner(bands)
                     return False
+                self._owner_stuck_refusals = 0
                 if self._owner_refused is not None:
                     self._owner_refused = None
                     self._logger.info("Docked to the taskbar again after a refused owner change.")
@@ -2914,6 +2926,89 @@ class PositionManager(QObject):
         except Exception as e:
             self._logger.error("Failed to set taskbar owner: %s", e)
         return False
+
+    def _note_refused_owner(self, bands: tuple) -> None:
+        """Count a refused owner set toward the stuck-band escape. Only a KNOWN stuck state counts: the
+        widget above the desktop band while the bar is back in it - waiting cannot fix that, since
+        Windows moves an unowned window out of a raised band never, and refuses the owner that would
+        take it along. Any other refusal (the bar itself still raised: wait for it) restarts the count."""
+        widget_band, taskbar_band = bands
+        stuck = (widget_band is not None and taskbar_band is not None
+                 and widget_band > _ZBID_DESKTOP >= taskbar_band)
+        if not stuck:
+            self._owner_stuck_refusals = 0
+            return
+        self._owner_stuck_refusals += 1
+        if (self._owner_stuck_refusals < constants.timeouts.OWNER_STUCK_BAND_REFUSALS
+                or self._band_escape_pending):
+            return
+        if self._band_escapes >= constants.timeouts.OWNER_STUCK_BAND_ESCAPES_MAX:
+            if not self._band_escapes_spent_logged:
+                self._band_escapes_spent_logged = True
+                self._logger.warning("The widget is stuck in Z-band %s without its taskbar owner after %d "
+                                     "escapes this session - leaving it to burial recovery.",
+                                     widget_band, self._band_escapes)
+            return
+        # Out of the Z-order call that noticed it (a refresh tick, a ride's hide): it hides and may
+        # rebuild the window.
+        self._band_escape_pending = True
+        QTimer.singleShot(0, self._escape_raised_band)
+
+    def _escape_raised_band(self) -> None:
+        """Get a widget stuck above the desktop Z-band, unowned, back under its taskbar (VM pass 4, bug 2
+        follow-up). The owner was lost while the bar sat in band 6 (Qt drops it across a show / flag
+        change); once the bar is back in band 1 the widget is not taken along - nothing moves an
+        unowned window out of a raised band - and every owner set is refused across the bands.
+
+        1. Hide, then set the owner (cheap, same window). Shown again if it was visible.
+        2. Still refused: rebuild the native window (QWidget.destroy + create - same flags, styles and
+           geometry; a new window starts in the desktop band, checked with a throwaway window
+           2026-12-30), own it, and show it if it was visible. WinIdChange re-arms the shutdown
+           channel on the new handle.
+        The re-dock's HWND_TOPMOST seat is owed to the next ensure_topmost on the shown widget."""
+        self._band_escape_pending = False
+        try:
+            widget = self._state.widget
+            hwnd = existing_hwnd(widget)
+            tb_info = self._state.taskbar_info
+            tb_hwnd = int(tb_info.hwnd) if tb_info and tb_info.hwnd else 0
+            if not hwnd or not tb_hwnd or not win32gui.IsWindow(hwnd) or not win32gui.IsWindow(tb_hwnd):
+                return
+            if (_GetWindowLongPtr(hwnd, _GWLP_HWNDPARENT) or 0) == tb_hwnd:
+                return                                    # docked meanwhile
+            bands = (_window_band(hwnd), _window_band(tb_hwnd))
+            if not (bands[0] is not None and bands[1] is not None and bands[0] > _ZBID_DESKTOP >= bands[1]):
+                self._owner_stuck_refusals = 0            # no longer the stuck state: the normal retry
+                return
+            self._band_escapes += 1
+            self._owner_stuck_refusals = 0
+            was_visible = bool(widget.isVisible())
+            self._logger.info("The widget stayed in Z-band %s, unowned, after its taskbar returned to Z-band "
+                              "%s - re-docking it (escape %d of %d this session).", bands[0], bands[1],
+                              self._band_escapes, constants.timeouts.OWNER_STUCK_BAND_ESCAPES_MAX)
+            dismiss = getattr(widget, "dismiss_hover_card", None)
+            if callable(dismiss):
+                dismiss()   # a rebuild also rebuilds the native windows of Qt children; none stay up
+            if was_visible:
+                widget.setVisible(False)
+            how = "hide and re-own"
+            if not self._ensure_taskbar_owner(hwnd):
+                how = "rebuilt native window"
+                widget.destroy()
+                widget.create()
+                hwnd = existing_hwnd(widget) or int(widget.winId())
+                if not self._ensure_taskbar_owner(hwnd):
+                    self._logger.warning("Re-docking the widget out of Z-band %s failed (new window in Z-band "
+                                         "%s, taskbar in %s).", bands[0], _window_band(hwnd), bands[1])
+                    how = ""
+            if how:
+                self._seat_owed = True
+                self._logger.info("Widget re-docked out of the raised Z-band (%s, now Z-band %s).", how,
+                                  _window_band(hwnd))
+            if was_visible:
+                widget.setVisible(True)
+        except Exception as e:
+            self._logger.error("Escaping the raised Z-band failed: %s", e)
 
     @staticmethod
     def _owner_in_raised_band(hwnd: int, owner: int) -> bool:
