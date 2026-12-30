@@ -251,8 +251,12 @@ def test_a_screen_out_of_step_from_the_start_uses_qt_ratio_at_once():
     c._clock = _Clock()
     tb = _Taskbar(_screen(1.0), dpi_scale=1.5)
     assert c.placement_scale(tb, tb.get_screen()) == 1.0
-    assert c.scale_settling(tb, tb.get_screen()) is False
     assert _place(c, tb).x == TRAY_LEFT - WIDGET[0] - GAP     # by the tray at Qt's (physical) px
+    # Only the Lock-position record waits out the grace (it may still be a transient: see below).
+    assert c.scale_settling(tb, tb.get_screen()) is True
+    c._clock.t += GRACE_S + 0.1
+    assert c.scale_settling(tb, tb.get_screen()) is False
+    assert c.placement_scale(tb, tb.get_screen()) == 1.0
 
 
 def test_a_live_change_on_a_screen_that_agreed_still_waits_the_grace():
@@ -288,3 +292,22 @@ def test_the_yield_judges_in_qt_px_from_the_first_look():
     tb = _locked_bar(1.0)
     tb.dpi_scale = 1.5
     assert pm.placement_scale(tb) == 1.0
+
+
+def test_a_locked_widget_first_seen_mid_change_records_no_spot_at_the_transient_scale():
+    """The app starts in the middle of a live scale change on a screen it never saw agreeing: placed
+    with Qt's ratio at once (no placement change), but the Lock-position record waits while the scales
+    disagree inside the grace. If Qt catches up, the spot is recorded at the settled scale only."""
+    config = {"position_locked": True}
+    pm, state, saved = _locked_manager(config)
+    pm._calculator._scale_agreed.clear()                    # never seen agreeing: the launch landed mid-change
+    tb = _locked_bar(1.0)
+    _refresh(pm, tb)
+    assert state["pos"].x() == TRAY_LEFT - WIDGET[0] - GAP  # placed with Qt's (1.0) from the first look
+    pm._calculator._clock.t += GRACE_S - 1
+    _refresh(pm, tb)
+    assert saved == []                                      # transient: nothing recorded
+    tb.get_screen.return_value = _screen(1.75)              # Qt caught up: the change is over
+    _refresh(pm, tb)
+    (records,) = saved[-1].values()
+    assert list(records) == [PositionManager._lock_key(tb, 1.75)]   # keyed at the settled scale

@@ -558,8 +558,12 @@ class PositionCalculator:
         return self._scale_state(taskbar_info, screen)[0]
 
     def scale_settling(self, taskbar_info: TaskbarInfo, screen: Any) -> bool:
-        """True while the two scales disagree but the grace hasn't run out: the placement is still on
-        the taskbar's scale and may be about to move, so a locked spot must not be recorded from it."""
+        """True while the two scales disagree but the grace hasn't run out, so a locked spot must not be
+        recorded from this placement. On a screen that agreed before, the placement is still on the
+        taskbar's scale and may be about to move. On a screen never seen agreeing the placement uses
+        Qt's ratio at once, but the disagreement may still be a live change the launch landed in the
+        middle of (Qt catching up a moment later): a spot recorded then would be keyed and placed at
+        the transient scale. Past the grace, a disagreement there is how Qt runs (NoDpi, #695)."""
         return self._scale_state(taskbar_info, screen)[1]
 
     def _scale_state(self, taskbar_info: Any, screen: Any) -> Tuple[float, bool]:
@@ -589,8 +593,10 @@ class PositionCalculator:
                 logger.info("Qt's display scale (%s) differs from the taskbar's (%s) from the start; "
                             "placing the widget with Qt's (#695).", round(float(qt_scale), 3),
                             round(os_scale, 3))
-                self._scale_mismatch[screen_id] = (key, now, True)
-            return float(qt_scale), False
+                entry = (key, now, True)
+                self._scale_mismatch[screen_id] = entry
+            # Placed with Qt's at once; only the Lock-position record waits out the grace (scale_settling).
+            return float(qt_scale), (now - entry[1]) * 1000.0 < constants.timeouts.QT_SCALE_MISMATCH_GRACE_MS
         if entry is None or entry[0] != key:
             self._scale_mismatch[screen_id] = (key, now, False)
             return os_scale, True
