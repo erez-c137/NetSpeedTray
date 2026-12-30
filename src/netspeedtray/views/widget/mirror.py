@@ -30,9 +30,11 @@ Known v1 limits (accepted):
   with app_yield_copy=True: probes go to the background queue (never the main widget's probe slot),
   no first-yield notice, no drop baseline, never suspended by a second launch. On a side bar it does
   what the main widget does there: no yield (and, as above, no #406 watcher).
-- Fullscreen is judged from the FOREGROUND window, as for the main widget: a fullscreen app on a
-  monitor that is not in the foreground (a video left playing on monitor 2 while you work on 1)
-  leaves that monitor's mirror showing.
+- Fullscreen is judged per taskbar, as for the main widget: the foreground window (an app going
+  fullscreen in front), and - since #716 - the Z-order above THIS mirror's taskbar. A video left
+  fullscreen on monitor 2 while you work on monitor 1 keeps monitor 2's mirror hidden, as Windows
+  keeps monitor 2's taskbar under it. (Until #716 the foreground alone decided, so the mirror came
+  back over the video as soon as the focus moved to another monitor.)
 
 Design: Docs/releases/v2.2/design-229-all-monitors.md.
 """
@@ -58,7 +60,8 @@ from netspeedtray.utils import taskbar_utils
 from netspeedtray.utils.config import stable_pseudonym
 from netspeedtray.utils.helpers import effective_display_mode
 from netspeedtray.utils.taskbar_utils import (dock_signature, is_taskbar_obstructed, is_taskbar_visible,
-                                             is_window_on_screen, fullscreen_cover_window)
+                                             is_window_on_screen, fullscreen_cover_window,
+                                             taskbar_fullscreen_cover)
 from netspeedtray.utils.widget_paint import render_widget
 from netspeedtray.utils.widget_renderer import WidgetRenderer
 from netspeedtray.views.widget.layout import WidgetLayoutManager
@@ -307,7 +310,8 @@ class MirrorWidget(QWidget):
                 fg_hwnd, on_screen=is_window_on_screen,
                 obstructs=lambda h: is_taskbar_obstructed(tb, h),
                 is_desktop=lambda h: _window_class(h) in constants.shell.shell.DESKTOP_WINDOW_CLASSES,
-                cover_of=fullscreen_cover_window)
+                cover_of=fullscreen_cover_window,
+                zcover=lambda: taskbar_fullscreen_cover(tb, latch.cover_hwnd))   # #716: whatever has the focus
             self.fs_recheck_wanted = bool(tb.hwnd) and latch.recheck_wanted
             keep_visible = main.config.get("keep_visible_fullscreen",
                                            constants.config.defaults.DEFAULT_KEEP_VISIBLE_FULLSCREEN)
@@ -594,6 +598,7 @@ class MirrorManager(QObject):
             self._connect(changed, self._repaint_all)
         if handler is not None:
             self._connect(handler.zorder_changed, self._recover_all)
+            self._connect(handler.zorder_changed, self._on_zorder_for_fullscreen)
             self._connect(handler.taskbar_focused, self._recover_all)
             self._connect(handler.taskbar_restarted, self._on_taskbar_restarted)
             self._connect(handler.foreground_app_changed, self._on_foreground)
@@ -776,6 +781,40 @@ class MirrorManager(QObject):
     def _recover_all(self, *_args) -> None:
         for mirror in list(self.mirrors.values()):
             mirror.recover_if_buried()
+
+    def _on_zorder_for_fullscreen(self, *_args) -> None:
+        """#716: re-tick at once when a fullscreen window appeared over, or left, a mirror's taskbar with
+        no foreground change on its monitor (minimized / closed from another monitor, shown without
+        activating). One short Z-order walk per mirror; a tick only when a mirror's Z answer CHANGED and
+        differs from its gate - a tick that can't settle it (an auto-hidden bar, a foreground-only cover)
+        must not repeat on every coalesced reorder (see NetworkSpeedWidget._on_zorder_for_fullscreen)."""
+        if self._shut or not self.mirrors:
+            return
+        last = getattr(self, "_fs_last_zcover", None)
+        if not isinstance(last, dict):
+            last = self._fs_last_zcover = {}
+        try:
+            if self._main.config.get("keep_visible_fullscreen",
+                                     constants.config.defaults.DEFAULT_KEEP_VISIBLE_FULLSCREEN):
+                last.clear()
+                return
+        except Exception:
+            pass
+        want_tick = False
+        for key, mirror in list(self.mirrors.items()):
+            tb = getattr(mirror, "_tb", None)
+            if getattr(mirror, "dead", False) or tb is None or not getattr(tb, "hwnd", 0):
+                last.pop(key, None)
+                continue
+            zcover = bool(taskbar_fullscreen_cover(tb, _mirror_latch(mirror).cover_hwnd))
+            changed = zcover != last.get(key)
+            last[key] = zcover
+            if changed and zcover != bool(getattr(mirror, "_obstructed", False)):
+                want_tick = True
+        for key in [k for k in last if k not in self.mirrors]:
+            del last[key]
+        if want_tick:
+            self.tick()
 
     def _staggered_ticks(self) -> None:
         self.tick()

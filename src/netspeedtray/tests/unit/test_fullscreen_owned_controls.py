@@ -185,8 +185,11 @@ def test_a_visible_layered_fullscreen_owner_still_covers(layered):
 
 
 def test_controls_on_another_monitor_than_their_video_still_show_the_widget():
-    """Documents the unchanged edge: the foreground's own monitor is checked first, so a video
-    fullscreen on OUR monitor with its controls in front on the other one does not hide the widget."""
+    """The FOREGROUND test alone: the foreground's own monitor is checked first, so controls in front
+    on the other monitor do not make is_taskbar_obstructed true for our taskbar. Until #716 that also
+    meant the widget showed over the video; the gate now hides anyway, because the video still sits
+    above our taskbar in Z-order (test_fullscreen_other_monitor_716::
+    test_owned_controls_on_the_other_monitor_no_longer_show_the_widget)."""
     with _desktop(_vlc({CONTROLS: {"rect": (2480, 1376, 3280, 1440), "monitor": 2}})):
         assert tu.fullscreen_cover_window(CONTROLS) == VIDEO
         assert tu.is_taskbar_obstructed(_taskbar(), CONTROLS) is False
