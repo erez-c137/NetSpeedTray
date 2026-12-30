@@ -214,6 +214,10 @@ function WinEnumWindows(lpEnumFunc: Longword; lParam: Longint): Integer;
 // Class / title passed as 0 (NULL): every top-level window, in Z-order.
 function WinFindWindowEx(hWndParent, hWndChildAfter: HWND; lpszClass, lpszWindow: Longint): HWND;
   external 'FindWindowExW@user32.dll stdcall';
+// Cleared before each FindWindowExW step, so DLLGetLastError tells a destroyed "after" window (1400)
+// from the walk's real end (0).
+procedure WinSetLastError(dwErrCode: Longword);
+  external 'SetLastError@kernel32.dll stdcall';
 function WinGetProp(hWnd: HWND; lpString: string): THandle;
   external 'GetPropW@user32.dll stdcall';
 function WinGetWindowThreadProcessId(hWnd: HWND; var lpdwProcessId: Longword): Longword;
@@ -507,6 +511,7 @@ var
   WaitCount: Integer;
   Wnd, Prev: HWND;
   Steps: Integer;
+  Restarted: Boolean;
 begin
   Result := False;
   Msg := WinRegisterWindowMessage('{#ShutdownMessageName}');
@@ -521,16 +526,27 @@ begin
   WinEnumWindows(CreateCallback(@CollectShutdownTarget), 0);
   // EnumWindows skips windows above the desktop Z-band, and the app's window can be in band 6 with
   // its taskbar after Start (VM pass 4, bug 2): walk every top-level window with FindWindowExW too.
+  // If the window the walk stands on is destroyed mid-walk, FindWindowExW returns NULL with
+  // ERROR_INVALID_WINDOW_HANDLE (1400; the real end is NULL, 0): start over once from the top, within
+  // the same cap - CollectShutdownTarget skips windows already recorded.
   Prev := 0;
   Steps := 0;
+  Restarted := False;
   while Steps < {#ShutdownWalkCap} do
   begin
+    WinSetLastError(0);
     Wnd := WinFindWindowEx(0, Prev, 0, 0);
+    Steps := Steps + 1;
+    if (Wnd = 0) and (Prev <> 0) and (not Restarted) and (DLLGetLastError() = 1400) then
+    begin
+      Restarted := True;
+      Prev := 0;
+      Continue;
+    end;
     if (Wnd = 0) or (Wnd = Prev) then
       Break;
     CollectShutdownTarget(Wnd, 0);
     Prev := Wnd;
-    Steps := Steps + 1;
   end;
   Count := GetArrayLength(ShutdownWnds);
   if Count = 0 then

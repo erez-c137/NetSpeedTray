@@ -73,6 +73,7 @@ _user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(winty
 _user32.GetWindowThreadProcessId.restype = wintypes.DWORD
 _user32.IsWindow.argtypes = [wintypes.HWND]
 _user32.IsWindow.restype = wintypes.BOOL
+_ERROR_INVALID_WINDOW_HANDLE = 1400
 _ENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 _user32.EnumWindows.argtypes = [_ENUMPROC, wintypes.LPARAM]
 _user32.EnumWindows.restype = wintypes.BOOL
@@ -140,8 +141,8 @@ def _enum_top_level_windows() -> List[int]:
     2026-12-30: 43 of 240 top-level windows, bands 3-15, were missing from it). The widget lands in
     band 6 with its taskbar while Start is open, and a widget left there unowned vanished from
     EnumWindows: --shutdown, the second launch and Setup's graceful close found nothing (VM pass 4,
-    bug 2). A FindWindowExW(NULL, after) walk lists them all; EnumWindows stays in the union in case
-    the walk ends early (the window it stands on destroyed mid-walk)."""
+    bug 2). A FindWindowExW(NULL, after) walk lists them all; if the window it stands on is destroyed
+    mid-walk it starts over once, and EnumWindows stays in the union."""
     found: List[int] = []
     seen = set()
 
@@ -161,8 +162,18 @@ def _enum_top_level_windows() -> List[int]:
         logger.debug("EnumWindows failed: %s", e)
     try:
         after = None
+        restarted = False
         for _ in range(constants.app.TOP_LEVEL_WINDOW_WALK_CAP):
+            ctypes.set_last_error(0)
             hwnd = int(_user32.FindWindowExW(None, after, None, None) or 0)
+            if not hwnd and after is not None and not restarted \
+                    and ctypes.get_last_error() == _ERROR_INVALID_WINDOW_HANDLE:
+                # The window the walk stood on was destroyed mid-walk: FindWindowExW has no "next"
+                # for it (NULL, 1400 - probed 2026-12-30; the real end is NULL, 0). Start over once
+                # from the top, within the same cap; windows already listed are skipped.
+                restarted = True
+                after = None
+                continue
             if not hwnd or hwnd == after:
                 break
             _add(hwnd)
