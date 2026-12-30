@@ -51,6 +51,7 @@ from PyQt6.QtGui import QColor, QContextMenuEvent, QMouseEvent, QPainter, QPaint
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from netspeedtray import constants
+from netspeedtray.utils.window_state import existing_hwnd
 from netspeedtray.core.fullscreen_gate import FullscreenLatch
 from netspeedtray.core.position_manager import (PositionManager, WindowState, _GWLP_HWNDPARENT,
                                                 _GetWindowLongPtr, _SetWindowLongPtr)
@@ -238,11 +239,8 @@ class MirrorWidget(QWidget):
         return (ident, self.cpu_sensor_source is False, self.gpu_sensor_source is False)
 
     def _hwnd(self) -> int:
-        """Our native window, or 0 when none exists yet. Never creates one (internalWinId)."""
-        try:
-            return int(self.internalWinId() or 0)
-        except Exception:
-            return 0
+        """Our native window, or 0 when none exists yet. Never creates one (existing_hwnd)."""
+        return existing_hwnd(self)
 
     def native_alive(self) -> bool:
         """False once the native window we had is gone - Windows destroys the windows a taskbar OWNS

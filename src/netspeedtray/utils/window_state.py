@@ -267,3 +267,18 @@ def set_window_always_on_top(window: QWidget, on_top: bool) -> bool:
     except Exception as e:                       # pragma: no cover - platform/COM edge
         logger.debug("set_window_always_on_top(%s) failed: %s", on_top, e)
         return False
+
+
+def existing_hwnd(window: Any) -> int:
+    """The window's native handle, or 0 when it has none yet - never creates one.
+
+    PyQt6 does not expose ``QWidget.internalWinId()`` (6.10.2: AttributeError, which every caller's
+    ``except`` swallowed - the per-tick owner restore, the WinIdChange re-arm of the shutdown channel
+    and a mirror's own handle were silent no-ops). ``effectiveWinId()`` is the same read for a
+    top-level window: its own id once created, None before; unlike ``winId()`` it never creates the
+    native window (Qt6 ``QWidget::effectiveWinId``: ``internalWinId()`` when set or not yet created,
+    else a native parent's - a top-level has none)."""
+    try:
+        return int(window.effectiveWinId() or 0)
+    except Exception:
+        return 0

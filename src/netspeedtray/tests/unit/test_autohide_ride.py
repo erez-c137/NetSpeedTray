@@ -636,7 +636,7 @@ def _owner_pm(visible, hwnd=0x1000):
     from netspeedtray.core.position_manager import PositionManager, WindowState
     widget = MagicMock()
     widget.isVisible.return_value = visible
-    widget.internalWinId.return_value = hwnd
+    widget.effectiveWinId.return_value = hwnd
     return PositionManager(WindowState(config={}, widget=widget, taskbar_info=SimpleNamespace(hwnd=0xABC)))
 
 

@@ -44,7 +44,7 @@ def _fake(own_hwnd: int = 0x1234):
     fake = types.SimpleNamespace(_prev_foreground=0)
     # Calling winId() from inside nativeEvent re-enters native window creation: it must not be used.
     fake.winId = lambda: (_ for _ in ()).throw(AssertionError("winId() called from nativeEvent"))
-    fake.internalWinId = lambda: own_hwnd
+    fake.effectiveWinId = lambda: own_hwnd
     return fake
 
 

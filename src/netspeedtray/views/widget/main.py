@@ -55,6 +55,7 @@ from netspeedtray.core.update_checker import UpdateChecker
 from netspeedtray.core import shutdown_channel
 from netspeedtray.utils.helpers import effective_display_mode, hardware_in_hover_card_active, hardware_slots
 from netspeedtray.utils.foreground import force_foreground, foreground_next_window
+from netspeedtray.utils.window_state import existing_hwnd
 from netspeedtray.core.unit_hold import UnitHold
 
 # Display modes whose taskbar widget paints a CPU (and RAM) / GPU (and VRAM) reading - a new value
@@ -3106,7 +3107,7 @@ class NetworkSpeedWidget(QWidget):
     def event(self, event: QEvent) -> bool:
         # Qt sends WinIdChange whenever the native window is created or recreated (a window-flag
         # change, a re-parent, #327's re-dock after an explorer restart) - re-arm on the new HWND, so
-        # --shutdown can always find us. internalWinId() never creates a window (it is 0 while the
+        # --shutdown can always find us. existing_hwnd() never creates a window (it is 0 while the
         # HWND is being torn down, and arming is then skipped).
         if event.type() == QEvent.Type.WinIdChange:
             self._arm_shutdown_channel(create=False)
@@ -3136,7 +3137,7 @@ class NetworkSpeedWidget(QWidget):
         reachable), on every WinIdChange, and on show.
         """
         try:
-            hwnd = int(self.winId() if create else (self.internalWinId() or 0))
+            hwnd = int(self.winId()) if create else existing_hwnd(self)
             if not hwnd or hwnd == self._shutdown_armed_hwnd:
                 return
             if shutdown_channel.arm_window(hwnd):

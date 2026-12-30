@@ -30,6 +30,7 @@ from netspeedtray import constants
 from netspeedtray.utils.config import stable_pseudonym
 # We import taskbar_utils for low-level detection
 from netspeedtray.utils import taskbar_utils
+from netspeedtray.utils.window_state import existing_hwnd
 from netspeedtray.utils.taskbar_utils import (TaskbarInfo, get_taskbar_info, is_small_taskbar,
                                               horizontal_taskbar_strip, vertical_taskbar_strip)
 
@@ -2964,7 +2965,7 @@ class PositionManager(QObject):
             widget = self._state.widget
             if widget is None or widget.isVisible():
                 return
-            hwnd = int(widget.internalWinId() or 0)
+            hwnd = existing_hwnd(widget)
             if hwnd and win32gui.IsWindow(hwnd):
                 self._ensure_taskbar_owner(hwnd)
         except Exception as e:

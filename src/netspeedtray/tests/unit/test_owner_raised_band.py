@@ -31,7 +31,7 @@ W = 0x1000
 def _pm(visible=False):
     widget = MagicMock()
     widget.winId.return_value = W
-    widget.internalWinId.return_value = W
+    widget.effectiveWinId.return_value = W
     widget.isVisible.return_value = visible
     return PositionManager(WindowState(config={}, widget=widget, taskbar_info=SimpleNamespace(hwnd=TB)))
 
