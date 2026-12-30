@@ -15,6 +15,8 @@
 ; constants.app.SHUTDOWN_MESSAGE_NAME / SHUTDOWN_WINDOW_PROP (a unit test pins both).
 #define ShutdownMessageName "NetSpeedTray_Shutdown_v1"
 #define ShutdownWindowProp "NetSpeedTray_ShutdownTarget_v1"
+; Bound on the FindWindowExW walk for the marked window - constants.app.TOP_LEVEL_WINDOW_WALK_CAP.
+#define ShutdownWalkCap "100000"
 ; Seconds Setup waits for the running app to exit after asking it to quit, before taskkill.
 ; Mirrors constants.app.SHUTDOWN_DEFAULT_TIMEOUT_S: must outlast the app's own worst clean quit
 ; (1.5 s latency-probe join + the 15 s DB_SHUTDOWN_WAIT_MS bound when quit lands mid-migration, after
@@ -209,6 +211,9 @@ function WinRegisterWindowMessage(lpString: string): Cardinal;
   external 'RegisterWindowMessageW@user32.dll stdcall';
 function WinEnumWindows(lpEnumFunc: Longword; lParam: Longint): Integer;
   external 'EnumWindows@user32.dll stdcall';
+// Class / title passed as 0 (NULL): every top-level window, in Z-order.
+function WinFindWindowEx(hWndParent, hWndChildAfter: HWND; lpszClass, lpszWindow: Longint): HWND;
+  external 'FindWindowExW@user32.dll stdcall';
 function WinGetProp(hWnd: HWND; lpString: string): THandle;
   external 'GetPropW@user32.dll stdcall';
 function WinGetWindowThreadProcessId(hWnd: HWND; var lpdwProcessId: Longword): Longword;
@@ -457,13 +462,16 @@ var
   ShutdownWnds: array of HWND;
   ShutdownPids: array of Longword;
 
-// EnumWindows callback: record every top-level window carrying the app's shutdown property.
+// EnumWindows callback: record every top-level window carrying the app's shutdown property (once).
 function CollectShutdownTarget(Wnd: HWND; Param: Longint): Integer;
 var
   Pid: Longword;
-  N: Integer;
+  N, I: Integer;
 begin
   Result := 1;  // keep enumerating
+  for I := 0 to GetArrayLength(ShutdownWnds) - 1 do
+    if ShutdownWnds[I] = Wnd then
+      Exit;
   if WinGetProp(Wnd, '{#ShutdownWindowProp}') <> 0 then
   begin
     Pid := 0;
@@ -497,6 +505,8 @@ var
   Started, ElapsedMs: Longword;
   AllGone: Boolean;
   WaitCount: Integer;
+  Wnd, Prev: HWND;
+  Steps: Integer;
 begin
   Result := False;
   Msg := WinRegisterWindowMessage('{#ShutdownMessageName}');
@@ -509,6 +519,19 @@ begin
   SetArrayLength(ShutdownWnds, 0);
   SetArrayLength(ShutdownPids, 0);
   WinEnumWindows(CreateCallback(@CollectShutdownTarget), 0);
+  // EnumWindows skips windows above the desktop Z-band, and the app's window can be in band 6 with
+  // its taskbar after Start (VM pass 4, bug 2): walk every top-level window with FindWindowExW too.
+  Prev := 0;
+  Steps := 0;
+  while Steps < {#ShutdownWalkCap} do
+  begin
+    Wnd := WinFindWindowEx(0, Prev, 0, 0);
+    if (Wnd = 0) or (Wnd = Prev) then
+      Break;
+    CollectShutdownTarget(Wnd, 0);
+    Prev := Wnd;
+    Steps := Steps + 1;
+  end;
   Count := GetArrayLength(ShutdownWnds);
   if Count = 0 then
   begin

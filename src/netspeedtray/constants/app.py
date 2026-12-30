@@ -76,6 +76,10 @@ class AppConstants:
     # than editing them in place.
     SHUTDOWN_MESSAGE_NAME: Final[str] = "NetSpeedTray_Shutdown_v1"
     SHUTDOWN_WINDOW_PROP: Final[str] = "NetSpeedTray_ShutdownTarget_v1"
+    # Bound on the FindWindowEx walk that finds the marked window (shutdown_channel, VM pass 4 bug 2):
+    # a desktop has a few hundred top-level windows; the cap only stops a walk that would never end.
+    # setup.iss has its own copy (ShutdownWalkCap).
+    TOP_LEVEL_WINDOW_WALK_CAP: Final[int] = 100000
     # Same channel, second message (#234, rc.2 W14): a second launch of this user's app posts it to
     # the marked window instead of exiting silently, and the running widget shows itself again
     # (un-hide, re-dock, re-seat above the taskbar, back to the docked spot if it is off-screen).
