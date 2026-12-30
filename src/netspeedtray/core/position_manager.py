@@ -538,6 +538,10 @@ class PositionCalculator:
         # whether the switch to Qt's ratio was logged. A screen whose scales agree has no entry, and
         # never resets another screen's (a stuck screen beside a healthy one must still settle).
         self._scale_mismatch: Dict[Any, Tuple[tuple, float, bool]] = {}
+        # Screens whose two scales have agreed at least once this session. A disagreement on a screen
+        # never seen agreeing is no live change Qt is about to catch up with - it is how Qt runs here
+        # (QT_ENABLE_HIGHDPI_SCALING=0, a launch after the #695 standby): Qt's ratio from the start.
+        self._scale_agreed: set = set()
         self._clock: Callable[[], float] = time.monotonic
 
     def placement_scale(self, taskbar_info: TaskbarInfo, screen: Any) -> float:
@@ -570,10 +574,22 @@ class PositionCalculator:
         screen_id = name if isinstance(name, str) else None
         if abs(qt_scale - os_scale) < 1e-3:
             self._scale_mismatch.pop(screen_id, None)
+            self._scale_agreed.add(screen_id)
             return os_scale, False
         key = (round(os_scale, 3), round(float(qt_scale), 3))
         now = self._clock()
         entry = self._scale_mismatch.get(screen_id)
+        if screen_id not in self._scale_agreed:
+            # Out of step since the first look (VM pass 4: under QT_ENABLE_HIGHDPI_SCALING=0 the first
+            # 5 s placed the widget at physical / 1.5 while Qt's logical px ARE physical, and the #24
+            # yield judged that spot - converted at 1.5 - against a width in Qt's px). The grace is for
+            # a live change on a screen that agreed before; here there is nothing to wait for.
+            if entry is None or entry[0] != key or not entry[2]:
+                logger.info("Qt's display scale (%s) differs from the taskbar's (%s) from the start; "
+                            "placing the widget with Qt's (#695).", round(float(qt_scale), 3),
+                            round(os_scale, 3))
+                self._scale_mismatch[screen_id] = (key, now, True)
+            return float(qt_scale), False
         if entry is None or entry[0] != key:
             self._scale_mismatch[screen_id] = (key, now, False)
             return os_scale, True

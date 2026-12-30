@@ -3,7 +3,9 @@ GetDpiForMonitor scale was 1.75, and the widget docked ~40 % across the bar (ana
 
 Once the two disagree for longer than QT_SCALE_MISMATCH_GRACE_MS, the placement and the drag
 constraint convert the taskbar rects with Qt's ratio; inside the grace window (a live scale change,
-where Qt lags the OS for a moment) they keep the taskbar's.
+where Qt lags the OS for a moment) they keep the taskbar's. The grace is for a screen whose scales
+agreed before (a live change, the standby); one out of step from the first look (VM pass 4:
+QT_ENABLE_HIGHDPI_SCALING=0) uses Qt's ratio at once.
 """
 from unittest.mock import MagicMock
 
@@ -63,6 +65,7 @@ class _Clock:
 def calc():
     c = PositionCalculator()
     c._clock = _Clock()
+    c._scale_agreed.add("DISPLAY1")   # the scales agreed before the standby / the live change
     return c
 
 
@@ -178,6 +181,7 @@ def _locked_manager(config):
     pm = PositionManager(WindowState(config=config, widget=widget, taskbar_info=None))
     pm._lock_settle_s = 0.0
     pm._calculator._clock = _Clock()
+    pm._calculator._scale_agreed.add("DISPLAY1")   # the scales agreed before the standby
     saved = []
     pm.on_lock_persist = saved.append
     return pm, state, saved
@@ -236,6 +240,31 @@ def test_drop_offset_is_measured_with_the_placement_scale():
     assert updates["tray_offset_x"] == TRAY_LEFT - 2500 - WIDGET[0]
 
 
+# --- out of step from the first look (VM pass 4, QT_ENABLE_HIGHDPI_SCALING=0) ----------------------
+
+def test_a_screen_out_of_step_from_the_start_uses_qt_ratio_at_once():
+    """Under QT_ENABLE_HIGHDPI_SCALING=0 Qt's ratio is 1.0 on a 150 % screen for the whole session:
+    there is no live change to wait for. The first 5 s used to place the widget at physical / 1.5 -
+    while Qt's logical px ARE physical px - and the #24 yield judged that spot, converted at 1.5,
+    against a width in Qt's px (mixed units)."""
+    c = PositionCalculator()
+    c._clock = _Clock()
+    tb = _Taskbar(_screen(1.0), dpi_scale=1.5)
+    assert c.placement_scale(tb, tb.get_screen()) == 1.0
+    assert c.scale_settling(tb, tb.get_screen()) is False
+    assert _place(c, tb).x == TRAY_LEFT - WIDGET[0] - GAP     # by the tray at Qt's (physical) px
+
+
+def test_a_live_change_on_a_screen_that_agreed_still_waits_the_grace():
+    c = PositionCalculator()
+    c._clock = _Clock()
+    tb = _Taskbar(_screen(1.5), dpi_scale=1.5)
+    assert c.placement_scale(tb, tb.get_screen()) == 1.5
+    tb.dpi_scale = 1.75                                     # OS first, Qt a moment later
+    assert c.placement_scale(tb, tb.get_screen()) == 1.75
+    assert c.scale_settling(tb, tb.get_screen()) is True
+
+
 def test_a_healthy_second_screen_does_not_reset_the_stuck_one(calc):
     """The tracker is per screen: checking a screen whose scales agree (a second monitor) between
     the stuck screen's ticks must not restart the stuck screen's grace, or it would never settle."""
@@ -248,3 +277,14 @@ def test_a_healthy_second_screen_does_not_reset_the_stuck_one(calc):
         calc.placement_scale(stuck, stuck.get_screen())
         calc._clock.t += 1.0
     assert calc.placement_scale(stuck, stuck.get_screen()) == 1.0
+
+
+def test_the_yield_judges_in_qt_px_from_the_first_look():
+    """The #24 yield converts the UIA group with PositionManager.placement_scale - the scale the
+    widget span it is compared with was placed with. Out of step from the start, that is Qt's at once:
+    one coordinate space for both sides of the judgement."""
+    pm = PositionManager(WindowState(config={}, widget=MagicMock(), taskbar_info=None))
+    pm._calculator._clock = _Clock()
+    tb = _locked_bar(1.0)
+    tb.dpi_scale = 1.5
+    assert pm.placement_scale(tb) == 1.0
