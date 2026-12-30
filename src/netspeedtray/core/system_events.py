@@ -20,7 +20,8 @@ from netspeedtray.constants import timeouts
 from netspeedtray.constants.shell import shell as shell_constants
 from netspeedtray.utils.taskbar_utils import _NativeMSG
 from netspeedtray.utils.taskbar_utils import (
-    fullscreen_cover_window, get_taskbar_info, is_taskbar_obstructed, is_window_on_screen, TaskbarInfo
+    fullscreen_cover_window, get_taskbar_info, is_taskbar_obstructed, is_window_on_screen,
+    taskbar_fullscreen_cover, TaskbarInfo
 )
 from netspeedtray.utils.styles import read_system_uses_light_theme
 from netspeedtray.utils import color_scheme
@@ -168,6 +169,9 @@ class SystemEventHandler(QObject):
         self._last_appearance = None
         self._theme_filter: Optional[_ImmersiveColorSetFilter] = None
         self._last_taskbar_alignment: Optional[int] = None  # last seen TaskbarAl (edge detection)
+        # The taskbar the widget's fullscreen gate last judged (#716; Free Move may make it another
+        # monitor's). Set by the widget; None means "the preferred monitor's", looked up when needed.
+        self.cover_taskbar_provider = None
 
     def start(self) -> None:
         """Starts all hooks and monitoring timers."""
@@ -339,6 +343,15 @@ class SystemEventHandler(QObject):
                 # The fullscreen window itself, not its controls (#659): they come and go, and a
                 # hidden one would read as "the cover is gone" while the video still covers.
                 self._fs_hwnd = fullscreen_cover_window(probe) or probe
+            elif self._was_fullscreen:
+                # The foreground moved off the fullscreen window - often to ANOTHER monitor, where
+                # Windows leaves the video over our taskbar (#716). Still covered while a fullscreen
+                # window sits above the taskbar in Z-order; only checked while covered, so the poll
+                # stays as cheap as before the rest of the time.
+                cover = self.taskbar_cover()
+                if cover:
+                    is_fs = True
+                    self._fs_hwnd = cover
             if is_fs == self._was_fullscreen:
                 return
             self._was_fullscreen = is_fs
@@ -361,6 +374,27 @@ class SystemEventHandler(QObject):
         if cfg is not None and hasattr(cfg, "get"):
             return cfg.get("preferred_monitor")
         return None
+
+    def _gate_taskbar(self) -> Optional[TaskbarInfo]:
+        """The taskbar the widget's fullscreen gate judges (#716): the one it last judged
+        (cover_taskbar_provider - under Free Move, the taskbar of the monitor the widget sits on), else
+        - unset, or that taskbar is gone (Explorer restarted) - the preferred monitor's. The foreground
+        hook, the poll and the Z-order hold all judge this one taskbar, so they agree with the gate."""
+        provider = self.cover_taskbar_provider
+        if callable(provider):
+            try:
+                taskbar_info = provider()
+                hwnd = int(getattr(taskbar_info, "hwnd", 0) or 0) if taskbar_info is not None else 0
+                if hwnd and win32gui.IsWindow(hwnd):
+                    return taskbar_info
+            except Exception:
+                pass
+        return get_taskbar_info(preferred_screen_name=self._preferred_monitor())
+
+    def taskbar_cover(self) -> int:
+        """The fullscreen window above the widget's taskbar in Z-order, or 0 (#716). ``_fs_hwnd`` - the
+        window this handler judged fullscreen from the foreground - counts even when layered."""
+        return taskbar_fullscreen_cover(self._gate_taskbar(), self._fs_hwnd)
 
     def _is_fullscreen_obstruction(self, hwnd: int) -> bool:
         """
@@ -385,11 +419,10 @@ class SystemEventHandler(QObject):
                 # and a fullscreen window's own controls in front of it (a player's timeline bar,
                 # #659) - both judged against our taskbar's monitor by is_taskbar_obstructed below.
                 return False
-            # Check obstruction against the widget's OWN taskbar (preferred monitor), not
-            # always the primary - otherwise a fullscreen app on another monitor would
-            # wrongly hide the widget.
-            taskbar_info = get_taskbar_info(preferred_screen_name=self._preferred_monitor())
-            return bool(is_taskbar_obstructed(taskbar_info, hwnd))
+            # Check obstruction against the widget's OWN taskbar, not always the primary - otherwise
+            # a fullscreen app on another monitor would wrongly hide the widget. The same taskbar the
+            # gate judges (#716): under Free Move, the one of the monitor the widget sits on.
+            return bool(is_taskbar_obstructed(self._gate_taskbar(), hwnd))
         except (win32gui.error, AttributeError):
             return False
         except Exception as e:

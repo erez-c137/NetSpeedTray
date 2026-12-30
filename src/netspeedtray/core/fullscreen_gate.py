@@ -19,6 +19,13 @@ the other way round, an invisible monitor-sized window hid it on a plain desktop
 - uncovered needs confirmation: two agreeing readings at least ``confirm_ms`` apart, or the desktop
   itself in the foreground (Win+D / Show desktop), which is a deliberate exit.
 
+A second, foreground-free probe (#716) - ``zcover``: the fullscreen window sitting ABOVE the taskbar in
+Z-order, if any (taskbar_utils.taskbar_fullscreen_cover). Windows keeps a monitor's taskbar under its
+fullscreen app while the user works on ANOTHER monitor, so the foreground there (an ordinary window)
+says nothing about this taskbar. A window that ``zcover`` names is positive evidence: it covers (or keeps
+covering, with no exit countdown and no no-information timeout), and only once it is gone does the
+foreground-based exit logic above decide.
+
 Pure logic: the window probes are passed in, so the widget's module-level helpers (and the tests'
 stand-ins for them) stay the single source of truth.
 """
@@ -79,13 +86,29 @@ class FullscreenLatch:
 
     def judge(self, foreground: int, *, on_screen: Callable[[int], bool],
               obstructs: Callable[[int], bool], is_desktop: Callable[[int], bool],
-              cover_of: Optional[Callable[[int], int]] = None) -> bool:
+              cover_of: Optional[Callable[[int], int]] = None,
+              zcover: Optional[Callable[[], int]] = None) -> bool:
         """One reading. True = treat the taskbar as covered by a fullscreen window now.
 
         ``cover_of`` maps a covering window to the fullscreen window it belongs to (a player's
-        controls -> the video, #659), so the latch holds on the video, not on controls that hide."""
+        controls -> the video, #659), so the latch holds on the video, not on controls that hide.
+        ``zcover`` returns the fullscreen window above the taskbar in Z-order, or 0 (#716); it is
+        asked only when the foreground does not show a cover, at most once per reading."""
         self.recheck_wanted = False
         foreground = int(foreground or 0)
+        z_seen: list = []
+
+        def z_cover() -> int:
+            if not z_seen:
+                value = 0
+                if zcover is not None:
+                    try:
+                        value = int(zcover() or 0)
+                    except Exception:
+                        value = 0
+                z_seen.append(value)
+            return z_seen[0]
+
         if on_screen(foreground):
             probe = foreground
             self._no_info_since = None
@@ -95,11 +118,15 @@ class FullscreenLatch:
                     or now - self._last_no_info_at > self.NO_INFO_MAX_GAP_S):
                 self._no_info_since = now
             elif (now - self._no_info_since) * 1000.0 >= self.hold_ms:
+                if z_cover():
+                    return self._cover_z(z_cover())   # a real window still above the taskbar
                 self.probe_hwnd = self.cover_hwnd
                 return self._release("no-foreground-timeout")
             self._last_no_info_at = now
             probe = self.cover_hwnd   # no information from the foreground: is the cover still there?
         else:
+            if z_cover():
+                return self._cover_z(z_cover())
             self.reason, self.probe_hwnd = "no-information", foreground
             return self.covered
         self.probe_hwnd = probe
@@ -117,6 +144,10 @@ class FullscreenLatch:
             # than at whatever reading comes next (the 1 s tick).
             self.recheck_wanted = probe != foreground
             return True
+        if z_cover():
+            # The foreground is elsewhere (another monitor, the desktop there) but a fullscreen
+            # window still sits above our taskbar: Windows keeps the taskbar under it (#716).
+            return self._cover_z(z_cover())
         if not self.covered:
             self.reason = "not-covered"
             return False
@@ -132,6 +163,14 @@ class FullscreenLatch:
             self.reason, self.recheck_wanted = "exit-unconfirmed", True
             return True
         return self._release("exit-confirmed" if probe == foreground else "cover-gone")
+
+    def _cover_z(self, hwnd: int) -> bool:
+        self.reason = "covered-z" if not self.covered else "still-covered-z"
+        self.covered, self.cover_hwnd, self._exit_first_at = True, int(hwnd), None
+        self._no_info_since = None
+        self.probe_hwnd = int(hwnd)
+        self.recheck_wanted = False
+        return True
 
     def _release(self, reason: str) -> bool:
         self.covered, self.cover_hwnd, self._exit_first_at = False, 0, None

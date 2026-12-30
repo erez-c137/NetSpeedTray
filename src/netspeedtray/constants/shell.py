@@ -34,6 +34,19 @@ class ShellConstants:
     # fullscreen video, and Windows keeps the taskbar under the video while they are in front. A
     # bound, so a malformed (cyclic) owner chain can never spin.
     FULLSCREEN_OWNER_CHAIN_MAX_DEPTH: Final[int] = 8
+    # How many windows the Z-order cover test (#716) walks upward from a taskbar before it gives up.
+    # With the taskbar topmost only the topmost band is above it (a dozen windows); under a
+    # fullscreen app Explorer drops it out of that band and ~100-150 sit above it (VM, 26300).
+    FULLSCREEN_ZORDER_WALK_LIMIT: Final[int] = 1024
+    # The property a window sets to tell the shell it is never a fullscreen ("rude") window - Alt+Tab
+    # and Task View do. Explorer keeps the taskbar on top of it, so it never covers the taskbar.
+    NON_RUDE_WINDOW_PROP: Final[str] = "NonRudeHWND"
+    # A layered (WS_EX_LAYERED) window found by that walk covers the taskbar only when its
+    # SetLayeredWindowAttributes alpha is at least this (half opaque) - or it is the cover the gate
+    # already judged from the foreground. A color-keyed or per-pixel-alpha (UpdateLayeredWindow) one
+    # can't be read and is usually see-through: desktop pets, crosshair and annotation tools, recorder
+    # frames. Explorer drops the taskbar's topmost for those too, so Explorer's view is no guide here.
+    FULLSCREEN_LAYERED_COVER_MIN_ALPHA: Final[int] = 128
 
 
     def __init__(self) -> None:

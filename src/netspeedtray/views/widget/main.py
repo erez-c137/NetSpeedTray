@@ -37,7 +37,7 @@ from netspeedtray.core.input_handler import InputHandler
 from netspeedtray.utils.taskbar_utils import (
     get_taskbar_info, is_taskbar_obstructed, is_taskbar_visible,
     get_process_name_from_hwnd, dock_signature, is_window_on_screen, fullscreen_cover_window,
-    is_autohide_enabled,
+    is_autohide_enabled, taskbar_fullscreen_cover, get_taskbar_for_screen
 )
 from netspeedtray.core.fullscreen_gate import FullscreenLatch
 from netspeedtray.core.autohide_ride import (
@@ -363,13 +363,35 @@ def _judge_fullscreen(widget: Any, taskbar_info: Any, hwnd_hint: int) -> bool:
     except Exception:
         fg = int(hwnd_hint or 0)
     latch = _fullscreen_latch(widget)
+    # zcover (#716): the fullscreen window above THIS taskbar in Z-order, whatever has the focus - a
+    # click on another monitor leaves the video over this one, and Windows keeps the taskbar under it.
     covered = latch.judge(fg, on_screen=is_window_on_screen,
                           obstructs=lambda h: is_taskbar_obstructed(taskbar_info, h),
-                          is_desktop=_is_desktop_window, cover_of=fullscreen_cover_window)
+                          is_desktop=_is_desktop_window, cover_of=fullscreen_cover_window,
+                          zcover=lambda: taskbar_fullscreen_cover(taskbar_info, latch.cover_hwnd))
     if latch.recheck_wanted and getattr(widget, "_fs_recheck_pending", False) is not True:
         widget._fs_recheck_pending = True
         QTimer.singleShot(latch.confirm_ms, Qt.TimerType.PreciseTimer, widget._fullscreen_recheck)
     return covered
+
+
+def _fullscreen_taskbar(widget: Any, taskbar_info: Any) -> Any:
+    """The taskbar the fullscreen gate judges (#716): the widget's own (preferred-monitor) taskbar - or,
+    under Free Move, the taskbar of the monitor the widget sits on, since a free-moved widget can be
+    dragged onto another monitor and a fullscreen app on the preferred one does not cover it. A monitor
+    without a taskbar keeps the preferred one (nothing of its own to judge)."""
+    config = getattr(widget, "config", None)
+    if config is None or not config.get("free_move", False):
+        return taskbar_info
+    try:
+        screen = widget.screen()
+        name = screen.name() if screen is not None else None
+        own = get_taskbar_for_screen(name) if isinstance(name, str) else None
+        if own is not None and getattr(own, "hwnd", 0):
+            return own
+    except Exception as e:
+        logging.getLogger("NetSpeedTray.NetworkSpeedWidget").debug("free-move taskbar lookup failed: %s", e)
+    return taskbar_info
 
 
 def _deliver_update_reply(widget, kind: str, *args) -> bool:
@@ -833,6 +855,39 @@ class NetworkSpeedWidget(QWidget):
         # Hidden for a fullscreen app, not by its bar: it must not ride back in on the next slide.
         _cancel_autohide_ride(self)
 
+    def _on_zorder_for_fullscreen(self) -> None:
+        """The Z-order changed (#716): refresh at once when the Z-order's answer to "is a fullscreen window
+        over our taskbar?" CHANGED and differs from the gate's - the video was minimized or closed from
+        another monitor, or appeared without taking the focus. One short Z-order walk otherwise; nothing
+        while the gate is not consulted (Keep visible in fullscreen, free-float, our menu, a drag).
+
+        Only on a change of the Z answer: a refresh does not always bring the gate round to it (an
+        auto-hidden taskbar is never judged; a cover seen only from the foreground - a NonRudeHWND or
+        exclusive-mode window with the taskbar still topmost - has no Z cover), and re-refreshing on
+        every coalesced reorder would then churn for as long as that lasts."""
+        try:
+            if self._is_context_menu_visible or self._dragging \
+                    or self.config.get("keep_visible_fullscreen", False):
+                self._fs_last_zcover = None
+                return
+            pm = getattr(self, "position_manager", None)
+            if pm is not None and pm.is_free_float_active() is True:
+                self._fs_last_zcover = None
+                return
+            taskbar_info = getattr(self, "_fs_taskbar_info", None)
+            if taskbar_info is None:
+                return
+            latch = getattr(self, "_fs_latch", None)
+            is_latch = isinstance(latch, FullscreenLatch)
+            covered = is_latch and latch.covered
+            zcover = bool(taskbar_fullscreen_cover(taskbar_info, latch.cover_hwnd if is_latch else 0))
+            changed = zcover != getattr(self, "_fs_last_zcover", None)
+            self._fs_last_zcover = zcover
+            if changed and zcover != covered:
+                self._execute_refresh()
+        except Exception as e:
+            self.logger.debug("Z-order fullscreen re-check failed: %s", e)
+
     def _fullscreen_recheck(self) -> None:
         """The confirming second reading for a fullscreen exit (#503), FULLSCREEN_EXIT_CONFIRM_MS
         after the first, so a real exit shows the widget without waiting for the 1 s tick."""
@@ -912,9 +967,13 @@ class NetworkSpeedWidget(QWidget):
             else:
                 taskbar_shown = is_taskbar_visible(taskbar_info, autohide=autohide_state)
                 # Through the latch (#503): one stray foreground reading can neither show the widget
-                # over a fullscreen app nor hide it on the desktop.
+                # over a fullscreen app nor hide it on the desktop. Judged against the taskbar the
+                # widget is over (#716: Free Move may have put it on another monitor); remembered for
+                # the event-driven re-checks (SystemEventHandler's poll, _on_zorder_for_fullscreen).
+                fs_taskbar = _fullscreen_taskbar(self, taskbar_info)
+                self._fs_taskbar_info = fs_taskbar
                 fs_covered = (taskbar_shown and not keep_visible
-                              and _judge_fullscreen(self, taskbar_info, hwnd))
+                              and _judge_fullscreen(self, fs_taskbar, hwnd))
                 should_be_visible = taskbar_shown and not fs_covered
                 hold = ("fullscreen app" if fs_covered else None) if taskbar_shown else "taskbar hidden"
                 latch = _fullscreen_latch(self)
@@ -2134,6 +2193,12 @@ class NetworkSpeedWidget(QWidget):
             # the taskbar over the widget. Coalesced in SystemEventHandler; the check itself is
             # a short Z-order walk, and it re-seats only when the widget really is buried.
             self.system_event_handler.zorder_changed.connect(self._recover_if_buried)
+            # #716: a fullscreen window above our taskbar can appear or go with the focus on another
+            # monitor (minimized or closed from there, shown without activating) - no foreground event
+            # here. Explorer reorders the desktop for each such change, so the same coalesced signal
+            # re-decides the gate at once instead of at the 1 s tick. No new timer, no new hook.
+            self.system_event_handler.zorder_changed.connect(self._on_zorder_for_fullscreen)
+            self.system_event_handler.cover_taskbar_provider = lambda: getattr(self, "_fs_taskbar_info", None)
 
             # React to monitor topology changes (add/remove/primary swap, KVM, dock/undock):
             # re-validate the position + re-assert the widget. A set-and-forget app must follow
