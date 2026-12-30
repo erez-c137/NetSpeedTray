@@ -222,3 +222,49 @@ def test_a_layered_fullscreen_game_judged_from_the_foreground_stays_covered_when
         assert main_mod._judge_fullscreen(stub, taskbar(), 0) is True
         tu.win32gui.GetForegroundWindow.return_value = WORK
         assert _readings(lambda: main_mod._judge_fullscreen(stub, taskbar(), 0), clock) == [True, True, True]
+
+
+# --- one taskbar for the gate, the foreground hook and the poll (PR #722 review) ----------------------
+
+def _handler():
+    from netspeedtray.core import system_events as se
+    with patch("netspeedtray.core.system_events.WinEventHook"):
+        return se, se.SystemEventHandler()
+
+
+def test_free_move_hook_and_poll_judge_the_widgets_monitor_not_the_preferred_one(q_app):
+    """Widget free-moved onto monitor 2, fullscreen video on the preferred monitor 1: the gate judges
+    monitor 2 (uncovered), so the hook and the poll must too - else the widget blinks off on every
+    fullscreen entry and is_fullscreen_active() (burial recovery, hover card, notices) reads monitor 1."""
+    from netspeedtray.tests.unit.fake_zorder_desktop import TASKBAR, TASKBAR2
+    se, handler = _handler()
+    try:
+        handler.cover_taskbar_provider = lambda: taskbar(TASKBAR2)
+        hides = []
+        handler.immediate_hide_requested.connect(lambda: hides.append(1))
+        desk = base()
+        with patch_desktop(desk), patch.object(se, "win32gui", tu.win32gui), patch.object(se, "win32api", tu.win32api), \
+                patch.object(se, "get_taskbar_info", return_value=taskbar(TASKBAR)):
+            tu.win32gui.GetForegroundWindow.return_value = VIDEO
+            assert handler._is_fullscreen_obstruction(VIDEO) is False
+            handler._on_foreground_change_immediate(VIDEO)
+            handler._poll_fullscreen()
+            assert hides == []
+            assert handler.is_fullscreen_active() is False
+            handler.cover_taskbar_provider = lambda: taskbar(TASKBAR)   # widget back on monitor 1
+            assert handler._is_fullscreen_obstruction(VIDEO) is True
+    finally:
+        handler.stop()
+
+
+def test_a_dead_gate_taskbar_falls_back_to_the_preferred_one(q_app):
+    """After an Explorer restart the remembered taskbar is gone until the next refresh."""
+    from netspeedtray.tests.unit.fake_zorder_desktop import TASKBAR
+    se, handler = _handler()
+    try:
+        handler.cover_taskbar_provider = lambda: taskbar(0xDEAD)
+        with patch_desktop(base()), patch.object(se, "win32gui", tu.win32gui), patch.object(se, "win32api", tu.win32api), \
+                patch.object(se, "get_taskbar_info", return_value=taskbar(TASKBAR)):
+            assert handler._is_fullscreen_obstruction(VIDEO) is True
+    finally:
+        handler.stop()

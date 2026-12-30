@@ -375,21 +375,26 @@ class SystemEventHandler(QObject):
             return cfg.get("preferred_monitor")
         return None
 
-    def taskbar_cover(self) -> int:
-        """The fullscreen window above the widget's taskbar in Z-order, or 0 (#716). The taskbar is the
-        one the widget's gate last judged (cover_taskbar_provider), else the preferred monitor's.
-        ``_fs_hwnd`` - the window this handler judged fullscreen from the foreground - counts even when
-        layered (taskbar_fullscreen_cover's known_cover)."""
-        taskbar_info = None
+    def _gate_taskbar(self) -> Optional[TaskbarInfo]:
+        """The taskbar the widget's fullscreen gate judges (#716): the one it last judged
+        (cover_taskbar_provider - under Free Move, the taskbar of the monitor the widget sits on), else
+        - unset, or that taskbar is gone (Explorer restarted) - the preferred monitor's. The foreground
+        hook, the poll and the Z-order hold all judge this one taskbar, so they agree with the gate."""
         provider = self.cover_taskbar_provider
         if callable(provider):
             try:
                 taskbar_info = provider()
+                hwnd = int(getattr(taskbar_info, "hwnd", 0) or 0) if taskbar_info is not None else 0
+                if hwnd and win32gui.IsWindow(hwnd):
+                    return taskbar_info
             except Exception:
-                taskbar_info = None
-        if taskbar_info is None:
-            taskbar_info = get_taskbar_info(preferred_screen_name=self._preferred_monitor())
-        return taskbar_fullscreen_cover(taskbar_info, self._fs_hwnd)
+                pass
+        return get_taskbar_info(preferred_screen_name=self._preferred_monitor())
+
+    def taskbar_cover(self) -> int:
+        """The fullscreen window above the widget's taskbar in Z-order, or 0 (#716). ``_fs_hwnd`` - the
+        window this handler judged fullscreen from the foreground - counts even when layered."""
+        return taskbar_fullscreen_cover(self._gate_taskbar(), self._fs_hwnd)
 
     def _is_fullscreen_obstruction(self, hwnd: int) -> bool:
         """
@@ -414,11 +419,10 @@ class SystemEventHandler(QObject):
                 # and a fullscreen window's own controls in front of it (a player's timeline bar,
                 # #659) - both judged against our taskbar's monitor by is_taskbar_obstructed below.
                 return False
-            # Check obstruction against the widget's OWN taskbar (preferred monitor), not
-            # always the primary - otherwise a fullscreen app on another monitor would
-            # wrongly hide the widget.
-            taskbar_info = get_taskbar_info(preferred_screen_name=self._preferred_monitor())
-            return bool(is_taskbar_obstructed(taskbar_info, hwnd))
+            # Check obstruction against the widget's OWN taskbar, not always the primary - otherwise
+            # a fullscreen app on another monitor would wrongly hide the widget. The same taskbar the
+            # gate judges (#716): under Free Move, the one of the monitor the widget sits on.
+            return bool(is_taskbar_obstructed(self._gate_taskbar(), hwnd))
         except (win32gui.error, AttributeError):
             return False
         except Exception as e:
