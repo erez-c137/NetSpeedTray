@@ -37,7 +37,7 @@ from netspeedtray.core.input_handler import InputHandler
 from netspeedtray.utils.taskbar_utils import (
     get_taskbar_info, is_taskbar_obstructed, is_taskbar_visible,
     get_process_name_from_hwnd, dock_signature, is_window_on_screen, fullscreen_cover_window,
-    taskbar_fullscreen_cover
+    taskbar_fullscreen_cover, get_taskbar_for_screen
 )
 from netspeedtray.core.fullscreen_gate import FullscreenLatch
 
@@ -352,6 +352,25 @@ def _judge_fullscreen(widget: Any, taskbar_info: Any, hwnd_hint: int) -> bool:
         widget._fs_recheck_pending = True
         QTimer.singleShot(latch.confirm_ms, Qt.TimerType.PreciseTimer, widget._fullscreen_recheck)
     return covered
+
+
+def _fullscreen_taskbar(widget: Any, taskbar_info: Any) -> Any:
+    """The taskbar the fullscreen gate judges (#716): the widget's own (preferred-monitor) taskbar - or,
+    under Free Move, the taskbar of the monitor the widget sits on, since a free-moved widget can be
+    dragged onto another monitor and a fullscreen app on the preferred one does not cover it. A monitor
+    without a taskbar keeps the preferred one (nothing of its own to judge)."""
+    config = getattr(widget, "config", None)
+    if config is None or not config.get("free_move", False):
+        return taskbar_info
+    try:
+        screen = widget.screen()
+        name = screen.name() if screen is not None else None
+        own = get_taskbar_for_screen(name) if isinstance(name, str) else None
+        if own is not None and getattr(own, "hwnd", 0):
+            return own
+    except Exception as e:
+        logging.getLogger("NetSpeedTray.NetworkSpeedWidget").debug("free-move taskbar lookup failed: %s", e)
+    return taskbar_info
 
 
 def _deliver_update_reply(widget, kind: str, *args) -> bool:
@@ -903,11 +922,13 @@ class NetworkSpeedWidget(QWidget):
             else:
                 taskbar_shown = is_taskbar_visible(taskbar_info)
                 # Through the latch (#503): one stray foreground reading can neither show the widget
-                # over a fullscreen app nor hide it on the desktop. The taskbar judged is remembered
-                # for the event-driven re-checks (SystemEventHandler's poll, _on_zorder_for_fullscreen).
-                self._fs_taskbar_info = taskbar_info
+                # over a fullscreen app nor hide it on the desktop. Judged against the taskbar the
+                # widget is over (#716: Free Move may have put it on another monitor); remembered for
+                # the event-driven re-checks (SystemEventHandler's poll, _on_zorder_for_fullscreen).
+                fs_taskbar = _fullscreen_taskbar(self, taskbar_info)
+                self._fs_taskbar_info = fs_taskbar
                 fs_covered = (taskbar_shown and not keep_visible
-                              and _judge_fullscreen(self, taskbar_info, hwnd))
+                              and _judge_fullscreen(self, fs_taskbar, hwnd))
                 should_be_visible = taskbar_shown and not fs_covered
                 latch = _fullscreen_latch(self)
                 if taskbar_shown and not keep_visible and latch.reason == "no-foreground-timeout":

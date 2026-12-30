@@ -1689,6 +1689,19 @@ def _select_taskbar_for_screen(
 _last_fallback_log_key: Optional[Dict[str, tuple]] = None
 
 
+def get_taskbar_for_screen(screen_name: Optional[str]) -> Optional[TaskbarInfo]:
+    """The taskbar on the screen named ``screen_name`` (a QScreen.name()), or None when that screen has
+    none - never the primary as a fallback (get_taskbar_info's job). Used by the fullscreen gate under
+    Free Move, which judges the taskbar of the monitor the widget actually sits on (#716)."""
+    if not screen_name:
+        return None
+    try:
+        return _select_taskbar_for_screen(get_all_taskbar_info(), screen_name)
+    except Exception as e:
+        logger.debug("Taskbar lookup for screen %r failed: %s", screen_name, e)
+        return None
+
+
 def _log_preferred_monitor_fallback(
     preferred_screen_name: str, taskbars: List[TaskbarInfo]
 ) -> None:
