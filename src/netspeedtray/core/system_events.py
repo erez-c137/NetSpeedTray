@@ -20,7 +20,8 @@ from netspeedtray.constants import timeouts
 from netspeedtray.constants.shell import shell as shell_constants
 from netspeedtray.utils.taskbar_utils import _NativeMSG
 from netspeedtray.utils.taskbar_utils import (
-    fullscreen_cover_window, get_taskbar_info, is_taskbar_obstructed, is_window_on_screen, TaskbarInfo
+    fullscreen_cover_window, get_taskbar_info, is_taskbar_obstructed, is_window_on_screen,
+    taskbar_fullscreen_cover, TaskbarInfo
 )
 from netspeedtray.utils.styles import read_system_uses_light_theme
 from netspeedtray.utils import color_scheme
@@ -168,6 +169,9 @@ class SystemEventHandler(QObject):
         self._last_appearance = None
         self._theme_filter: Optional[_ImmersiveColorSetFilter] = None
         self._last_taskbar_alignment: Optional[int] = None  # last seen TaskbarAl (edge detection)
+        # The taskbar the widget's fullscreen gate last judged (#716; Free Move may make it another
+        # monitor's). Set by the widget; None means "the preferred monitor's", looked up when needed.
+        self.cover_taskbar_provider = None
 
     def start(self) -> None:
         """Starts all hooks and monitoring timers."""
@@ -339,6 +343,15 @@ class SystemEventHandler(QObject):
                 # The fullscreen window itself, not its controls (#659): they come and go, and a
                 # hidden one would read as "the cover is gone" while the video still covers.
                 self._fs_hwnd = fullscreen_cover_window(probe) or probe
+            elif self._was_fullscreen:
+                # The foreground moved off the fullscreen window - often to ANOTHER monitor, where
+                # Windows leaves the video over our taskbar (#716). Still covered while a fullscreen
+                # window sits above the taskbar in Z-order; only checked while covered, so the poll
+                # stays as cheap as before the rest of the time.
+                cover = self.taskbar_cover()
+                if cover:
+                    is_fs = True
+                    self._fs_hwnd = cover
             if is_fs == self._was_fullscreen:
                 return
             self._was_fullscreen = is_fs
@@ -361,6 +374,20 @@ class SystemEventHandler(QObject):
         if cfg is not None and hasattr(cfg, "get"):
             return cfg.get("preferred_monitor")
         return None
+
+    def taskbar_cover(self) -> int:
+        """The fullscreen window above the widget's taskbar in Z-order, or 0 (#716). The taskbar is the
+        one the widget's gate last judged (cover_taskbar_provider), else the preferred monitor's."""
+        taskbar_info = None
+        provider = self.cover_taskbar_provider
+        if callable(provider):
+            try:
+                taskbar_info = provider()
+            except Exception:
+                taskbar_info = None
+        if taskbar_info is None:
+            taskbar_info = get_taskbar_info(preferred_screen_name=self._preferred_monitor())
+        return taskbar_fullscreen_cover(taskbar_info)
 
     def _is_fullscreen_obstruction(self, hwnd: int) -> bool:
         """
