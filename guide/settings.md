@@ -41,6 +41,7 @@ A setting shown as **Managed by your organization** is locked by an IT policy (s
 | **Show on all taskbars** | A copy on every taskbar. Needs "Show my taskbar on all displays" in Windows. |
 | **Free move (no snapping)** | Place it anywhere, including off the taskbar. |
 | **Lock position** | Dragging won't move it; clicks still work. See [positioning](widget.md#positioning). |
+| **Dock at the left end of the taskbar** | 2.3, in testing. Top or bottom taskbars: sits beside the Widgets button instead of the clock. See [positioning](widget.md#positioning). |
 | **Float on a display without a taskbar** | Keeps it on a taskbar-less preferred monitor. |
 | **Keep visible in fullscreen** | Shows it over fullscreen apps. |
 | **Hide while app buttons cover the widget** | Horizontal taskbars only: steps aside for your app buttons, back when there's room. |

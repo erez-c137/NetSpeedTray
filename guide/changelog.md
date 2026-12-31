@@ -18,6 +18,9 @@ versions** to get it, or install it by hand from the releases page.
 - A [Connection history](connection-health.md#connection-history) sheet: when it dropped, where, and for
   how long.
 - A new [Bars](widget.md#graph-styles) graph style, and Trend + bars in place of Detailed.
+- [Dock at the left end of the taskbar](widget.md#positioning), beside the Widgets button, and a widget
+  that slides with an auto-hide taskbar.
+- The widget stays hidden over a fullscreen game or video on its monitor while you work on another one.
 - The mini graph [beside the numbers](widget.md#graph-position).
 - Dimmer units, four [label palettes](widget.md#hardware-label-palettes), and an
   [hourly view](data-usage.md#usage-history) in Usage history.

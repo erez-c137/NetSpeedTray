@@ -75,6 +75,91 @@ ALSO
 
 ---
 
+## [2.3.0-alpha.3] - December 31, 2026
+
+*A test build. Install it by hand from the release page, or let the app offer it if **Get beta
+versions** (Settings → General) is on. WinGet and the Store never offer prereleases.*
+
+The fullscreen fix 2.3.0 couldn't ship without, plus the two contributor features that were planned
+for 2.3.1: the widget can dock at the left end of the taskbar, and it slides with an auto-hide
+taskbar instead of lingering on the desktop. 2.3.1 is folded into 2.3.0.
+
+> **Upgrading:** one thing changes on purpose. Update offers, connection notices, the support prompt
+> and the "still running" panel now also wait while a fullscreen app stays on the widget's monitor,
+> even with your focus on another monitor. Before, they only waited while the fullscreen app had the
+> focus.
+
+### Added
+
+- **Dock at the left end of the taskbar** (Settings → Widget). The widget sits just right of the
+  Widgets button, or at the far left of the bar when Widgets is off. Drag it along the bar to move it;
+  Reset position brings it back. It still steps aside when app buttons reach it, hides for fullscreen
+  apps, and follows Explorer restarts and Widgets being turned on or off. The switch is grayed out, with
+  the reason, under Free move, on a taskbar at the left or right of the screen, and on a left-aligned
+  taskbar (Start already sits there, so the widget stays next to the clock). Thanks @kamal63442.
+  ([#604], [#554])
+- **The widget slides with an auto-hide taskbar.** It used to stay on the desktop for a second or two
+  after the bar slid away. It now follows the bar's slide out and back in, frame by frame, and lands on
+  its exact spot. It only rides back in if it was hidden because the bar slid away. A widget hidden for
+  a fullscreen app or for app buttons stays hidden. The "show on all taskbars" copies follow too.
+  Thanks @psych3r. ([#624])
+
+### Fixed
+
+- **The widget no longer shows over a fullscreen app on its monitor while you work on another
+  monitor.** With a game or video fullscreen on the primary and the focus on a second screen, Windows
+  stops treating the app as fullscreen, so the widget (and its copies on other taskbars) came back on
+  top of it. The app now also checks what sits above the taskbar in the window order. A visible window
+  filling the taskbar's monitor keeps the widget hidden until it closes or stops filling it. Mostly
+  see-through overlays, minimized or cloaked windows, and the shell itself don't count. Under Free move
+  the check uses the monitor the widget is on. ([#716], [#722])
+- **Launching under a fullscreen app keeps the widget hidden.** It appears when the app ends, not
+  after the 10-second start-up fallback. ([#723])
+- **The main widget never jumps to another monitor's taskbar** while the primary taskbar is being
+  rebuilt (an auto-hide toggle, an Explorer restart). It stays put until the primary is readable again.
+  ([#717])
+- **No launch flash.** The widget is placed before it's first shown, so a docked or crowded-taskbar
+  launch no longer flashes in the wrong spot. Start-up notices (the first-run tip, what's new) wait for
+  that first show. If something keeps the widget from showing for 10 seconds without a known reason, it
+  shows anyway. ([#723])
+- **The widget stays above the taskbar after Start or Esc on an auto-hide bar.** Windows can move that
+  bar into a raised layer the widget can't follow. The widget now waits there instead of dropping its
+  taskbar link, and it rebuilds its window if Windows keeps refusing the link (at most 3 times a
+  session). ([#723])
+- **No flip-flop at the edge of "step aside for app buttons".** The return now needs 6 px of real room,
+  held for a second, so borderline buttons no longer make the widget blink. The old dead zone from
+  rc.5 is not back. ([#723])
+- **Correct placement when the taskbar's scale and Qt's disagree.** The widget, the left-end dock and
+  the ride all use Qt's ratio on such a screen, from the first look. Lock position never records a spot
+  at a scale that is still changing. ([#723])
+- **`--shutdown`, a second launch and Setup's graceful close find the app** even when its window sits
+  in a raised layer above the desktop. ([#723])
+- **Window handles on PyQt6.** A few paths (the left-end dock, the "show on all taskbars" copies, the
+  flyout and the shutdown channel) asked Qt for `internalWinId()`, which PyQt6 doesn't have, and
+  silently fell back. They now use the real handle. This was also in 2.2.3 and alpha.2. ([#723])
+
+### Developer notes
+
+- `taskbar_fullscreen_cover()` (`utils/taskbar_utils.py`) walks `GW_HWNDPREV` up from the taskbar; the
+  `FullscreenLatch` takes it as a `zcover` callable, and the hook, the poll and the gate judge the same
+  taskbar (`_gate_taskbar()`). Layered windows count at alpha >= `FULLSCREEN_LAYERED_COVER_MIN_ALPHA`.
+- The start-up show goes through the gate only: `show_at_startup` and the Monitor's first-show timer
+  are gone, and `_startup_show_backstop` (`STARTUP_SHOW_BACKSTOP_MS`) logs a WARNING if it has to fire.
+- `utils/window_state.existing_hwnd()` is the one way to get an HWND; tests mock it with `spec`, since
+  bare MagicMocks hid the missing `internalWinId()` for months.
+- The top-level window walk (`shutdown_channel`, `build/setup.iss` TryGracefulClose) adds a
+  `FindWindowExW` pass, capped by `TOP_LEVEL_WINDOW_WALK_CAP`, and restarts once on error 1400.
+- Tests: 12,527 passed, 84 skipped - the full suite on the merged tree. Five multi-monitor VM passes
+  on the docking changes.
+
+[#554]: https://github.com/erez-c137/NetSpeedTray/pull/554
+[#604]: https://github.com/erez-c137/NetSpeedTray/pull/604
+[#624]: https://github.com/erez-c137/NetSpeedTray/pull/624
+[#716]: https://github.com/erez-c137/NetSpeedTray/issues/716
+[#717]: https://github.com/erez-c137/NetSpeedTray/pull/717
+[#722]: https://github.com/erez-c137/NetSpeedTray/pull/722
+[#723]: https://github.com/erez-c137/NetSpeedTray/pull/723
+
 ## [2.3.0-alpha.2] - December 23, 2026
 
 *A test build. Install it by hand from the release page, or let the app offer it if **Get beta

@@ -218,6 +218,8 @@ Other locales (English, German, Spanish) are currently maintained by the project
 > - `GPU_SOURCE_WINDOWS_NOTE` (new) - a small muted line in the hover card under a graphics card's row: "From Windows' counter - can read low while hardware-accelerated GPU scheduling is on." Shown only for an NVIDIA or AMD graphics card whose usage comes from Windows' own counter (the one Task Manager shows) while Windows' "Hardware-accelerated GPU scheduling" is on - that counter can then read far below the card's real load (#638). **Use the name your Windows shows for that setting** (Settings > System > Display > Graphics > Advanced graphics settings). Keep it to one or two short lines.
 > - **Hebrew:** masculine singular, like the rest of `he_IL`; the note starts with a Hebrew word so it keeps its right-to-left direction.
 
+> 🆕 **Pending native review for 2.3 (see [#680](https://github.com/erez-c137/NetSpeedTray/issues/680)):** every non-English value is machine-drafted (AI-assisted) unless #680 marks your language as reviewed - Hungarian (connection history) and Bengali (the 2.3 strings up to the graph position) are done. The batches: the connection state on the widget and its notifications, the connection history sheet, the Settings "discard changes?" prompt, the mini graph's position and styles, the label palettes, and the left-end dock (`PIN_LEFT_EDGE_*`, #604). #680 lists every key with where it shows and your current draft; reply there with `NN: your wording` or `xx_XX: looks good`.
+
 ## How translation works in NetSpeedTray
 
 - Each locale lives in a single JSON file under [`src/netspeedtray/constants/locales/`](src/netspeedtray/constants/locales/)
@@ -231,4 +233,4 @@ Every locale is kept in the **exact same key order as `en_US.json`** - so the sa
 
 - **Side-by-side:** open your `xx_XX.json` next to `en_US.json`; matching lines are matching keys.
 - **What changed since the last release:** `git diff v2.2.0 -- src/netspeedtray/constants/locales/en_US.json` shows every English string added or reworded (a reworded source means your existing translation is now stale - worth a re-check).
-- The maintainer also posts a digest of new/changed strings to the current translation thread ([#364](https://github.com/erez-c137/NetSpeedTray/issues/364)) when a batch lands, so you can reply there or open a PR - whichever is easier.
+- The maintainer also posts a digest of new/changed strings to the current translation thread ([#680](https://github.com/erez-c137/NetSpeedTray/issues/680); [#364](https://github.com/erez-c137/NetSpeedTray/issues/364) before December 2026) when a batch lands, so you can reply there or open a PR - whichever is easier.
