@@ -89,10 +89,10 @@ ALSO
 
 - `window_fills_monitor()` (`utils/taskbar_utils.py`) is the one fullscreen test, shared by the gate,
   the window-order check and the "show on all taskbars" copies: the window covers at least the whole
-  monitor and doesn't have both a caption and a sizing frame. One pixel short on any side is not
-  fullscreen, as in Windows itself.
-- Support bundles now list the windows that cover the taskbar's area: class, size, styles, and whether
-  each one counts as fullscreen. No window titles.
+  monitor and, when it's larger, doesn't have both a caption and a sizing frame and isn't a
+  see-through overlay. One pixel short on any side is not fullscreen, as in Windows itself.
+- Support bundles now list the windows that fill the taskbar's monitor or just miss it: class, size,
+  styles, and whether each one counts as fullscreen. No window titles.
 
 ## [2.3.0-alpha.3] - December 31, 2026
 

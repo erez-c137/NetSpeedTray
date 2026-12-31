@@ -56,6 +56,33 @@ def test_an_oversized_non_rude_window_does_not_cover():
         assert not tu.is_taskbar_obstructed(taskbar(), VIDEO)
 
 
+_LAYERED = win32con.WS_EX_LAYERED
+
+
+@pytest.mark.parametrize("ex, layered, covers", [
+    (_LAYERED, None, False),                                           # per-pixel alpha
+    (_LAYERED, (0, 60, win32con.LWA_ALPHA), False),                    # a dimming tint
+    (win32con.WS_EX_TRANSPARENT | win32con.WS_EX_NOACTIVATE, None, False),
+    (_LAYERED, (0, 255, win32con.LWA_ALPHA), True),
+    (0, None, True),                                                   # an app across both monitors
+])
+def test_a_desktop_wide_overlay_covers_only_when_opaque(ex, layered, covers):
+    """A region capture or annotation overlay spans every monitor; it must not hide the widget, nor stick
+    as the gate's known cover."""
+    with patch_desktop(base(rect=(0, 0, 3840, 1080), ex=ex, layered=layered)):
+        assert tu.is_taskbar_obstructed(taskbar(), VIDEO) is covers
+        assert tu.taskbar_fullscreen_cover(taskbar(), VIDEO) == (VIDEO if covers else 0)
+
+
+@pytest.mark.parametrize("rect, expected", [(r, True) for r in OVER] + [(r, False) for r in SHORT])
+def test_the_hook_and_the_fast_poll_agree(rect, expected):
+    from netspeedtray.core import system_events as se
+    with patch_desktop(base(rect=rect)):
+        with patch.multiple(se, win32gui=tu.win32gui, win32api=tu.win32api):
+            stand_in = SimpleNamespace(_gate_taskbar=taskbar, logger=MagicMock())
+            assert se.SystemEventHandler._is_fullscreen_obstruction(stand_in, VIDEO) is expected
+
+
 def test_an_oversized_window_does_not_cover_the_other_monitors_taskbar():
     desk = base(rect=(-8, -8, 1928, 1088))
     desk.z = [WORK, VIDEO, TASKBAR2, TASKBAR, DESKTOP]
@@ -117,7 +144,33 @@ def test_the_bundle_describes_what_covers_the_bar(above):
     assert len(lines) == 1   # not the work window, the desktop or the other taskbar
     assert lines[0].startswith("above" if above else "below")
     assert "FLUTTER_RUNNER_WIN32_WINDOW" in lines[0] and "(-1, -1, 1921, 1081)" in lines[0]
-    assert lines[0].endswith("fullscreen=True")
+    assert lines[0].endswith("fills_monitor=True counts=True")
+
+
+@pytest.mark.parametrize("rect, listed", [(r, True) for r in SHORT[:4]] + [((0, 0, 1920, 1032), False)])
+def test_the_bundle_lists_a_near_miss_but_not_a_maximized_app(rect, listed):
+    desk = base(rect=rect)
+    with patch_desktop(desk):
+        _walkable(desk)
+        lines = tu.describe_taskbar_covers(taskbar())
+    assert len(lines) == listed
+    assert all("fills_monitor=False counts=False" in line for line in lines)
+
+
+def test_a_window_closing_under_the_bundle_walk_does_not_hide_the_ones_below():
+    desk = base()
+    desk.z.insert(0, 0x999)
+    desk.w[0x999] = desk.w[WORK]
+    with patch_desktop(desk):
+        _walkable(desk)
+        rects = tu.win32gui.GetWindowRect.side_effect
+
+        def closing(h):
+            if h == 0x999:
+                raise Exception("closed")
+            return rects(h)
+        tu.win32gui.GetWindowRect.side_effect = closing
+        assert len(tu.describe_taskbar_covers(taskbar())) == 1
 
 
 def test_a_failing_cover_list_keeps_the_rest_of_the_geometry():

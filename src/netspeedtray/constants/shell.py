@@ -47,6 +47,9 @@ class ShellConstants:
     # can't be read and is usually see-through: desktop pets, crosshair and annotation tools, recorder
     # frames. Explorer drops the taskbar's topmost for those too, so Explorer's view is no guide here.
     FULLSCREEN_LAYERED_COVER_MIN_ALPHA: Final[int] = 128
+    # Support bundle (#726): a window within this many px of the monitor on every side is listed, so one
+    # that just misses fullscreen shows up too. Under a normal taskbar's height, so maximized apps don't.
+    FULLSCREEN_NEAR_MISS_PX: Final[int] = 32
 
 
     def __init__(self) -> None:

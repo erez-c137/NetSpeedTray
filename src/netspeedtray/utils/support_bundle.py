@@ -193,7 +193,7 @@ def _taskbar_geometry_lines(config: Dict[str, Any]) -> List[str]:
             covers = describe_taskbar_covers(tb)
         except Exception as e:  # noqa: BLE001 - keep the geometry above
             covers = [f"<unavailable: {type(e).__name__}>"]
-        out.append(f"  windows over the bar's area: {len(covers) or 'none'}")
+        out.append(f"  windows filling its monitor, or nearly: {len(covers) or 'none'}")
         out.extend(f"    {line}" for line in covers)
         return out
     except Exception as e:  # noqa: BLE001 - diagnostics must never break the bundle
