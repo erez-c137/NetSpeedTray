@@ -22,3 +22,5 @@ Notes:
   Summary page carries a warning. Apply the notes by hand right after:
   `gh release edit vX.Y.Z --notes-file <path>`. That still works at any time, with or without a file
   here, and overrides what CI published.
+- End every file with this line (SignPath asks for it on download pages):
+  `Code signing policy: https://github.com/erez-c137/NetSpeedTray#code-signing-policy`

@@ -51,9 +51,15 @@ The Setup, the portable `NetSpeedTray.exe` and the installed app are all signed 
 App Control blocks it, you probably grabbed an unsigned dev build - get the official one from the
 [releases page](https://github.com/erez-c137/NetSpeedTray/releases/latest).
 
-Free code signing for open source is provided by [SignPath.io](https://signpath.io/), with a certificate
-by the SignPath Foundation. Every release is signed with a verifiable chain showing it hasn't been
+### Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/). Every release is signed with a verifiable chain showing it hasn't been
 tampered with since it left the build server.
+
+- **Committer, reviewer and approver:** [@erez-c137](https://github.com/erez-c137). I review every outside
+  pull request before it's merged, and approve every signing request by hand.
+- **Privacy:** see the [privacy page](privacy.md).
 
 ## Updates
 
