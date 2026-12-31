@@ -2087,11 +2087,52 @@ def is_window_on_screen(hwnd: int) -> bool:
     return not dwm.is_cloaked(int(hwnd))
 
 
+def _is_non_rude(hwnd: int) -> bool:
+    """True when ``hwnd`` carries the shell's NonRudeHWND property (never treated as fullscreen)."""
+    try:
+        return bool(windll.user32.GetPropW(wintypes.HWND(int(hwnd)), constants.shell.shell.NON_RUDE_WINDOW_PROP))
+    except Exception:
+        return False
+
+
+def window_fills_monitor(hwnd: int, monitor_rect: Optional[Tuple[int, int, int, int]]) -> bool:
+    """
+    The fullscreen test: ``hwnd`` covers at least the whole ``monitor_rect``.
+
+    Exactly the monitor, or - #726 - larger than it, without a normal window frame. Windows keeps the
+    taskbar under a window that overshoots the monitor just as it does under an exact fit; an app can
+    end up a few px over after the display is resized or rescaled under it (a monitor power cycle).
+    Measured on Win11 26300: 1-20 px over on any side drops the taskbar out of the topmost band, 1 px
+    SHORT on any side does not, and neither does a window with both a caption and a sizing frame. That
+    frame is what tells an ordinary maximized window (it overshoots an auto-hide desktop by its
+    borders) from a fullscreen one. An exact fit counts whatever its frame, as it always has.
+    """
+    if not monitor_rect:
+        return False
+    rect, monitor = tuple(win32gui.GetWindowRect(hwnd)), tuple(monitor_rect)
+    if rect == monitor:
+        return True
+    try:
+        if not (rect[0] <= monitor[0] and rect[1] <= monitor[1]
+                and rect[2] >= monitor[2] and rect[3] >= monitor[3]):
+            return False
+        framed = win32con.WS_CAPTION | win32con.WS_THICKFRAME
+        if (win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE) & framed) == framed or _is_non_rude(hwnd):
+            return False
+        # A see-through overlay across the whole desktop (a region capture, screen annotation) is larger
+        # than the monitor too, and the taskbar shows through it.
+        if _is_passive_overlay(hwnd):
+            return False
+        return not win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE) & win32con.WS_EX_LAYERED or \
+            _is_opaque_enough_layered(hwnd, 0)
+    except Exception:
+        return False
+
+
 def _fills_its_monitor(hwnd: int) -> bool:
-    """True when ``hwnd``'s rect is exactly its monitor's rect (the fullscreen test)."""
-    monitor_rect = win32api.GetMonitorInfo(
-        win32api.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)).get('Monitor')
-    return bool(monitor_rect) and tuple(win32gui.GetWindowRect(hwnd)) == tuple(monitor_rect)
+    """True when ``hwnd`` is fullscreen on its own monitor (window_fills_monitor)."""
+    return window_fills_monitor(hwnd, win32api.GetMonitorInfo(
+        win32api.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)).get('Monitor'))
 
 
 def _is_passive_overlay(hwnd: int) -> bool:
@@ -2153,17 +2194,10 @@ def fullscreen_cover_window(hwnd: int) -> int:
 _SHELL_COVER_EXEMPT_CLASSES = ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd")
 
 
-def _is_non_rude(hwnd: int) -> bool:
-    """True when ``hwnd`` carries the shell's NonRudeHWND property (never treated as fullscreen)."""
-    try:
-        return bool(windll.user32.GetPropW(wintypes.HWND(int(hwnd)), constants.shell.shell.NON_RUDE_WINDOW_PROP))
-    except Exception:
-        return False
-
-
 def _covers_monitor_rect(hwnd: int, monitor_rect: Tuple[int, int, int, int]) -> bool:
-    """``hwnd``'s rect is exactly ``monitor_rect``, or it is a caption-less RDP client containing it (#132)."""
-    if tuple(win32gui.GetWindowRect(hwnd)) == tuple(monitor_rect):
+    """``hwnd`` is fullscreen on ``monitor_rect`` (window_fills_monitor), or it is a caption-less RDP
+    client containing it (#132)."""
+    if window_fills_monitor(hwnd, monitor_rect):
         return True
     class_name = win32gui.GetClassName(hwnd)
     return class_name in constants.shell.shell.RDP_CLIENT_WINDOW_CLASSES and \
@@ -2280,6 +2314,48 @@ def taskbar_fullscreen_cover(taskbar_info: Optional[TaskbarInfo], known_cover: i
         return 0
 
 
+def describe_taskbar_covers(taskbar_info: Optional[TaskbarInfo], limit: int = 8) -> List[str]:
+    """For the support bundle (#726): each drawn window, ours and the shell's aside, that fills the
+    taskbar's monitor or misses it by up to FULLSCREEN_NEAR_MISS_PX a side - class, rect, styles, above
+    or below the taskbar, whether it fills the monitor and whether the Z-order check would count it.
+    No window titles. What a "widget over a fullscreen app" report turns on. Top of the Z-order first."""
+    tb = int(getattr(taskbar_info, "hwnd", 0) or 0) if taskbar_info else 0
+    if not tb or not win32gui.IsWindow(tb):
+        return []
+    monitor_rect = _taskbar_monitor_rect(taskbar_info, tb)
+    if monitor_rect is None:
+        return []
+    near = constants.shell.shell.FULLSCREEN_NEAR_MISS_PX
+    m = monitor_rect
+    own_pid, above, out = os.getpid(), True, []
+    cur = win32gui.GetWindow(tb, win32con.GW_HWNDFIRST)
+    for _ in range(constants.shell.shell.FULLSCREEN_ZORDER_WALK_LIMIT):
+        if not cur or len(out) >= limit:
+            break
+        try:
+            if cur == tb:
+                above = False
+            elif is_window_on_screen(cur) and not win32gui.IsIconic(cur):
+                r, cls = tuple(win32gui.GetWindowRect(cur)), win32gui.GetClassName(cur)
+                if r[0] <= m[0] + near and r[1] <= m[1] + near and r[2] >= m[2] - near and r[3] >= m[3] - near \
+                        and cls not in _SHELL_COVER_EXEMPT_CLASSES \
+                        and win32process.GetWindowThreadProcessId(cur)[1] != own_pid:
+                    style = win32gui.GetWindowLong(cur, win32con.GWL_STYLE) & 0xFFFFFFFF
+                    ex = win32gui.GetWindowLong(cur, win32con.GWL_EXSTYLE) & 0xFFFFFFFF
+                    out.append(f"{'above' if above else 'below'} taskbar: class={cls} rect={r} "
+                               f"style=0x{style:08X} exstyle=0x{ex:08X} "
+                               f"fills_monitor={window_fills_monitor(cur, monitor_rect)} "
+                               f"counts={_is_cover_candidate(cur, monitor_rect, own_pid)}")
+        except win32gui.error:
+            pass   # closed while we looked at it
+        try:
+            cur = win32gui.GetWindow(cur, win32con.GW_HWNDNEXT)
+        except win32gui.error:
+            out.append("(list incomplete: a window closed meanwhile)")
+            break
+    return out
+
+
 def is_taskbar_obstructed(taskbar_info: Optional[TaskbarInfo], hwnd_to_check: int) -> bool:
     """
     Checks if the taskbar is obstructed by a specific window.
@@ -2326,17 +2402,17 @@ def is_taskbar_obstructed(taskbar_info: Optional[TaskbarInfo], hwnd_to_check: in
             if fg_monitor != tb_monitor:
                 return False
 
-            window_rect = win32gui.GetWindowRect(hwnd_to_check)
             monitor_info = win32api.GetMonitorInfo(fg_monitor)
             monitor_rect = monitor_info.get('Monitor')
             if not monitor_rect:
                 return False
+            fills_monitor = window_fills_monitor(hwnd_to_check, monitor_rect)
         except win32gui.error:
             return False
 
-        # ONLY obstruction: True fullscreen (window covers ENTIRE monitor)
+        # ONLY obstruction: True fullscreen (window covers ENTIRE monitor, or more - #726)
         # This catches fullscreen games, F11 browser mode, fullscreen videos, etc.
-        if window_rect == monitor_rect:
+        if fills_monitor:
             return True
 
         # A fullscreen window's own controls in front (a player's timeline bar, #659): judged by the

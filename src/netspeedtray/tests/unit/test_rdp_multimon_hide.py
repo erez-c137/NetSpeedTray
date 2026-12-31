@@ -66,7 +66,7 @@ def test_plain_fullscreen_still_obstructs():
 
 def test_fullscreen_check_does_not_short_circuit_a_spanning_rdp_window(q_app):
     """The event handler's cheap pre-check (window == its monitor) must let the RDP window through to
-    the taskbar check, and still short-circuit everything else."""
+    the taskbar check, and still short-circuit everything else (a normally framed window, #726)."""
     from netspeedtray.core import system_events as se
     with patch("netspeedtray.core.system_events.WinEventHook"):
         handler = se.SystemEventHandler()
@@ -76,6 +76,7 @@ def test_fullscreen_check_does_not_short_circuit_a_spanning_rdp_window(q_app):
                     patch("win32gui.IsWindowVisible", return_value=True), \
                     patch("win32gui.GetWindowRect", return_value=SPAN), \
                     patch("win32gui.GetClassName", return_value=cls), \
+                    patch("win32gui.GetWindowLong", return_value=0 if cls == RDP else 0x00CF0000), \
                     patch("win32api.MonitorFromWindow", return_value=2), \
                     patch("win32api.GetMonitorInfo", return_value={"Monitor": MON2}), \
                     patch.object(se, "get_taskbar_info", return_value=_taskbar()), \
