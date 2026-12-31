@@ -401,7 +401,7 @@ class SystemEventHandler(QObject):
         True if `hwnd` is a true-fullscreen window that obstructs our taskbar. Shared by
         the foreground hook and the fast poll.
 
-        Cheap by design: the window_rect == monitor_rect test short-circuits before any
+        Cheap by design: the fullscreen (fills its monitor) test short-circuits before any
         taskbar query, so the common (non-fullscreen) case costs only a couple of
         GetWindowRect/MonitorFromWindow calls.
         """

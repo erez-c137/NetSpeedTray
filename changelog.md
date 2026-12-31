@@ -75,6 +75,25 @@ ALSO
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **The widget stays hidden when a fullscreen app ends up slightly larger than the screen.** This can
+  happen after the display is resized or rescaled under a running app, such as when a monitor is
+  switched off and on. Windows still treats the app as fullscreen, but NetSpeedTray only accepted an
+  exact fit and came back on top of it. It now uses the same rule as Windows. Thanks @Proxima3a.
+  ([#726])
+
+### Developer notes
+
+- `window_fills_monitor()` (`utils/taskbar_utils.py`) is the one fullscreen test, shared by the gate,
+  the window-order check and the "show on all taskbars" copies: the window covers at least the whole
+  monitor and doesn't have both a caption and a sizing frame. One pixel short on any side is not
+  fullscreen, as in Windows itself.
+- Support bundles now list the windows that cover the taskbar's area: class, size, styles, and whether
+  each one counts as fullscreen. No window titles.
+
 ## [2.3.0-alpha.3] - December 31, 2026
 
 *A test build. Install it by hand from the release page, or let the app offer it if **Get beta
@@ -159,6 +178,7 @@ taskbar instead of lingering on the desktop. 2.3.1 is folded into 2.3.0.
 [#717]: https://github.com/erez-c137/NetSpeedTray/pull/717
 [#722]: https://github.com/erez-c137/NetSpeedTray/pull/722
 [#723]: https://github.com/erez-c137/NetSpeedTray/pull/723
+[#726]: https://github.com/erez-c137/NetSpeedTray/issues/726
 
 ## [2.3.0-alpha.2] - December 23, 2026
 

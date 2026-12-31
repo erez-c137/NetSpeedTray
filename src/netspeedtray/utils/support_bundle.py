@@ -165,12 +165,13 @@ def _collect_system_info(config: Dict[str, Any]) -> str:
 def _taskbar_geometry_lines(config: Dict[str, Any]) -> List[str]:
     """The docked taskbar's geometry as Windows and Qt report it - what placement bugs turn on (#322).
 
-    Rects and sizes only (no window titles or display names): the Shell_TrayWnd rect, its monitor and
+    Rects, sizes and window classes only (no window titles or display names): the Shell_TrayWnd rect, its monitor and
     work area (physical px), Qt's available-geometry inset, the detected edge and DPI, and the strip
     the widget is sized and centred in. Never raises - a failure becomes one line.
     """
     try:
-        from netspeedtray.utils.taskbar_utils import get_taskbar_info, horizontal_taskbar_strip
+        from netspeedtray.utils.taskbar_utils import (describe_taskbar_covers, get_taskbar_info,
+                                                      horizontal_taskbar_strip)
         tb = get_taskbar_info(config.get("preferred_monitor"))
         edge = tb.get_edge_position()
         out = [
@@ -188,6 +189,12 @@ def _taskbar_geometry_lines(config: Dict[str, Any]) -> List[str]:
         if edge in (constants.TaskbarEdge.TOP, constants.TaskbarEdge.BOTTOM):
             top, height = horizontal_taskbar_strip(tb, edge, tb.dpi_scale)
             out.append(f"  dock strip (logical): top {top}, height {height}")
+        try:   # #726: what covers the bar, for "widget over a fullscreen app" reports
+            covers = describe_taskbar_covers(tb)
+        except Exception as e:  # noqa: BLE001 - keep the geometry above
+            covers = [f"<unavailable: {type(e).__name__}>"]
+        out.append(f"  windows over the bar's area: {len(covers) or 'none'}")
+        out.extend(f"    {line}" for line in covers)
         return out
     except Exception as e:  # noqa: BLE001 - diagnostics must never break the bundle
         return [f"Taskbar geometry:     <unavailable: {type(e).__name__}>"]

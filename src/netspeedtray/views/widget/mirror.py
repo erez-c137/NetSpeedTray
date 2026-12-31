@@ -581,14 +581,14 @@ def _mirror_latch(mirror: Any) -> FullscreenLatch:
 
 
 def _fullscreen_monitor(hwnd: int) -> int:
-    """The HMONITOR a true-fullscreen ``hwnd`` covers (window rect == monitor rect), else 0. The
+    """The HMONITOR a true-fullscreen ``hwnd`` covers (window_fills_monitor), else 0. The
     cheap test SystemEventHandler._is_fullscreen_obstruction starts with; no taskbar query."""
     try:
         if not hwnd or not win32gui.IsWindow(hwnd):
             return 0
         monitor = win32api.MonitorFromWindow(hwnd, win32con.MONITOR_DEFAULTTONEAREST)
         info = win32api.GetMonitorInfo(monitor)
-        return int(monitor) if win32gui.GetWindowRect(hwnd) == info.get("Monitor") else 0
+        return int(monitor) if taskbar_utils.window_fills_monitor(hwnd, info.get("Monitor")) else 0
     except Exception:
         return 0
 
