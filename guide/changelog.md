@@ -26,3 +26,4 @@ versions** to get it, or install it by hand from the releases page.
   [hourly view](data-usage.md#usage-history) in Usage history.
 - [Lock position](widget.md#positioning) that keeps the widget where you put it.
 - A much faster Monitor on long histories, and High Contrast support throughout.
+- All 16 translations reviewed line by line.
