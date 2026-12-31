@@ -54,7 +54,7 @@ Turn it on in **Settings → Widget → Show mini graph**.
 ### Graph styles
 
 !!! tip "New in 2.3 - in testing"
-    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases/tag/v2.3.0-alpha.1) or with **Settings → General → Get beta versions**.
+    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases) or with **Settings → General → Get beta versions**.
 
 **Graph style** has three choices:
 
@@ -78,7 +78,7 @@ first minutes after start, say); plain Trend stretches as before.
 ### Graph position
 
 !!! tip "New in 2.3 - in testing"
-    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases/tag/v2.3.0-alpha.1) or with **Settings → General → Get beta versions**.
+    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases) or with **Settings → General → Get beta versions**.
 
 **Graph position**: **Behind the numbers** (the default), **Left** or **Right**. Beside the numbers, the
 widget grows by a narrow strip. Left and right are the physical sides in every language. On a side
@@ -135,7 +135,7 @@ Most of this is on **Settings → Appearance**, with a live preview at the botto
 ### Hardware label palettes
 
 !!! tip "New in 2.3 - in testing"
-    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases/tag/v2.3.0-alpha.1) or with **Settings → General → Get beta versions**.
+    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases) or with **Settings → General → Get beta versions**.
 
 The CPU and GPU labels come in four brand-color palettes (Settings → Hardware → **Indicator color**):
 
@@ -170,7 +170,15 @@ needs Location access; both are read locally and never sent (see the [FAQ](faq.m
 - **Hide while app buttons cover the widget** (horizontal taskbars only) - when your app buttons reach
   the widget it steps aside, and comes back when there's room. It never sits on the weather button unless
   you drag it there. Turn this off to keep it visible.
-- **Keep visible in fullscreen** - keeps it showing over fullscreen apps.
+- **Keep visible in fullscreen** - keeps it showing over fullscreen apps. Otherwise the widget hides while
+  a fullscreen game or video fills its monitor, even when you're working on another monitor (2.3, in testing).
+- **Dock at the left end of the taskbar** (2.3, in testing; top or bottom taskbars) - the widget sits just
+  right of the Widgets button, or at the far left when Widgets is off. Drag it along the bar to move it;
+  **Reset position** brings it back. It still steps aside for app buttons and hides for fullscreen apps.
+  The switch is grayed out, with the reason, under **Free move**, on a side taskbar, and when your taskbar
+  icons are left-aligned (Start already sits there, so the widget stays next to the clock).
+- **Auto-hide taskbars** (2.3, in testing) - the widget slides out and back in with the taskbar instead of
+  lingering on the desktop.
 
 ### Side and Small taskbars
 

@@ -57,7 +57,7 @@ That part is off until you turn it on, and you're told exactly what's sent first
 ### A mark on the widget when it drops
 
 !!! tip "New in 2.3 - in testing"
-    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases/tag/v2.3.0-alpha.1) or with **Settings → General → Get beta versions**.
+    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases) or with **Settings → General → Get beta versions**.
 
 When the connection drops, a small mark replaces the upload arrow and the speeds dim. A **solid dot** is
 what NetSpeedTray measured itself (disconnected, can't reach the router, or the router answers but the
@@ -69,7 +69,7 @@ and the card says what's wrong and since when. While everything's fine, nothing 
 ### A notification after a minute
 
 !!! tip "New in 2.3 - in testing"
-    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases/tag/v2.3.0-alpha.1) or with **Settings → General → Get beta versions**.
+    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases) or with **Settings → General → Get beta versions**.
 
 Once a drop has lasted 60 seconds you get **"Lost contact with your router"** or **"Can't reach the
 internet"** - the wording itself tells you which side it's on. When it comes back, **Back online** says
@@ -79,7 +79,7 @@ before a single "keeps dropping" notice. See [Notifications](connection-health.m
 ### Connection history: router vs internet, side by side
 
 !!! tip "New in 2.3 - in testing"
-    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases/tag/v2.3.0-alpha.1) or with **Settings → General → Get beta versions**.
+    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases) or with **Settings → General → Get beta versions**.
 
 This is the sheet that answers the question over days, not just the moment you happened to look. It has
 **lanes** for Router, Internet, Windows' check and Adapter, over 24 hours, 7 days or 30 days:
