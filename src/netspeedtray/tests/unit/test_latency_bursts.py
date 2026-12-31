@@ -346,7 +346,7 @@ def test_pill_sub_one_percent_loss_uses_the_locale_decimal_separator(q_app):
     w = _fake_widget()
     _feed(w, [_burst(0, 0)] * (LAT.LIVE_LOSS_WINDOW - 1) + [_burst(0, 1)])
     html = _pill(w, "de_DE")
-    assert "0,6% Verlust" in html and "0.6" not in html, html
+    assert "0,6 % Verlust" in html.replace("\xa0", " ") and "0.6" not in html, html
 
 
 def test_pill_on_fractional_loss_below_one_percent_is_good_and_says_so(q_app):

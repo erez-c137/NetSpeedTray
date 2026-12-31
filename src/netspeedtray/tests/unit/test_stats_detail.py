@@ -498,3 +498,19 @@ def test_time_above_throttle_counts_each_bucket_for_its_duration(q_app, days, st
                   _cfg(throttle_temp_c=90, update_rate=poll), I18nStrings("en_US"))
     text = "\n".join(sheet._copy_text_parts)
     assert f"for {sheet._dur(expected_secs)}" in text, text
+
+
+@pytest.mark.parametrize("lang, loss", [("en_US", "33.3% "), ("it_IT", "33,3% "), ("de_DE", "33,3\xa0% ")])
+def test_packet_loss_uses_the_languages_number_format(q_app, lang, loss):
+    """The loss line kept a dot ("33.3%") under speeds that already read "160,0 Mbps"."""
+    i18n = I18nStrings(lang)
+    subjects = [{"key": "latency_gw", "label": "Router", "unit": "ms", "kind": "latency_gw"}]
+    sheet = _open(_WS(), subjects, _window(), _cfg(), i18n)
+    assert loss + i18n.STATS_DETAIL_LOSS in "\n".join(sheet._copy_text_parts)
+
+
+@pytest.mark.parametrize("lang, text", [("en_US", "6.5 / 16.0 GB"), ("de_DE", "6,5 / 16,0 GB")])
+def test_overview_memory_uses_the_languages_decimal_mark(q_app, lang, text):
+    from netspeedtray.tests.unit.test_overview_tiles import _MW, _cfg as _ov_cfg
+    from netspeedtray.views.monitor.overview.tab import OverviewTab
+    assert OverviewTab(_MW(), _ov_cfg(), I18nStrings(lang))._mem_sub(6.5, 16.0) == text

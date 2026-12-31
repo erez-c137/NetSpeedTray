@@ -84,6 +84,18 @@ ALSO
   switched off and on. Windows still treats the app as fullscreen, but NetSpeedTray only accepted an
   exact fit and came back on top of it. It now uses the same rule as Windows. Thanks @Proxima3a.
   ([#726])
+- **The Monitor's packet loss and memory figures use your language's decimal mark.** "33.3%" could sit
+  next to "160,0 Mbps". ([#728])
+
+### Changed
+
+- **All 16 translations got a full review.** About 1,100 lines read more naturally, use the same word
+  for the same thing throughout, and match what Windows calls it. The new left-end dock settings no
+  longer show up in English, and a few wrong lines are fixed, such as "opacity" translated as
+  "transparency" and misspelled months. The review was AI-assisted, so if a line sounds off in your
+  language, tell me on [#680]. ([#728])
+- **Japanese and Simplified Chinese updated by native speakers.** Thanks @coolvitto and @RainThings.
+  ([#718], [#725])
 
 ### Developer notes
 
@@ -176,9 +188,12 @@ taskbar instead of lingering on the desktop. 2.3.1 is folded into 2.3.0.
 [#624]: https://github.com/erez-c137/NetSpeedTray/pull/624
 [#716]: https://github.com/erez-c137/NetSpeedTray/issues/716
 [#717]: https://github.com/erez-c137/NetSpeedTray/pull/717
+[#718]: https://github.com/erez-c137/NetSpeedTray/pull/718
 [#722]: https://github.com/erez-c137/NetSpeedTray/pull/722
 [#723]: https://github.com/erez-c137/NetSpeedTray/pull/723
+[#725]: https://github.com/erez-c137/NetSpeedTray/pull/725
 [#726]: https://github.com/erez-c137/NetSpeedTray/issues/726
+[#728]: https://github.com/erez-c137/NetSpeedTray/pull/728
 
 ## [2.3.0-alpha.2] - December 23, 2026
 
