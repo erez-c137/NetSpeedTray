@@ -75,7 +75,13 @@ ALSO
 
 ---
 
-## [Unreleased]
+## [2.3.0-beta.1] - December 31, 2026
+
+*A test build. Install it by hand from the release page, or let the app offer it if **Get beta
+versions** (Settings → General) is on. WinGet and the Store never offer prereleases.*
+
+The first beta of 2.3. The features are done, so only fixes go in from here to 2.3.0. This one is
+mostly a review of every translation, plus another fullscreen fix.
 
 ### Fixed
 
