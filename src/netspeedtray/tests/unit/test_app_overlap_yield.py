@@ -10,7 +10,7 @@ moves the widget (#200). Fixtures: the owner's bottom-centred probe (scratchpad
 ``d24/bottom_centered_probe.txt``, 1920x1080 @ 96 DPI, 11 apps, Start 674..719, last app ..1247).
 """
 import types
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 from PyQt6.QtCore import QPoint, QRect
@@ -122,8 +122,13 @@ class Rig:
     """An AppOverlapYield on a fake bottom bar; the clock and the widget's x are the test's."""
 
     def __init__(self, layout, widget_x, *, dpi=1.0, width=WIDGET_W, centered=None, drop_key=None,
-                 saved_drop=None, enabled=True, background_probes=False):
+                 saved_drop=None, enabled=True, background_probes=False, return_jitter=0.0, return_confirm_ms=0,
+                 decide_before_show=False, hiding=True):
         self.layout = layout
+        self.hiding = hiding
+        self.return_jitter = return_jitter
+        self.return_confirm_ms = return_confirm_ms
+        self.decide_before_show = decide_before_show
         self.widget_x = widget_x
         self.width = width
         self.dpi = dpi
@@ -156,7 +161,9 @@ class Rig:
         return OverlapContext(hwnd=self.hwnd, dpi=self.dpi, widget=(self.widget_x, self.widget_x + self.width),
                               centered=self.centered, drop_key=self.drop_key, saved_drop=self.saved_drop,
                               layout_key=self.layout_key, stepped=self.stepped, tray_spot=self.tray_spot,
-                              tray_spot_clear=self.tray_spot_clear)
+                              tray_spot_clear=self.tray_spot_clear, return_jitter=self.return_jitter,
+                              return_confirm_ms=self.return_confirm_ms, may_hide=self.hiding,
+                              decide_before_show=self.decide_before_show)
 
     def _persist(self, value):
         self.persisted.append(value)
@@ -636,14 +643,16 @@ def refresh(monkeypatch):
     state = {"obstructed": False}
     monkeypatch.setattr(widget_main, "get_taskbar_info",
                         lambda preferred_screen_name=None: types.SimpleNamespace(hwnd=HWND))
-    monkeypatch.setattr(widget_main, "is_taskbar_visible", lambda tb: True)
+    monkeypatch.setattr(widget_main, "is_taskbar_visible", lambda tb, **_: True)
     monkeypatch.setattr(widget_main, "is_taskbar_obstructed", lambda tb, hwnd: state["obstructed"])
     # A real (stand-in) foreground window: a NULL foreground is "no information" to the fullscreen
     # gate since #503, so it could not report the obstruction these tests set up.
     monkeypatch.setattr(widget_main.win32gui, "GetForegroundWindow", lambda: 0x77)
     monkeypatch.setattr(widget_main, "is_window_on_screen", lambda h: bool(h))
 
-    def run(yielded, keep_visible=False, obstructed=False, visible=True):
+    def run(yielded=False, keep_visible=False, obstructed=False, visible=True, holds_first_show=False,
+            live=None, vetoes=False):
+        """``live``: an AppOverlapYield whose real state the gate reads (sync / yielded / hold)."""
         state["obstructed"] = obstructed
         w = MagicMock()
         w.config = {"preferred_monitor": None, "free_move": False, "keep_visible_fullscreen": keep_visible}
@@ -655,6 +664,12 @@ def refresh(monkeypatch):
         w.setVisible.side_effect = lambda v: shown.update(v=v)
         w.position_manager.refresh_float_state.return_value = None     # not free-floating
         w.position_manager.is_yielding_to_apps.return_value = yielded
+        w.position_manager.app_yield_holds_first_show.return_value = holds_first_show
+        w.position_manager.app_yield_vetoes_show.return_value = vetoes
+        if live is not None:
+            w.position_manager.sync_app_overlap.side_effect = lambda _tb: live.sync()
+            w.position_manager.is_yielding_to_apps.side_effect = lambda: live.yielded
+            w.position_manager.app_yield_holds_first_show.side_effect = lambda: live.holds_first_show
         widget_main.NetworkSpeedWidget._execute_refresh(w)
         w.position_manager.sync_app_overlap.assert_called_once()
         return w
@@ -2211,3 +2226,361 @@ def test_a_launch_that_opens_the_panel_skips_the_stand_down_flyout(layout, q_app
         assert w.show_running_panel.called is panel
         assert bool([o for o in order if o[0] == "flyout"]) is flyout
         assert bool(w.config.get("second_launch_notice_shown", False)) is flyout
+
+
+# --- the pinned spot's return margin (VM pass 2.3.1, bug B) ----------------------------------------
+
+
+def _crowded_from(start_left, n_apps=12):
+    """A crowded centred bar whose Start edge is at ``start_left``; Widgets at the left end."""
+    els = [_b("ToggleButton", "WidgetsButton", 6, 158), _b("ToggleButton", "StartButton", start_left, start_left + 45)]
+    x = start_left + 45
+    for i in range(n_apps):
+        els.append(_b(APP, "Appid: app%d" % i, x, x + 44))
+        x += 44
+    return els
+
+
+PIN_X, PIN_W = 166, 125                          # the pinned widget: 166..291, right of Widgets (+8)
+
+
+def _flap(r, start_lefts):
+    """Feed one foreground-change probe per Start edge, 2 s apart, plus the confirming re-check when
+    one is scheduled; returns the yielded state after each."""
+    seen = []
+    for left in start_lefts:
+        r.now += 2.0
+        r.y.note_foreground_change()
+        if r.pending_probe():
+            r.probe(_crowded_from(left))
+        if r.y.yielded and r.pending_probe():   # a clear reading asks for its confirmation
+            r.probe(_crowded_from(left), advance=0.5)
+        seen.append(r.y.yielded)
+    return seen
+
+
+JITTER = constants.layout.PINNED_YIELD_RETURN_JITTER_PX
+CONFIRM_S = T.PINNED_YIELD_RETURN_CONFIRM_MS / 1000.0
+HALF_SLOT = constants.layout.APP_BUTTON_SLOT_PX // 2     # one app on a centred bar moves Start this far
+PINNED = dict(return_jitter=float(JITTER), return_confirm_ms=T.PINNED_YIELD_RETURN_CONFIRM_MS)
+
+
+def _readings(r, start_lefts, dt=0.5):
+    """One probe per Start edge, ``dt`` s apart (no automatic confirmation); the yielded state after
+    each - a re-check cadence the yield itself drives while hidden."""
+    seen = []
+    for left in start_lefts:
+        r.now += dt
+        r.y._schedule(0)
+        r.probe(_crowded_from(left))
+        seen.append(r.y.yielded)
+    return seen
+
+
+def _settle(r, left, within_s=CONFIRM_S + 1.0):
+    """A layout that stays put at ``left``: the probes the yield schedules, up to ``within_s``."""
+    r.now += 2.0
+    r.y.note_foreground_change()
+    waited = 0.0
+    while r.pending_probe():
+        step = max(r.y._probe_timer.remainingTime(), 0) / 1000.0
+        if waited + step > within_s:
+            break
+        waited += step
+        r.probe(_crowded_from(left), advance=step)
+        if not r.y.yielded:
+            break
+    return r.y.yielded
+
+
+@pytest.mark.parametrize("gap", range(GAP, 31))
+def test_one_app_opening_and_closing_always_brings_a_pinned_widget_back(rig, gap):
+    """VM pass #3 review of f25ca45e: a flat 22 px return margin on a centred bar, where one app moves
+    the Start edge half a slot (22 px), kept a pinned widget 8-29 px clear hidden after one app came
+    and went - the rc.5 #373 dead zone. For every gap from the usual minimum up: shown -> one app
+    opens (hidden - from 30 px on, the app leaves the gap and it stays up) -> it closes -> shown
+    again within the debounce."""
+    r = rig(PIN_X, width=PIN_W, centered=True, **PINNED)
+    right = PIN_X + PIN_W
+    r.start(_crowded_from(right + gap))
+    assert not r.y.yielded                         # shown, ``gap`` px clear
+    opened = _settle(r, right + gap - HALF_SLOT)
+    assert opened is (gap - HALF_SLOT < GAP)       # an app opened: hidden when it reaches
+    assert _settle(r, right + gap) is False        # it closed: back
+
+
+def test_a_borderline_start_edge_does_not_blink_a_pinned_widget(rig):
+    """VM pass 2.3.1 bug B, kept: a Start edge hovering a few px either side of the gap (3 px inside
+    it, then exactly at it, a transient a little further) - hidden once, it stays hidden."""
+    r = rig(PIN_X, width=PIN_W, centered=True, **PINNED)
+    right = PIN_X + PIN_W
+    r.start(_crowded_from(right + GAP - 3))
+    assert r.y.yielded and r.changes == 1
+    jitter = [right + GAP, right + GAP - 3, right + GAP + 2, right + GAP - 1, right + GAP + JITTER - 1,
+              right + GAP, right + GAP - 3]
+    assert _readings(r, jitter) == [True] * len(jitter)
+    assert r.changes == 1                          # never shown in between
+    assert _settle(r, right + GAP + JITTER) is False        # real room: shows
+
+
+def test_a_one_reading_transient_does_not_show_a_pinned_widget(rig):
+    """The time debounce: a reading with room, then the buttons back within the debounce (a console
+    window's button flashing in and out - VM pass #3) - no show; room that holds shows it."""
+    r = rig(PIN_X, width=PIN_W, centered=True, **PINNED)
+    right = PIN_X + PIN_W
+    r.start(_crowded_from(right - 20))
+    assert r.y.yielded
+    assert _readings(r, [right + 60, right - 20, right + 60, right - 20]) == [True] * 4
+    assert r.changes == 1
+    assert _readings(r, [right + 60, right + 60]) == [True, True]   # 0.5 s apart: not yet
+    assert _readings(r, [right + 60]) == [False]                    # >= the debounce: back
+    assert r.changes == 2
+
+
+def test_the_jitter_margin_never_delays_a_hide(rig):
+    """The margin only raises the bar for showing again: a shown pinned widget still hides on the
+    first reading within the usual gap, and stays up for one clear by just the gap."""
+    r = rig(PIN_X, width=PIN_W, centered=True, **PINNED)
+    right = PIN_X + PIN_W
+    r.start(_crowded_from(right + GAP))          # exactly the gap clear: fits
+    assert not r.y.yielded
+    assert _readings(r, [right + GAP - 1]) == [True]
+
+
+def test_the_tray_side_keeps_one_gap_and_the_short_confirmation(rig):
+    """rc.5 #373: no hysteresis on the tray side - the same borderline readings flip it."""
+    r = rig(PIN_X, width=PIN_W, centered=True)
+    r.start(_crowded_from(PIN_X + PIN_W + 2))
+    right = PIN_X + PIN_W
+    assert _flap(r, [right + GAP + 2, right + 2, right + GAP + 10]) == [False, True, False]
+
+
+
+# --- decide first, then show; place, then show (VM pass 2.3.1, bug A) ---------------------------------
+
+
+def test_a_pinned_bar_holds_a_hidden_widget_until_its_first_reading(rig):
+    """Every launch showed the pinned widget over the Widgets button and Start for ~0.5 s before the
+    yield's first reading hid it. Attached with decide_before_show, the yield holds the first show
+    until that reading is judged - then tells the caller at once (one on_change, not the next tick)."""
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    r.y.sync()
+    assert r.y.holds_first_show
+    r.probe(_crowded_from(PIN_X + PIN_W + 60))   # room: no yield
+    assert not r.y.yielded and not r.y.holds_first_show
+    assert r.changes == 1                         # the gate is re-run now, to show it
+
+
+def test_a_first_reading_that_reaches_yields_with_one_notification(rig):
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    r.y.sync()
+    r.probe(_crowded_from(PIN_X + PIN_W + 2))
+    assert r.y.yielded and not r.y.holds_first_show
+    assert r.changes == 1                         # the yield's own flip, not a second one
+
+
+def test_the_first_show_hold_is_bounded(rig):
+    """A probe that never lands must not keep the app's only surface hidden."""
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    r.y.sync()
+    assert r.y.holds_first_show
+    r.y._probe_timer.stop()                       # no probe on its way
+    r.now += constants.timeouts.APP_YIELD_FIRST_JUDGEMENT_MAX_MS / 1000.0
+    assert not r.y.holds_first_show
+
+
+def test_a_probe_in_flight_at_the_bound_keeps_the_hold_until_the_hard_bound(rig):
+    """VM pass 3 (samp-A3): on a slow start the first reading of a secondary bar took > 3 s and the
+    mirror flashed up over Start until it came. A probe still on its way keeps the wait - bounded."""
+    t = constants.timeouts
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    r.y.sync()
+    attached = r.now
+    r.y._probe_timer.stop()
+    r.y._fire_probe()                             # in flight, nothing landed yet
+    r.now = attached + t.APP_YIELD_FIRST_JUDGEMENT_MAX_MS / 1000.0 + 0.5
+    assert r.y.holds_first_show
+    r.now = attached + t.APP_YIELD_FIRST_JUDGEMENT_PROBE_MAX_MS / 1000.0
+    assert not r.y.holds_first_show
+
+
+def test_an_unknown_first_reading_keeps_the_hold_and_asks_again(rig):
+    """VM pass 3 bug A: a reading that knows nothing (no group, a probe that did not land) ended the
+    hold, and the gate showed the pinned widget over Start until the next probe hid it."""
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    r.y.sync()
+    r.probe(fail=True)                            # UIA answered nothing
+    assert r.y.holds_first_show and not r.y.yielded
+    assert r.changes == 0                         # the gate was not told to show it
+    assert r.pending_probe()                      # asked again
+    r.probe(_crowded_from(PIN_X + PIN_W + 2), advance=0.5)
+    assert r.y.yielded and not r.y.holds_first_show and r.changes == 1
+
+
+OTHER_BAR = 9292      # another taskbar (a mirror's), asking for the probe slot
+
+
+def test_launch_a_pinned_widget_never_shows_when_another_bar_takes_the_slot_mid_probe(rig, layout, refresh):
+    """VM pass 3 bug A, the launch path: the first refresh attaches the yield and holds the hidden
+    pinned widget; its first probe is mid-UIA when a mirror's first placement asks the slot for its
+    own bar. The main bar then read "not pending, nothing landed" - the hold ended on that unknown
+    reading and the gate showed the widget over Start (~0.5 s, every launch) until the next probe
+    hid it. Now that probe still counts as pending, its result lands as this bar's, and the widget
+    goes from hidden to yielded without ever showing."""
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    crowded = _crowded_from(PIN_X + PIN_W + 2)    # Start right beside the pinned spot
+    gates = []
+
+    def query(hwnd):
+        if hwnd == HWND and not gates:
+            taskbar_utils.request_taskbar_layout_probe(OTHER_BAR)   # the mirror, meanwhile
+            r.y._poll_probe()                                         # the GUI thread polls...
+            gates.append(refresh(visible=False, live=r.y))            # ...and its gate runs
+        return uia_widgets._layout_from_elements_ext(crowded, False)
+
+    first = refresh(visible=False, live=r.y)      # _delayed_initial_show's refresh: attach + hold
+    first.setVisible.assert_not_called()
+    with patch.object(taskbar_utils, "_query_taskbar_layout_blocking", side_effect=query):
+        r.probe(crowded)
+    assert gates and gates[0].setVisible.call_count == 0     # never shown mid-probe
+    assert r.changes == 1 and r.y.yielded                    # the landed reading: hide (yield)
+    refresh(visible=False, live=r.y).setVisible.assert_not_called()
+
+
+def test_a_started_slot_probe_superseded_by_another_bar_still_reads_pending_and_lands(layout):
+    """The slot bookkeeping under the launch race: a probe already mid-UIA when another bar takes
+    the slot stores its result as its own bar's - so that bar's caller must keep reading "pending"
+    until it does (it used to read "not pending" at once, with nothing landed)."""
+    before = taskbar_utils.taskbar_layout_landed_count(HWND)
+    seen = []
+
+    def query(hwnd):
+        if hwnd == HWND and not seen:
+            taskbar_utils.request_taskbar_layout_probe(OTHER_BAR)
+            seen.append(taskbar_utils.taskbar_layout_snapshot(HWND)[2])
+        return uia_widgets._layout_from_elements_ext(CENTERED, False)
+
+    taskbar_utils.request_taskbar_layout_probe(HWND, keep_last=True)
+    with patch.object(taskbar_utils, "_query_taskbar_layout_blocking", side_effect=query):
+        layout.land(CENTERED)
+    assert seen == [True]                                         # still pending mid-probe
+    assert not taskbar_utils.taskbar_layout_snapshot(HWND)[2]     # landed: no longer pending
+    assert taskbar_utils.taskbar_layout_landed_count(HWND) > before
+    assert taskbar_utils.taskbar_layout_group(HWND) == (674, 1032, 1247, 1080)
+
+
+def test_a_copy_asking_while_its_bars_slot_probe_is_mid_uia_gets_a_reading_behind_it(rig, bg):
+    """A mirror's first placement probes its bar through the slot; its yield fires while that probe
+    is mid-UIA. That landing began before the yield asked, so it never counted, and nothing else was
+    queued: the copy read "in flight" until the 5 s timeout (past its first-show hold), then unknown.
+    A fresh probe is queued behind the running one, and lands as the copy's reading."""
+    r = rig(PIN_X, width=PIN_W, centered=True, background_probes=True, decide_before_show=True)
+    crowded = _crowded_from(PIN_X + PIN_W + 2)
+    fired = []
+
+    def query(hwnd):
+        if hwnd == HWND and not fired:
+            r.y.sync()                            # the copy's first refresh attaches...
+            r.y._probe_timer.stop()
+            r.y._fire_probe()                     # ...and its yield asks, mid-UIA
+            fired.append(True)
+        return uia_widgets._layout_from_elements_ext(crowded, False)
+
+    taskbar_utils.request_taskbar_layout_probe(HWND)   # the mirror's first-sight slot probe
+    with patch.object(taskbar_utils, "_query_taskbar_layout_blocking", side_effect=query):
+        bg.land(crowded)
+    r.y._poll_probe()
+    assert fired and not r.y._inflight
+    assert r.y.yielded and r.changes == 1
+
+
+def test_the_tray_side_never_holds_the_first_show(rig):
+    r = rig(OWNER_WIDGET_X)
+    r.y.sync()
+    assert not r.y.holds_first_show
+
+
+def test_the_gate_keeps_a_hidden_widget_hidden_while_the_first_reading_is_pending(refresh):
+    w = refresh(yielded=False, visible=False, holds_first_show=True)
+    w.setVisible.assert_not_called()
+
+
+def test_the_hold_never_hides_a_widget_that_is_showing(refresh):
+    w = refresh(yielded=False, visible=True, holds_first_show=True)
+    w.setVisible.assert_not_called()
+    w.position_manager.update_position.assert_called_once()
+
+
+def test_a_hidden_widget_is_placed_before_it_is_shown(refresh):
+    """A yield-hidden window is never re-placed: during #695's start-up grace the pin converted with
+    the bar's 1.5 (x=62, ON the compact Widgets button) and the window stayed there all session. The
+    gate re-places it BEFORE the show (Qt applies the geometry as it shows it), so it never appears
+    at the stale spot."""
+    w = refresh(yielded=False, visible=False)
+    names = [c[0] for c in w.mock_calls]
+    shown_at = w.mock_calls.index(call.setVisible(True))
+    assert "position_manager.update_position" in names[:shown_at]
+
+
+# --- judge the spot it will show at (VM pass 2.3.1 #3, bug C) ------------------------------------------
+
+
+def test_a_return_is_re_judged_at_the_spot_the_widget_was_placed_for_its_show(rig):
+    """The return was judged at the spot the context computed (room); placed, the widget sits
+    elsewhere - on Start. Judged there before the show, it is yielded again, and nothing shows."""
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    r.start(_crowded_from(PIN_X + PIN_W + 60))   # room at the judged spot
+    assert not r.y.yielded
+    placed = (PIN_X + 156, PIN_X + 156 + PIN_W)   # where the placement actually put it
+    assert r.y.vetoes_show(placed) is True
+    assert r.y.yielded and r.pending_probe()      # aside, and measuring again
+    assert r.y.vetoes_show(placed) is False       # already aside: nothing more to decide
+
+
+def test_the_spot_check_lets_a_clear_spot_show_and_never_touches_the_tray_side(rig):
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    r.start(_crowded_from(PIN_X + PIN_W + 60))
+    assert r.y.vetoes_show((PIN_X, PIN_X + PIN_W)) is False and not r.y.yielded
+    tray = rig(OWNER_WIDGET_X)
+    tray.start(CENTERED)
+    assert tray.y.vetoes_show((1100.0, 1250.0)) is False       # over the apps, but not the pin's call
+    unknown = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=True)
+    unknown.y.sync()
+    assert unknown.y.vetoes_show((PIN_X, PIN_X + PIN_W)) is False   # no reading yet: nothing known
+
+
+def test_a_pin_attached_with_hiding_off_judges_its_shows_once_hiding_turns_on(rig):
+    """decide_before_show follows may_hide for the pin, and the yield stays attached across the
+    flip: turning hiding on must bring the first-show judgement and the placed-spot check with it."""
+    r = rig(PIN_X, width=PIN_W, centered=True, decide_before_show=False, hiding=False)
+    r.start(_crowded_from(PIN_X + PIN_W - 22))
+    assert not r.y.holds_first_show
+    assert r.y.vetoes_show((PIN_X, PIN_X + PIN_W)) is False      # hiding off: never
+    r.hiding = r.decide_before_show = True
+    r.y.sync()
+    r.probe(_crowded_from(PIN_X + PIN_W - 22))
+    r.y._state.yielded = False                                    # as just after a return
+    assert r.y.vetoes_show((PIN_X, PIN_X + PIN_W)) is True
+
+
+def test_the_gate_keeps_a_widget_hidden_when_its_placed_spot_is_vetoed(refresh):
+    w = refresh(yielded=False, visible=False, vetoes=True)
+    w.setVisible.assert_not_called()
+    names = [c[0] for c in w.mock_calls]
+    assert names.index("position_manager.update_position") < names.index("position_manager.app_yield_vetoes_show")
+
+
+def test_a_widget_placed_for_its_show_is_not_placed_again_in_the_same_tick(refresh):
+    """Place-then-show already put it where the visible path would: one placement per tick."""
+    w = refresh(yielded=False, visible=False, vetoes=False)
+    w.setVisible.assert_called_once_with(True)
+    w.position_manager.update_position.assert_called_once()
+
+
+def test_a_visible_widget_is_still_placed_on_every_tick(refresh):
+    refresh(yielded=False, visible=True).position_manager.update_position.assert_called_once()
+
+
+def test_the_gate_shows_a_widget_whose_placed_spot_is_clear(refresh):
+    w = refresh(yielded=False, visible=False, vetoes=False)
+    w.setVisible.assert_called_once_with(True)

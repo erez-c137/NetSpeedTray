@@ -53,6 +53,7 @@ from PyQt6.QtGui import QColor, QContextMenuEvent, QMouseEvent, QPainter, QPaint
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from netspeedtray import constants
+from netspeedtray.utils.window_state import existing_hwnd
 from netspeedtray.core.fullscreen_gate import FullscreenLatch
 from netspeedtray.core.position_manager import (PositionManager, WindowState, _GWLP_HWNDPARENT,
                                                 _GetWindowLongPtr, _SetWindowLongPtr)
@@ -77,7 +78,9 @@ class _MirrorConfig(collections.abc.MutableMapping):
 
     Pinned: ``preferred_monitor`` = this mirror's screen (so every ``get_taskbar_info(preferred)``
     inside the position and layout managers finds ITS taskbar), docked (no free move, no #188 float,
-    no saved spot) and the default tray offsets (the main widget's drag offset is the main widget's).
+    no saved spot) and the default tray offsets (the main widget's drag offset is the main widget's)
+    plus the left-anchor pin's drag offset - mirrors inherit the pin, but a copy is never dragged,
+    so it stays at its own anchor (2.2.2 review).
     Only the pinned keys can be written (PositionManager.reset_to_default writes them); any other
     write is dropped with a warning, so a stray write can neither reach the main config / the disk
     nor hide a main-config value from the mirror for good.
@@ -94,6 +97,7 @@ class _MirrorConfig(collections.abc.MutableMapping):
             "position_y": None,
             "tray_offset_x": defaults.DEFAULT_TRAY_OFFSET_X,
             "tray_offset_y": defaults.DEFAULT_TRAY_OFFSET_Y,
+            "left_anchor_drag_dx": defaults.DEFAULT_LEFT_ANCHOR_DRAG_DX,
         }
 
     def _main(self) -> Any:
@@ -238,11 +242,8 @@ class MirrorWidget(QWidget):
         return (ident, self.cpu_sensor_source is False, self.gpu_sensor_source is False)
 
     def _hwnd(self) -> int:
-        """Our native window, or 0 when none exists yet. Never creates one (internalWinId)."""
-        try:
-            return int(self.internalWinId() or 0)
-        except Exception:
-            return 0
+        """Our native window, or 0 when none exists yet. Never creates one (existing_hwnd)."""
+        return existing_hwnd(self)
 
     def native_alive(self) -> bool:
         """False once the native window we had is gone - Windows destroys the windows a taskbar OWNS
@@ -319,19 +320,60 @@ class MirrorWidget(QWidget):
             # does; ANDed with the fullscreen hide like there. ``is True``: a stand-in is never yielded.
             self.position_manager.sync_app_overlap(tb)
             yielded = self.position_manager.is_yielding_to_apps() is True
+            # Decide first, then show (VM pass 2.3.1 bug A, as main's gate): a hidden pinned mirror
+            # waits for the yield's first reading of its bar (bounded).
+            held = (not self.isVisible()
+                    and self.position_manager.app_yield_holds_first_show() is True)
             visible = (bool(tb.hwnd) and is_taskbar_visible(tb) and (keep_visible or not self._obstructed)
-                       and not yielded)
+                       and not yielded and not held)
+            placed = False
+            if visible and not self.isVisible():
+                # Place, then show: a hidden window is never re-placed, so it would appear at the spot
+                # it was hidden at (Qt applies a hidden window's new geometry as it shows it).
+                if not self._resize_if_needed(tb):
+                    self.position_manager.update_position(fresh_taskbar_info=tb, _float_refreshed=True)
+                placed = True
+                # ...and judge THAT spot before the show (VM pass 2.3.1 #3, bug C: a return judged at
+                # 2009 showed this mirror at 2165, over Start, for 1.6 s). Pinned spot only.
+                if self.position_manager.app_yield_vetoes_show() is True:
+                    visible = False
             if self.isVisible() != visible:
-                self.setVisible(visible)
+                self._set_visible_without_owner_wait(visible)
             if not visible:
                 self.position_manager.note_on_top_unverified()
                 return
-            if not self._resize_if_needed(tb):
+            if not placed and not self._resize_if_needed(tb):
                 self.position_manager.update_position(fresh_taskbar_info=tb, _float_refreshed=True)
             self.position_manager.ensure_topmost()
             self.recover_if_buried()
         except Exception as e:
             self.logger.error("[%s] refresh failed: %s", self._tag, e, exc_info=True)
+
+    def _set_visible_without_owner_wait(self, visible: bool) -> None:
+        """Show or hide without waiting on Explorer's UI thread. Qt's show / hide of a taskbar-OWNED
+        window waits on the owner's thread, so a busy Explorer (a UIA client walking the bars, an
+        animation) froze the GUI thread for 16.5 s in this call (VM pass 2.3.1, mirror.py setVisible,
+        from a yield flip). The main widget's ride-in drops its owner for the same reason (#624).
+        The owner is dropped first. After a show, the ensure_topmost() that follows in refresh()
+        re-docks (owner + one HWND_TOPMOST seat). After a hide, the owner field goes back right away,
+        so a hidden mirror stays owned as before.
+
+        The owner stays while the bar or the mirror is in a raised Z-band (Start / Task View, or a
+        bar left in band 6): Windows refuses to put an owner back across bands, and an unowned band-6
+        window drops out of EnumWindows (VM pass 4, bug 2 - PositionManager._owner_in_raised_band)."""
+        try:
+            hwnd = int(self._hwnd())
+            owner = int(_GetWindowLongPtr(hwnd, _GWLP_HWNDPARENT) or 0) if hwnd else 0
+            raised = bool(owner) and PositionManager._owner_in_raised_band(hwnd, owner)
+        except Exception:
+            raised = False
+        if not raised:
+            self.detach_owner()
+        try:
+            self.setVisible(visible)
+        finally:
+            if not visible:
+                self.position_manager.restore_owner_while_hidden()
 
     def retire(self) -> None:
         """Being destroyed: a refresh queued by a yield flip must not re-show it from a stale bar."""
@@ -347,7 +389,9 @@ class MirrorWidget(QWidget):
             fg = int(win32gui.GetForegroundWindow() or 0)
         except Exception:
             fg = 0
-        self.refresh(self._tb, fg)
+        # The cached taskbar is up to a tick old: its Widgets box from the layout the yield's probe just
+        # landed, so the mirror is placed where that reading judged it (VM pass 2.3.1 #3, bug C).
+        self.refresh(taskbar_utils.with_current_widgets_box(self._tb), fg)
 
     def note_foreground_change(self) -> None:
         """A new foreground window may have added an app button to THIS bar: the yield measures it."""
@@ -424,6 +468,12 @@ class MirrorWidget(QWidget):
             self._sync_renderer()
             if not self.renderer or not self.current_metrics:
                 return
+            pm = self.position_manager
+            slack_on_right = bool(
+                main.config.get("pin_left_edge", False)
+                and pm is not None
+                and pm.is_left_anchored() is True
+            )
             render_widget(
                 painter, self.rect(), self.renderer, self.layout_manager.paint_config(self.renderer.config),
                 main._build_metrics(),
@@ -432,6 +482,7 @@ class MirrorWidget(QWidget):
                 network_width=getattr(self.layout_manager, "_network_width", None),
                 font=self.current_font,
                 paused=main.is_paused,
+                slack_on_right=slack_on_right,
             )
         except Exception as e:
             self.logger.error("[%s] paint failed: %s", self._tag, e, exc_info=True)

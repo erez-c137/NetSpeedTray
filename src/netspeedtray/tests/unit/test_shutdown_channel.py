@@ -343,15 +343,15 @@ def test_cleanup_early_failure_still_flushes_db_and_saves_config():
 
 def test_widget_rearms_on_winid_change_without_creating_a_window(monkeypatch):
     """WinIdChange (create / recreate, e.g. #327's re-dock) re-arms on the new HWND via
-    internalWinId(), which never creates a window - so a teardown (id 0) is skipped."""
+    existing_hwnd() (effectiveWinId), which never creates a window - so a teardown (id 0) is skipped."""
     from netspeedtray.views.widget.main import NetworkSpeedWidget
     armed = []
     monkeypatch.setattr("netspeedtray.views.widget.main.shutdown_channel.arm_window",
                         lambda hwnd: armed.append(hwnd) or True)
     fake = types.SimpleNamespace(logger=MagicMock(), winId=MagicMock(side_effect=AssertionError("creates")),
-                                 internalWinId=MagicMock(return_value=0x303), _shutdown_armed_hwnd=0)
+                                 effectiveWinId=MagicMock(return_value=0x303), _shutdown_armed_hwnd=0)
     NetworkSpeedWidget._arm_shutdown_channel(fake, create=False)
-    fake.internalWinId.return_value = 0           # being destroyed
+    fake.effectiveWinId.return_value = None        # being destroyed
     NetworkSpeedWidget._arm_shutdown_channel(fake, create=False)
     assert armed == [0x303]
 

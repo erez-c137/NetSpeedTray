@@ -54,10 +54,11 @@ def test_owner_fallback_resolves_the_preferred_monitors_taskbar():
                                      taskbar_info=None))
     win32 = MagicMock()
     win32.IsWindow.return_value = True
+    field = {"v": 0}   # the owner field, read back by the dock
     with patch.object(pm_mod, "get_taskbar_info", fake_get_taskbar_info), \
             patch.object(pm_mod, "win32gui", win32), \
-            patch.object(pm_mod, "_GetWindowLongPtr", return_value=0), \
-            patch.object(pm_mod, "_SetWindowLongPtr") as set_owner:
+            patch.object(pm_mod, "_GetWindowLongPtr", side_effect=lambda h, i: field["v"]), \
+            patch.object(pm_mod, "_SetWindowLongPtr", side_effect=lambda h, i, v: field.update(v=v)) as set_owner:
         assert pm._ensure_taskbar_owner(0x1000) is True
     assert seen == [PREFERRED]
     set_owner.assert_called_once_with(0x1000, pm_mod._GWLP_HWNDPARENT, 0x2222)

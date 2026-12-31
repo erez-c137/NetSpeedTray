@@ -68,12 +68,15 @@ class SettingsDialog(QDialog):
     PAGE_NETWORK: int = 4   # Network (was "Network interfaces") - hosts the "Data usage" / data-cap section
 
     # Reset all (Advanced). Settings no page shows - legacy / hand-edited / Monitor-flyout display
-    # options - that Reset all still returns to factory, as 2.1.7 did:
+    # options - that Reset all still returns to factory, as 2.1.7 did. Includes the left-anchor
+    # pin's drag offset and its drop baseline: no page shows them, and "Reset all settings"
+    # clearing the widget's dragged spot means clearing both (Reset position clears them too).
     RESET_ALL_HIDDEN = (
         "text_alignment", "force_decimals", "dynamic_update_enabled", "dark_mode", "show_legend",
         "legend_position", "excluded_interfaces", "widget_cycle_interval", "secondary_clock_reserve_px",
         "monitor_graph_legend", "monitor_graph_smoothing", "monitor_graph_fixed_axis",
         "monitor_hw_graph_mode", "monitor_cpu_graph_color", "monitor_gpu_graph_color",
+        "left_anchor_drag_dx", "left_anchor_drop_offset",
     )
     # ...and the app's STATE, which Reset all keeps: where windows and the widget sit, onboarding /
     # nudge / notice flags, the Monitor's remembered tab and period, pause, update bookkeeping, the
@@ -433,7 +436,8 @@ class SettingsDialog(QDialog):
         if name == "general":
             return GeneralPage(self.i18n, s)
         if name == "widget":
-            return WidgetPage(self.i18n, s, self._open_color_dialog)
+            return WidgetPage(self.i18n, s, self._open_color_dialog,
+                              placement_scale_provider=self._placement_scale)
         if name == "appearance":
             return AppearancePage(self.i18n, s, self._open_font_dialog, self._open_color_dialog)
         if name == "hardware":
@@ -453,6 +457,19 @@ class SettingsDialog(QDialog):
                 notify_callback=self._notify_backup_result,
             )
         raise KeyError(name)
+
+    def _placement_scale(self, info) -> Optional[float]:
+        """The scale the main widget's placement converts ``info``'s physical rects with
+        (PositionManager.placement_scale, #695), or None when it can't be read - the Widget page's
+        pin check then falls back to the taskbar's own scale."""
+        try:
+            pm = getattr(self.parent_widget, "position_manager", None)
+            scale = pm.placement_scale(info) if pm is not None else None
+        except Exception:
+            return None
+        if isinstance(scale, (int, float)) and not isinstance(scale, bool) and scale > 0:
+            return float(scale)
+        return None
 
     def _ensure_page(self, name: str) -> QWidget:
         """The page ``name``, built (and loaded and wired) on first use."""

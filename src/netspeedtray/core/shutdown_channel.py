@@ -5,8 +5,8 @@ Receiver: the widget marks its native window with a property (``SHUTDOWN_WINDOW_
 registered ``SHUTDOWN_MESSAGE_NAME`` message through UIPI, and on receipt runs the same clean quit as
 tray Exit (stop threads, flush the DB, save config) - see ``NetworkSpeedWidget.nativeEvent``.
 
-Senders: setup.iss's [Code] speaks the protocol itself (RegisterWindowMessageW, EnumWindows +
-GetPropW, PostMessageW, wait for the process) before falling back to ``taskkill /F`` - it deliberately
+Senders: setup.iss's [Code] speaks the protocol itself (RegisterWindowMessageW, EnumWindows plus a
+FindWindowExW walk + GetPropW, PostMessageW, wait for the process) before falling back to ``taskkill /F`` - it deliberately
 does NOT run the installed exe: Setup is elevated and a custom install folder may be user-writable,
 so executing ``{app}\\NetSpeedTray.exe`` there would hand admin to whoever replaced it. Keep its
 ``ShutdownMessageName`` / ``ShutdownWindowProp`` defines in step with the constants (a test pins them).
@@ -73,9 +73,12 @@ _user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(winty
 _user32.GetWindowThreadProcessId.restype = wintypes.DWORD
 _user32.IsWindow.argtypes = [wintypes.HWND]
 _user32.IsWindow.restype = wintypes.BOOL
+_ERROR_INVALID_WINDOW_HANDLE = 1400
 _ENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 _user32.EnumWindows.argtypes = [_ENUMPROC, wintypes.LPARAM]
 _user32.EnumWindows.restype = wintypes.BOOL
+_user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+_user32.FindWindowExW.restype = wintypes.HWND
 try:
     _ChangeWindowMessageFilterEx = _user32.ChangeWindowMessageFilterEx
     _ChangeWindowMessageFilterEx.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.DWORD, ctypes.c_void_p]
@@ -132,13 +135,51 @@ def _allow_through_uipi(hwnd: int, message: int) -> bool:
 
 
 def _enum_top_level_windows() -> List[int]:
+    """Every top-level window of this desktop, including those in a raised Z-band.
+
+    EnumWindows does not list windows above the desktop band (Start, the immersive shell - probed
+    2026-12-30: 43 of 240 top-level windows, bands 3-15, were missing from it). The widget lands in
+    band 6 with its taskbar while Start is open, and a widget left there unowned vanished from
+    EnumWindows: --shutdown, the second launch and Setup's graceful close found nothing (VM pass 4,
+    bug 2). A FindWindowExW(NULL, after) walk lists them all; if the window it stands on is destroyed
+    mid-walk it starts over once, and EnumWindows stays in the union."""
     found: List[int] = []
+    seen = set()
+
+    def _add(hwnd) -> None:
+        h = int(hwnd or 0)
+        if h and h not in seen:
+            seen.add(h)
+            found.append(h)
 
     def _cb(hwnd, _lparam):
-        found.append(int(hwnd))
+        _add(hwnd)
         return True
 
-    _user32.EnumWindows(_ENUMPROC(_cb), 0)
+    try:
+        _user32.EnumWindows(_ENUMPROC(_cb), 0)
+    except Exception as e:
+        logger.debug("EnumWindows failed: %s", e)
+    try:
+        after = None
+        restarted = False
+        for _ in range(constants.app.TOP_LEVEL_WINDOW_WALK_CAP):
+            ctypes.set_last_error(0)
+            hwnd = int(_user32.FindWindowExW(None, after, None, None) or 0)
+            if not hwnd and after is not None and not restarted \
+                    and ctypes.get_last_error() == _ERROR_INVALID_WINDOW_HANDLE:
+                # The window the walk stood on was destroyed mid-walk: FindWindowExW has no "next"
+                # for it (NULL, 1400 - probed 2026-12-30; the real end is NULL, 0). Start over once
+                # from the top, within the same cap; windows already listed are skipped.
+                restarted = True
+                after = None
+                continue
+            if not hwnd or hwnd == after:
+                break
+            _add(hwnd)
+            after = hwnd
+    except Exception as e:
+        logger.debug("Top-level FindWindowEx walk failed: %s", e)
     return found
 
 
@@ -590,7 +631,7 @@ def request_activate(argv: Optional[Sequence[str]] = None) -> bool:
     """
     A second launch (the per-user instance mutex is taken, #234): ask THIS user's running widget to show
     itself again - un-hide, re-dock, re-seat above the taskbar, back to its docked spot if off-screen -
-    instead of exiting silently. EnumWindows only sees our own desktop, and a marked window of a process
+    instead of exiting silently. The window walk only sees our own desktop, and a marked window of a process
     known to be another user's (a "Run as different user" copy) is skipped, matching the per-user
     mutex; one whose owner can't be told (an elevated instance of ours, or no listing at all) is
     asked anyway - it can only become visible.

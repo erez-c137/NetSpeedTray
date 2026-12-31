@@ -601,8 +601,9 @@ def main() -> int:
             signal.signal(signal.SIGINT, lambda s, f: QApplication.instance().quit())
             signal.signal(signal.SIGTERM, lambda s, f: QApplication.instance().quit())
 
-            # 8. Show the widget after a short delay to ensure the event loop is running.
-            QTimer.singleShot(500, widget.show)
+            # 8. No show() here: the widget's __init__ schedules its first show through the visibility
+            # gate (_delayed_initial_show, with the startup backstop). A bare show() put a pinned widget
+            # with no room over the Widgets button and Start at every launch (VM pass 4, bug 1).
 
             # 8a. Startup has succeeded once the widget is up and the first stats ticks have run:
             # turn the crash log's fault handler off (it also reports access violations that

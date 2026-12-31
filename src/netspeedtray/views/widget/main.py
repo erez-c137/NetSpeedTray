@@ -37,9 +37,12 @@ from netspeedtray.core.input_handler import InputHandler
 from netspeedtray.utils.taskbar_utils import (
     get_taskbar_info, is_taskbar_obstructed, is_taskbar_visible,
     get_process_name_from_hwnd, dock_signature, is_window_on_screen, fullscreen_cover_window,
-    taskbar_fullscreen_cover, get_taskbar_for_screen
+    is_autohide_enabled, taskbar_fullscreen_cover, get_taskbar_for_screen
 )
 from netspeedtray.core.fullscreen_gate import FullscreenLatch
+from netspeedtray.core.autohide_ride import (
+    MODE_HIDE_ONLY, MODE_OFF, MODE_RIDE, AutohideRide, RideAction,
+)
 
 from netspeedtray.utils.widget_renderer import WidgetRenderer as CoreWidgetRenderer, RenderConfig
 from netspeedtray.utils.widget_paint import WidgetMetrics, render_widget, split_network_phases, split_requested
@@ -52,6 +55,7 @@ from netspeedtray.core.update_checker import UpdateChecker
 from netspeedtray.core import shutdown_channel
 from netspeedtray.utils.helpers import effective_display_mode, hardware_in_hover_card_active, hardware_slots
 from netspeedtray.utils.foreground import force_foreground, foreground_next_window
+from netspeedtray.utils.window_state import existing_hwnd
 from netspeedtray.core.unit_hold import UnitHold
 
 # Display modes whose taskbar widget paints a CPU (and RAM) / GPU (and VRAM) reading - a new value
@@ -305,6 +309,23 @@ def _fullscreen_latch(widget: Any) -> FullscreenLatch:
         latch = FullscreenLatch()
         widget._fs_latch = latch
     return latch
+
+
+def _autohide_ride(widget: Any) -> AutohideRide:
+    """The widget's auto-hide ride-along state (#135), created on first use like the latch."""
+    ride = getattr(widget, "_autohide_ride_state", None)
+    if not isinstance(ride, AutohideRide):
+        ride = AutohideRide()
+        widget._autohide_ride_state = ride
+    return ride
+
+
+def _cancel_autohide_ride(widget: Any) -> None:
+    """Forget any slide in progress and any ride-in claim; a riding widget goes back to its docked
+    spot (visibility untouched). Module-level so the fullscreen / yield paths need nothing else."""
+    action = _autohide_ride(widget).cancel()
+    if action.move_to is not None:
+        widget.move(QPoint(*action.move_to))
 
 
 def _is_desktop_window(hwnd: int) -> bool:
@@ -569,6 +590,9 @@ class NetworkSpeedWidget(QWidget):
         self._is_context_menu_visible: bool = False
         self.last_tray_rect: Optional[Tuple[int, int, int, int]] = None
         self._taskbar_lost_count: int = 0
+        self._ever_shown: bool = False          # shown at least once this session (showEvent)
+        self._gate_hold: Optional[str] = None   # why the gate's last decision kept it hidden
+        self._gate_last_error: Optional[str] = None
         self._no_taskbar_ticks: int = 0   # consecutive refreshes holding for a missing taskbar (W5)
         self._will_quit_app: bool = False # Flag to distinguish hide vs exit
         self._shutdown_armed_hwnd: int = 0  # HWND the --shutdown channel was armed on
@@ -828,6 +852,8 @@ class NetworkSpeedWidget(QWidget):
         if self.isVisible():
             self.logger.debug("Fullscreen gate: hiding widget (reason=immediate, %s)", _window_log_desc(fg))
         self.setVisible(False)
+        # Hidden for a fullscreen app, not by its bar: it must not ride back in on the next slide.
+        _cancel_autohide_ride(self)
 
     def _on_zorder_for_fullscreen(self) -> None:
         """The Z-order changed (#716): refresh at once when the Z-order's answer to "is a fullscreen window
@@ -875,7 +901,10 @@ class NetworkSpeedWidget(QWidget):
         """
         if self._is_context_menu_visible or self._dragging:
             return
-        
+        # Why this tick's gate keeps the widget hidden - None until it has decided (an exception
+        # before the decision leaves None). The startup backstop reads it (_startup_show_backstop).
+        self._gate_hold = None
+
         try:
             # Resolve the widget's OWN taskbar (honoring the preferred_monitor
             # setting, #72), not the primary. Using a bare get_taskbar_info()
@@ -905,6 +934,10 @@ class NetworkSpeedWidget(QWidget):
 
             # #188: is the preferred monitor a taskbar-less display we should free-float on?
             free_float_active = self.position_manager.refresh_float_state() is not None
+            # #135: hook the bar's slide only while it auto-hides and the widget is docked to it.
+            autohide_state = self._sync_autohide_hook(taskbar_info, docked=not free_float_active)
+            if not isinstance(autohide_state, bool):
+                autohide_state = None
 
             # No taskbar at all (Explorer restarting, rc.2 W5): hide and keep the last position until
             # the new taskbar exists, rather than float at the screen-fallback spot. Bounded - past
@@ -918,11 +951,13 @@ class NetworkSpeedWidget(QWidget):
                 if ticks >= constants.timeouts.TASKBAR_ABSENT_HIDE_AFTER_TICKS and self.isVisible():
                     self.dismiss_hover_card()
                     self.setVisible(False)
+                self._gate_hold = "no taskbar (Explorer restarting)"
                 return
             self._no_taskbar_ticks = 0
 
             # Allow user override to keep widget visible even when a fullscreen window is present
             keep_visible = self.config.get("keep_visible_fullscreen", False)
+            hold = None   # why should_be_visible is False, for _gate_hold
             # #24 app-button yield: attach / detach for this taskbar first (floating detaches it).
             self.position_manager.sync_app_overlap(taskbar_info)
             if free_float_active:
@@ -930,7 +965,7 @@ class NetworkSpeedWidget(QWidget):
                 # checks are judged against the (irrelevant) primary taskbar - so just keep it shown.
                 should_be_visible = True
             else:
-                taskbar_shown = is_taskbar_visible(taskbar_info)
+                taskbar_shown = is_taskbar_visible(taskbar_info, autohide=autohide_state)
                 # Through the latch (#503): one stray foreground reading can neither show the widget
                 # over a fullscreen app nor hide it on the desktop. Judged against the taskbar the
                 # widget is over (#716: Free Move may have put it on another monitor); remembered for
@@ -940,6 +975,7 @@ class NetworkSpeedWidget(QWidget):
                 fs_covered = (taskbar_shown and not keep_visible
                               and _judge_fullscreen(self, fs_taskbar, hwnd))
                 should_be_visible = taskbar_shown and not fs_covered
+                hold = ("fullscreen app" if fs_covered else None) if taskbar_shown else "taskbar hidden"
                 latch = _fullscreen_latch(self)
                 if taskbar_shown and not keep_visible and latch.reason == "no-foreground-timeout":
                     # Rare, and the one case a support bundle should show (the file log is INFO): a
@@ -957,14 +993,67 @@ class NetworkSpeedWidget(QWidget):
                 # position manager without the yield never hides the widget.
                 if self.position_manager.is_yielding_to_apps() is True:
                     should_be_visible = False
+                    hold = "app-button yield"
+                elif (not self.isVisible()
+                      and self.position_manager.app_yield_holds_first_show() is True):
+                    # Decide first, then show (VM pass 2.3.1 bug A): a pinned spot on a newly watched
+                    # bar stays hidden until the yield's first reading of it (bounded), instead of
+                    # flashing up over the Widgets button and Start until that reading hides it.
+                    should_be_visible = False
+                    hold = "app-button yield's first reading"
                 elif (taskbar_shown and not keep_visible and self.isVisible() != should_be_visible
                       and (fs_covered or latch.reason in FullscreenLatch.RELEASE_REASONS)):
                     self.logger.debug("Fullscreen gate: %s widget (reason=%s, %s)",
                                       "hiding" if fs_covered else "showing", latch.reason,
                                       _window_log_desc(latch.probe_hwnd))
 
+            ride = _autohide_ride(self)
+            if not free_float_active:
+                # A widget hidden only because its bar slid away may ride back in with the bar; one
+                # hidden for any other reason (fullscreen, #24 yield) may not (#135).
+                if taskbar_shown:
+                    ride.hid_widget = False
+                elif self.isVisible():
+                    ride.hid_widget = True
+
+            if ride.sliding:
+                if not ride.stuck():
+                    # Mid-slide, riding along with the bar (_on_taskbar_moved): neither re-place the
+                    # widget on its docked spot nor flip its visibility under it.
+                    self._gate_hold = hold or "auto-hide slide"
+                    self._ensure_win32_topmost()
+                    return
+                # The slide's last event never came: back to the docked spot, then the normal gate.
+                self._cancel_autohide_ride()
+
+            placed_for_show = False
             if self.isVisible() != should_be_visible:
-                self.setVisible(should_be_visible)
+                if should_be_visible and not self.config.get("free_move", False):
+                    # Place, then show (VM pass 2.3.1 bug A): a hidden window is never re-placed, so
+                    # one hidden for a while (the #24 yield, a fullscreen app) still sits where it was
+                    # placed then - during #695's start-up grace that can be ON the Widgets button.
+                    # Qt applies a hidden window's new geometry as it shows it, so it appears there.
+                    self.position_manager.update_position(fresh_taskbar_info=taskbar_info,
+                                                          _float_refreshed=True)
+                    placed_for_show = True
+                    # ...and judge THAT spot before the show (VM pass 2.3.1 #3, bug C): the yield's
+                    # return was judged where its context put the widget; placed from a fresher bar
+                    # layout it can sit elsewhere - on Start. Pinned spot only; ``is True``: a
+                    # stand-in position manager never vetoes.
+                    if self.position_manager.app_yield_vetoes_show() is True:
+                        should_be_visible = False
+                        hold = "app-button yield (placed spot)"
+                if self.isVisible() != should_be_visible:
+                    self.setVisible(should_be_visible)
+            # Decided: from here an exception no longer means "the gate never got to say".
+            self._gate_hold = None if should_be_visible else (hold or "hidden by the gate")
+
+            # A hidden docked widget is owned by its taskbar on every tick (VM pass 4, bug 2): a ride-in
+            # show, Qt's show or a hide outside the ride (this gate, the fullscreen hide) can leave it
+            # unowned, and before this only the ride's own hide put the owner back. Owner field only,
+            # a no-op once it is set. A visible one is re-docked by _ensure_win32_topmost below.
+            if not self.isVisible() and not free_float_active:
+                self.position_manager.restore_owner_while_hidden()
 
             # Only update position if we are supposed to be visible.
             if self.isVisible():
@@ -976,7 +1065,10 @@ class NetworkSpeedWidget(QWidget):
                 if not self.config.get("free_move", False):
                     # _float_refreshed=True: we already called refresh_float_state() above for the
                     # visibility check this tick, so don't re-enumerate taskbars inside (#188).
-                    self.position_manager.update_position(fresh_taskbar_info=taskbar_info, _float_refreshed=True)
+                    # Not twice in one tick: a widget just placed for its show is where this would put it.
+                    if not placed_for_show:
+                        self.position_manager.update_position(fresh_taskbar_info=taskbar_info,
+                                                              _float_refreshed=True)
                     # Side bars: the icon alignment and the bounded "apps near the widget" re-check.
                     self.position_manager.side_bar_tick()
                 
@@ -990,6 +1082,7 @@ class NetworkSpeedWidget(QWidget):
                 self._maybe_nudge_widgets_overlap(taskbar_info)
 
         except Exception as e:
+            self._gate_last_error = f"{type(e).__name__}: {e}"
             self.logger.error(f"Critical error in _execute_refresh (failure count: {self._taskbar_lost_count}): {e}")
             # If we've had many consecutive failures, only then hide as a last resort.
             # Otherwise, keep it visible and hope for recovery on next tick.
@@ -998,9 +1091,212 @@ class NetworkSpeedWidget(QWidget):
                  self.setVisible(False)
 
 
+    # --- Auto-hide taskbar tracking (#135) --------------------------------------------------------
+    # The 1 s state watcher alone left the widget on the desktop for up to a second after an auto-hide
+    # taskbar slid away. While the bar auto-hides and the widget is docked to it, a LOCATIONCHANGE hook
+    # on the bar reports the slide as it happens; core/autohide_ride.py turns each report into a ride
+    # along with the bar, a hide, or one full refresh once the bar is back out.
+
+    def _sync_autohide_hook(self, taskbar_info, docked: bool = True) -> Optional[bool]:
+        """Once per refresh tick: attach the bar-move hook while ``taskbar_info``'s bar auto-hides and
+        the widget is docked to it (not free-float), detach it otherwise, and re-attach it to a new
+        bar (Explorer restart, monitor switch). Any slide in progress is cancelled on a change.
+
+        Returns the auto-hide state it read (None when it didn't read one), so the visibility gate
+        reuses it instead of asking SHAppBarMessage again this tick."""
+        hwnd = int(getattr(taskbar_info, "hwnd", 0) or 0)
+        autohide: Optional[bool] = None
+        if hwnd and docked:
+            try:
+                autohide = bool(is_autohide_enabled(hwnd))
+            except Exception as e:
+                self.logger.debug("Auto-hide state read failed: %s", e)
+        want = autohide is True
+        self._autohide_taskbar_info = taskbar_info if want else None
+        current = getattr(self, "_autohide_hook_hwnd", 0)
+        if (hwnd if want else 0) == current:
+            return autohide
+        self._stop_autohide_hook()
+        self._cancel_autohide_ride()
+        if not want:
+            return autohide
+        try:
+            from netspeedtray.utils.win_event_hook import (
+                EVENT_OBJECT_LOCATIONCHANGE, OBJID_WINDOW, WinEventHook,
+            )
+            hook = WinEventHook(EVENT_OBJECT_LOCATIONCHANGE, hwnd_to_watch=hwnd,
+                                source_hwnd_filter=hwnd, skip_own_process=True,
+                                object_id_filter=OBJID_WINDOW)
+            hook.event_triggered.connect(self._on_taskbar_moved)
+            hook.start()
+            self._autohide_hook = hook
+            self._autohide_hook_hwnd = hwnd
+        except Exception as e:
+            self.logger.warning("Auto-hide taskbar hook unavailable: %s", e)
+        return autohide
+
+    def _stop_autohide_hook(self) -> None:
+        hook = getattr(self, "_autohide_hook", None)
+        self._autohide_hook = None
+        self._autohide_hook_hwnd = 0
+        if hook is not None:
+            try:
+                hook.stop()
+            except Exception as e:
+                self.logger.debug("Stopping the auto-hide taskbar hook failed: %s", e)
+
+    def _cancel_autohide_ride(self) -> None:
+        """Method form of the module-level _cancel_autohide_ride."""
+        _cancel_autohide_ride(self)
+
+    def _apply_autohide_action(self, action: RideAction) -> None:
+        if action.hide:
+            self.setVisible(False)
+            # The slide ended with the bar hidden. A widget shown for a ride-in had its owner dropped,
+            # and the re-dock is deferred while a slide is on; if the bar slid back out and away before
+            # a refresh could re-dock it (VM pass 2.3.1, bug D), the hidden widget would be left
+            # unowned. Put the owner back now (owner field only, no Z change).
+            pm = getattr(self, "position_manager", None)
+            if pm is not None:
+                pm.restore_owner_while_hidden()
+        if action.move_to is not None:
+            self.move(QPoint(*action.move_to))
+        if action.show:
+            # Mid-reveal: nothing here may wait on Explorer's UI thread, which is animating the bar
+            # (VM pass 2.3.1, bug 2). The move above is applied before the show (Qt places a hidden
+            # window as it shows it), the owner is dropped first so the show doesn't wait on the
+            # taskbar, and the owner / topmost re-seat is NOT run here: _ensure_win32_topmost
+            # defers it while the slide is on, and the refresh once the bar is out runs it.
+            started = time.perf_counter()
+            self._show_for_ride()
+            shown = time.perf_counter()
+            self._ensure_win32_topmost()
+            done = time.perf_counter()
+            self._note_slow_ride_show(started, shown, done)
+            if (done - started) * 1000.0 >= constants.timeouts.AUTOHIDE_SHOW_SLOW_LOG_MS:
+                self._reread_bar_after_slow_show()
+        if action.refresh:
+            self._schedule_autohide_refresh()
+
+    def _reread_bar_after_slow_show(self) -> None:
+        """A ride-in show blocked the GUI thread (VM pass 2.3.1, bug D: 495 ms on a short reveal). The
+        bar kept moving during the block, so the widget sits at the y of the first reveal step. The
+        events queued meanwhile may not show where the bar is now. Read the bar once more, right away:
+        the widget then rides to the bar's real offset. If the bar is out, it goes back to its dock
+        and the refresh re-docks it. If the bar is hidden, it hides. Never re-entered."""
+        if getattr(self, "_ride_rereading", False) is True:
+            return
+        self._ride_rereading = True
+        try:
+            self._on_taskbar_moved()
+        finally:
+            self._ride_rereading = False
+
+    def _show_for_ride(self) -> None:
+        """Show the widget for an auto-hide ride-in without waiting on the taskbar's thread: drop its
+        owner first (PositionManager.release_owner_for_show), then the normal Qt show."""
+        pm = getattr(self, "position_manager", None)
+        if pm is not None:
+            pm.release_owner_for_show()
+        self.setVisible(True)
+
+    def _note_slow_ride_show(self, started: float, shown: float, done: float) -> None:
+        """Log (once per session, INFO) a ride-in show that blocked the GUI thread: while it blocks,
+        the bar's further reveal events queue up and are read only once the bar is out, so the
+        widget cannot ride in (VM pass 2.3.1, bug 2). Split into the show and the topmost / owner
+        re-seat, the two calls that can wait on Explorer's UI thread mid-animation."""
+        total_ms = (done - started) * 1000.0
+        if total_ms < constants.timeouts.AUTOHIDE_SHOW_SLOW_LOG_MS:
+            return
+        if getattr(self, "_slow_ride_show_logged", False) is True:
+            return
+        self._slow_ride_show_logged = True
+        self.logger.info("Auto-hide ride-in: showing the widget took %d ms (show %d ms, topmost %d ms); "
+                         "the reveal can't be ridden while the GUI thread waits.",
+                         round(total_ms), round((shown - started) * 1000.0), round((done - shown) * 1000.0))
+
+    def _schedule_autohide_refresh(self) -> None:
+        """The full refresh a ride asks for once the bar is out, run from the event loop and
+        coalesced: a burst of bar events (a hidden widget sees one per frame) costs one refresh."""
+        if getattr(self, "_autohide_refresh_pending", False) is True:
+            return
+        self._autohide_refresh_pending = True
+        QTimer.singleShot(0, self._run_autohide_refresh)
+
+    def _run_autohide_refresh(self) -> None:
+        self._autohide_refresh_pending = False
+        self._execute_refresh()
+
+    def _autohide_ride_in_allowed(self, taskbar_info) -> bool:
+        """May a widget hidden by its bar's slide ride back in with it? Not while the #24 yield holds
+        it (or still holds its first show), the fullscreen latch is covered, or a fullscreen window sits over the bar right now (the
+        250 ms fullscreen poll may not have seen a game started while the bar was hidden)."""
+        try:
+            if self.position_manager.is_yielding_to_apps() is True:
+                return False
+            # Decide first, then show (VM pass 2.3.1 bug A) holds for a ride-in too: a pinned spot on a
+            # newly watched bar waits for the yield's first reading of it, as the refresh gate does.
+            if self.position_manager.app_yield_holds_first_show() is True:
+                return False
+            if _fullscreen_latch(self).covered:
+                return False
+            if self.config.get("keep_visible_fullscreen", False):
+                return True
+            if is_taskbar_obstructed(taskbar_info, win32gui.GetForegroundWindow()):
+                return False
+            # #716: a fullscreen window above this bar in Z-order with the focus on another monitor.
+            # The gate does not judge fullscreen while the bar is hidden, so the latch may not know it.
+            return not taskbar_fullscreen_cover(taskbar_info, _fullscreen_latch(self).cover_hwnd)
+        except Exception:
+            return False
+
+    def _on_taskbar_moved(self, _hwnd: int = 0) -> None:
+        """The auto-hide bar moved: hand its rect to the ride-along state machine and apply the result."""
+        info = getattr(self, "_autohide_taskbar_info", None)
+        if info is None or self._is_context_menu_visible or self._dragging:
+            return
+        mon = getattr(info, "monitor_rect", None)
+        if not mon or len(mon) != 4:
+            self._cancel_autohide_ride()   # nothing to measure the slide against
+            return
+        try:
+            rect = tuple(win32gui.GetWindowRect(info.hwnd))
+            edge = info.get_edge_position()
+        except Exception:
+            self._cancel_autohide_ride()
+            return
+        pm = self.position_manager
+        if pm is not None and pm.is_free_float_active() is True:
+            mode = MODE_OFF
+        elif self.config.get("free_move", False):
+            mode = MODE_HIDE_ONLY
+        else:
+            mode = MODE_RIDE
+        # The slide is in physical px: convert it with the scale the widget is placed with (#695 -
+        # Qt's ratio once it stays out of step with the taskbar's), so it rides the full slide.
+        scale = info.dpi_scale
+        try:
+            placed = pm.placement_scale(info) if pm is not None else None
+            if isinstance(placed, (int, float)) and not isinstance(placed, bool) and placed > 0:
+                scale = float(placed)
+        except Exception:
+            pass
+        action = _autohide_ride(self).bar_moved(
+            rect, tuple(mon), edge, scale,
+            visible=self.isVisible(), pos=(self.x(), self.y()), mode=mode,
+            ride_in_allowed=lambda: self._autohide_ride_in_allowed(info))
+        self._apply_autohide_action(action)
+
     def _delayed_initial_show(self) -> None:
-        """Triggers the initial authoritative visibility check."""
+        """The first show (scheduled by __init__, so it runs once the event loop does): the gate's
+        first run. The gate has the only say over whether the widget is visible (fullscreen, the #24
+        yield and its first-reading hold, the no-taskbar hold) and places it before showing it - a
+        bare show() here put a pinned widget with no room over the Widgets button and Start for
+        ~0.5 s at every launch (VM pass 4, bug 1). A widget the gate keeps hidden now is shown by a
+        later refresh once it may be; the startup backstop shows it if the gate itself keeps failing."""
         self.logger.debug("Executing delayed initial show...")
+        # Armed before the gate runs: a gate that raises must not take the backstop down with it.
+        QTimer.singleShot(constants.timeouts.STARTUP_SHOW_BACKSTOP_MS, self._startup_show_backstop)
         try:
             # Replace the call to the old manager with the proven, authoritative function.
             self._execute_refresh()
@@ -1013,6 +1309,74 @@ class NetworkSpeedWidget(QWidget):
             self.setVisible(False)
         # One-time 2.0 welcome, once the widget has settled.
         QTimer.singleShot(1200, self._maybe_show_welcome)
+
+    def _startup_known_hold(self) -> Optional[str]:
+        """Why the never-shown widget may rightly still be hidden, or None. The gate's own decision on
+        its last run (_gate_hold: None when it raised before deciding), plus a live look at the two
+        holds that must never be overridden even when the gate cannot run: a fullscreen app (the
+        latch or the event handler) and the #24 yield. ``is True``: a stand-in manager never holds."""
+        hold = getattr(self, "_gate_hold", None)
+        if isinstance(hold, str) and hold:
+            return hold
+        try:
+            if not self.config.get("keep_visible_fullscreen", False):
+                handler = getattr(self, "system_event_handler", None)
+                if _fullscreen_latch(self).covered or (
+                        handler is not None and handler.is_fullscreen_active() is True):
+                    return "fullscreen app"
+        except Exception:
+            pass
+        try:
+            # #716: a live Z-order look too - a fullscreen app on our monitor with the focus on another
+            # one is seen by neither the foreground hook nor (when the gate raised first) the latch.
+            if not self.config.get("keep_visible_fullscreen", False):
+                taskbar_info = getattr(self, "_fs_taskbar_info", None) or get_taskbar_info(
+                    preferred_screen_name=self.config.get("preferred_monitor"))
+                if taskbar_fullscreen_cover(taskbar_info, _fullscreen_latch(self).cover_hwnd):
+                    return "fullscreen app (Z-order)"
+        except Exception:
+            pass
+        pm = getattr(self, "position_manager", None)
+        try:
+            if pm is not None and pm.is_yielding_to_apps() is True:
+                return "app-button yield"
+            if pm is not None and pm.app_yield_holds_first_show() is True:
+                return "app-button yield's first reading"
+        except Exception:
+            pass
+        return None
+
+    def _startup_show_backstop(self) -> None:
+        """STARTUP_SHOW_BACKSTOP_MS after the first gate run: a widget never shown this session, with no
+        known reason to stay hidden, is shown anyway - with a WARNING naming the gate's state.
+
+        The refresh gate is the only path that shows the widget (VM pass 4, bug 1), and its except can
+        only hide. A gate that raises before deciding, every tick, would keep the app's only surface
+        hidden for the whole session - no widget, no tray icon: the app looks dead. While a known
+        reason holds (a fullscreen app, the #24 yield or its first-reading hold, no taskbar, a hidden
+        auto-hide bar), the check comes back every STARTUP_SHOW_BACKSTOP_MS until the widget has shown
+        once; after that the normal gate owns visibility."""
+        if getattr(self, "_ever_shown", False) is True or self.isVisible():
+            return
+        if getattr(self, "_will_quit_app", False) is True:
+            return
+        hold = self._startup_known_hold()
+        if hold is not None:
+            self.logger.debug("Startup backstop: the widget is still hidden (%s); checking again.", hold)
+            QTimer.singleShot(constants.timeouts.STARTUP_SHOW_BACKSTOP_MS, self._startup_show_backstop)
+            return
+        self.logger.warning(
+            "The widget has not been shown %d s after start and nothing holds it hidden (gate decision: "
+            "%s; last gate error: %s; taskbar lookups failing: %s) - showing it.",
+            constants.timeouts.STARTUP_SHOW_BACKSTOP_MS // 1000,
+            "none - the gate did not decide" if getattr(self, "_gate_hold", None) is None else self._gate_hold,
+            getattr(self, "_gate_last_error", None) or "none", getattr(self, "_taskbar_lost_count", 0))
+        if not self.config.get("free_move", False):
+            try:
+                self.position_manager.update_position()
+            except Exception as e:
+                self.logger.error("Startup backstop: placing the widget failed (%s); showing it where it is.", e)
+        self.setVisible(True)
 
     def _maybe_show_welcome(self) -> None:
         """First-run onboarding, once the widget has settled. A 1.x upgrader gets the one-time 2.0
@@ -1893,6 +2257,12 @@ class NetworkSpeedWidget(QWidget):
                 self._draw_paint_error(painter, "Render Error")
                 return
 
+            pm = self.position_manager
+            slack_on_right = bool(
+                self.config.get("pin_left_edge", False)
+                and pm is not None
+                and pm.is_left_anchored() is True
+            )
             render_widget(
                 painter, self.rect(), self.renderer, self.layout_manager.paint_config(self.renderer.config),
                 self._build_metrics(),
@@ -1901,6 +2271,7 @@ class NetworkSpeedWidget(QWidget):
                 network_width=getattr(self.layout_manager, "_network_width", None),
                 font=self.current_font,
                 paused=self.is_paused,
+                slack_on_right=slack_on_right,
             )
         except Exception as e:
             self.logger.error(f"Error in paintEvent: {e}", exc_info=True)
@@ -2870,6 +3241,7 @@ class NetworkSpeedWidget(QWidget):
     def showEvent(self, event: QShowEvent) -> None:
         self.logger.debug(f"Widget showEvent triggered. New visibility: {self.isVisible()}")
         super().showEvent(event)
+        self._ever_shown = True   # the startup backstop stands down (_startup_show_backstop)
         self._arm_shutdown_channel()
         # Windows broadcasts the theme change (WM_SETTINGCHANGE "ImmersiveColorSet") to top-level
         # windows, and an owned window that was hidden (fullscreen app) may not get it. One registry
@@ -2887,7 +3259,7 @@ class NetworkSpeedWidget(QWidget):
     def event(self, event: QEvent) -> bool:
         # Qt sends WinIdChange whenever the native window is created or recreated (a window-flag
         # change, a re-parent, #327's re-dock after an explorer restart) - re-arm on the new HWND, so
-        # --shutdown can always find us. internalWinId() never creates a window (it is 0 while the
+        # --shutdown can always find us. existing_hwnd() never creates a window (it is 0 while the
         # HWND is being torn down, and arming is then skipped).
         if event.type() == QEvent.Type.WinIdChange:
             self._arm_shutdown_channel(create=False)
@@ -2917,7 +3289,7 @@ class NetworkSpeedWidget(QWidget):
         reachable), on every WinIdChange, and on show.
         """
         try:
-            hwnd = int(self.winId() if create else (self.internalWinId() or 0))
+            hwnd = int(self.winId()) if create else existing_hwnd(self)
             if not hwnd or hwnd == self._shutdown_armed_hwnd:
                 return
             if shutdown_channel.arm_window(hwnd):
@@ -2981,11 +3353,18 @@ class NetworkSpeedWidget(QWidget):
  
 
     def _ensure_win32_topmost(self) -> None:
-        """Delegates to PositionManager. No-op while hidden (e.g. over a fullscreen app)."""
+        """Delegates to PositionManager. No-op while hidden (e.g. over a fullscreen app), and deferred
+        while the widget rides an auto-hide slide (#624): the owner re-dock and its HWND_TOPMOST seat
+        move the taskbar's owner cluster, a call that waits on Explorer mid-animation and froze the
+        ride-in (VM pass 2.3.1, bug 2). The refresh the ride asks for once the bar is fully out runs
+        it in full; a stuck slide (its last event never came) does not hold it back."""
         if not self.isVisible():
             pm = getattr(self, "position_manager", None)
             if pm is not None:
                 pm.note_on_top_unverified()   # hidden time never counts as "held" on top
+            return
+        ride = _autohide_ride(self)
+        if ride.sliding and not ride.stuck():
             return
         self._allow_taskbar_created()
         self.position_manager.ensure_topmost()
@@ -3213,7 +3592,8 @@ class NetworkSpeedWidget(QWidget):
 
     def reset_to_default_position(self) -> None:
         """Right-click > Reset position: back to the automatic spot by the tray (or the side bar's
-        chosen gap) - clears the free-move spot AND the docked drag offsets, then re-places."""
+        chosen gap; for a left-anchored widget, back to its anchor) - clears the free-move spot AND
+        the docked drag offsets (including `left_anchor_drag_dx`), then re-places."""
         self.logger.info("Resetting widget position to default.")
         self._hide_usage_hover_card()
         defaults = constants.config.defaults
@@ -3221,7 +3601,8 @@ class NetworkSpeedWidget(QWidget):
         # Persist exactly what reset_to_default cleared in the (shared) config dict.
         self.update_config({'position_x': None, 'position_y': None,
                             'tray_offset_x': defaults.DEFAULT_TRAY_OFFSET_X,
-                            'tray_offset_y': defaults.DEFAULT_TRAY_OFFSET_Y})
+                            'tray_offset_y': defaults.DEFAULT_TRAY_OFFSET_Y,
+                            'left_anchor_drag_dx': defaults.DEFAULT_LEFT_ANCHOR_DRAG_DX})
 
     def handle_activate_request(self, wparam: int, lparam: int = 0) -> None:
         """
@@ -3375,7 +3756,12 @@ class NetworkSpeedWidget(QWidget):
                 self.logger.info("A fullscreen app is active - the widget comes back when it ends.")
                 return
             self._taskbar_lost_count = 0
-            if not self.isVisible():
+            # The one show outside the refresh gate (the user asked for the widget). It still never
+            # shows a widget the #24 yield keeps aside or still holds for its first reading of the
+            # bar (a launch while starting, VM pass 4, bug 1): the refresh below shows it once the
+            # reading lands. A widget the yield HAD hidden was stood down above.
+            if not self.isVisible() and pm.is_yielding_to_apps() is not True \
+                    and pm.app_yield_holds_first_show() is not True:
                 self.setVisible(True)
             pm.reset_reseat_state()
             pm.update_position()   # a saved spot on a monitor that is gone already falls back here
@@ -3405,15 +3791,22 @@ class NetworkSpeedWidget(QWidget):
 
     def has_custom_position(self) -> bool:
         """Whether the widget sits where the user put it (a drag, or a saved free-move spot) - the
-        tray menu offers Reset position only then."""
+        tray menu offers Reset position only then. A left-anchored widget's drag counts too: it
+        saves `left_anchor_drag_dx`, which Reset position clears - but only while the pin is on:
+        with the pin off the offset is inert (the widget sits at the tray spot), so a stale one
+        must not keep offering Reset position."""
         defaults = constants.config.defaults
         cfg = self.config or {}
         offset_x = cfg.get('tray_offset_x', defaults.DEFAULT_TRAY_OFFSET_X)
         # An older release's default offset (10 / 1 / 3) is not a move the user made (rc.2 W6).
         default_x = offset_x == defaults.DEFAULT_TRAY_OFFSET_X or offset_x in defaults.LEGACY_DEFAULT_TRAY_OFFSETS_X
+        pinned_offset = (bool(cfg.get('pin_left_edge', False))
+                         and cfg.get('left_anchor_drag_dx', defaults.DEFAULT_LEFT_ANCHOR_DRAG_DX)
+                         != defaults.DEFAULT_LEFT_ANCHOR_DRAG_DX)
         return (cfg.get('position_x') is not None or cfg.get('position_y') is not None
                 or not default_x
-                or cfg.get('tray_offset_y', defaults.DEFAULT_TRAY_OFFSET_Y) != defaults.DEFAULT_TRAY_OFFSET_Y)
+                or cfg.get('tray_offset_y', defaults.DEFAULT_TRAY_OFFSET_Y) != defaults.DEFAULT_TRAY_OFFSET_Y
+                or pinned_offset)
 
     def _maybe_show_side_no_room_notice(self) -> None:
         """One-time heads-up (ever): a side taskbar's app buttons leave no free spot, so the widget sits
@@ -3440,6 +3833,8 @@ class NetworkSpeedWidget(QWidget):
         try:
             if self.position_manager.is_yielding_to_apps() is True:
                 self.dismiss_hover_card()
+                # Hidden by the yield, not by its bar: no riding back in with the next slide (#135).
+                _cancel_autohide_ride(self)
         except Exception as e:
             self.logger.debug("hover card dismiss on app yield failed: %s", e)
         QTimer.singleShot(0, self._execute_refresh)
@@ -4390,9 +4785,12 @@ class NetworkSpeedWidget(QWidget):
         once, ever (session flag + persisted config flag)."""
         try:
             if self._widgets_nudge_shown or self.config.get("widgets_overlap_nudge_shown", False):
-                # Nothing else reads the Widgets rect: stop probing for it (taskbar_utils).
+                # Nothing else needs the #200 probe once its nudge has been shown - except the
+                # left-anchor pin: its anchor is the Widgets/weather button's right edge when one
+                # is there, and it reads the probe's rect (the layout probe's extent ages off the
+                # primary), so with the pin on the probe stays alive even after the nudge.
                 from netspeedtray.utils.taskbar_utils import set_widgets_probe_enabled
-                set_widgets_probe_enabled(False)
+                set_widgets_probe_enabled(bool(self.config.get("pin_left_edge", False)))
                 return
             from netspeedtray.utils import taskbar_utils as tbu
             widgets_rect = getattr(taskbar_info, "widgets_rect", None)
@@ -4451,7 +4849,10 @@ class NetworkSpeedWidget(QWidget):
             self._widgets_nudge_shown = True
             self.update_config({"widgets_overlap_nudge_shown": True})
             from netspeedtray.utils.taskbar_utils import set_widgets_probe_enabled
-            set_widgets_probe_enabled(False)
+            # The nudge's job is done - but the left-anchor pin's anchor is the Widgets button's
+            # right edge when one is there, so with the pin on the probe stays alive (the latch
+            # path above keeps it that way on every later refresh).
+            set_widgets_probe_enabled(bool(self.config.get("pin_left_edge", False)))
             title = getattr(self.i18n, "WIDGETS_OVERLAP_NUDGE_TITLE", "NetSpeedTray overlaps the Widgets panel")
             body = getattr(
                 self.i18n, "WIDGETS_OVERLAP_NUDGE_BODY",
@@ -4771,6 +5172,7 @@ class NetworkSpeedWidget(QWidget):
                 self.system_event_handler.stop()
             elif getattr(self, 'foreground_hook', None):
                 self.foreground_hook.stop()
+            self._stop_autohide_hook()
 
         def _position_manager() -> None:
             if getattr(self, 'position_manager', None):

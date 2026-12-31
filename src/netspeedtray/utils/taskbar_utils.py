@@ -12,6 +12,7 @@ import ctypes
 import threading
 import time
 from ctypes import wintypes, windll, byref, Structure
+import dataclasses
 from dataclasses import dataclass
 from typing import Tuple, Optional, List, Any, Dict
 import psutil
@@ -625,7 +626,9 @@ def _layout_worker() -> None:
                 _layout_landed.notify_all()
                 logger.debug("Taskbar layout probe: apps=%s widgets=%s", apps, widgets)
             elif _layout_state["hwnd"] != int(hwnd):
-                # Superseded by ANOTHER bar's request: still this bar's layout, from just now.
+                # Superseded by ANOTHER bar's request: still this bar's layout, from just now - and the
+                # answer its (still polling) caller was told is pending.
+                _layout_superseded.pop(int(hwnd), None)
                 _store_landed_layout(hwnd, entry)
             # else: superseded by a newer request for the same bar (loop re-runs it) or timed out
 
@@ -643,16 +646,21 @@ def request_taskbar_layout_probe(taskbar_hwnd: Optional[int], keep_last: bool = 
     with _layout_lock:
         h = int(taskbar_hwnd)
         old = int(_layout_state["hwnd"] or 0)
-        if (old and old != h and _layout_state["pending"]
-                and _layout_state.get("probing") != _layout_state["gen"] and old not in _layout_background):
-            # Another bar's request whose probe never started is superseded: probe that bar in the
-            # background instead of dropping it (#473 VM: on a bottom -> right change every widget and
-            # mirror asks in the same tick, and the DISPLAY2 mirror's probe was lost - it sat on the
-            # weather button until the next 30 s refresh).
-            _layout_background.append(old)
-            # Its caller (the #24 yield, the side-bar watcher) is still polling: that bar reads
-            # "pending" until the background probe lands (its landed count then moves - a fresh
-            # result) or the request's own timeout runs out.
+        if old and old != h and _layout_state["pending"] and old not in _layout_background:
+            if _layout_state.get("probing") != _layout_state["gen"]:
+                # Another bar's request whose probe never started is superseded: probe that bar in the
+                # background instead of dropping it (#473 VM: on a bottom -> right change every widget
+                # and mirror asks in the same tick, and the DISPLAY2 mirror's probe was lost - it sat on
+                # the weather button until the next 30 s refresh).
+                _layout_background.append(old)
+            # else its probe is mid-UIA: the worker stores that result as the old bar's own when it
+            # lands (the "superseded by ANOTHER bar" branch) - no second probe needed.
+            # Either way its caller (the #24 yield, the side-bar watcher) is still polling: that bar
+            # reads "pending" until its result lands (its landed count then moves - a fresh result) or
+            # the request's own timeout runs out. Without the record for a STARTED probe the old bar
+            # read "not pending, nothing landed" at once - an unknown reading - and a pinned widget's
+            # first-show hold ended on it (VM pass 2.3.1 #3, bug A: a mirror's first placement asked
+            # for its bar while the main bar's first probe was in flight, every launch).
             _layout_superseded[old] = _layout_state["started"]
         _layout_superseded.pop(h, None)           # asked for again: the slot answers it now
         _layout_state["gen"] += 1
@@ -703,6 +711,13 @@ def request_background_layout_probe(taskbar_hwnd: Optional[int]) -> None:
     with _layout_lock:
         in_slot = _layout_state["hwnd"] == h
         if in_slot and _layout_state["pending"]:
+            if _layout_state.get("probing") == _layout_state["gen"] and h not in _layout_background:
+                # That probe is already mid-UIA: it reads the bar as it was BEFORE this request, and a
+                # caller timing its landing from now (a copy's #24 yield) never counts it - it read
+                # "in flight" until the 5 s timeout, then unknown (VM pass 2.3.1 #3: a mirror's first
+                # placement probe was running when its yield first asked). Queue a fresh one behind it;
+                # the worker is running (a probe is in flight), so it gets to it.
+                _layout_background.append(h)
             return
         if not in_slot:
             if h not in _layout_background:
@@ -967,6 +982,40 @@ def taskbar_layout_for(taskbar_hwnd: Optional[int]):
         return apps, "uia", widgets, pending
     rect = find_apps_rect(taskbar_hwnd)
     return rect, ("hwnd" if rect is not None else None), widgets, pending
+
+
+def current_widgets_extent(taskbar_hwnd: Optional[int], bar_rect: Any,
+                           is_primary: bool) -> Optional[Tuple[int, int, int, int]]:
+    """The Widgets box ``get_taskbar_info`` would put in a TaskbarInfo for this bar NOW (same rules:
+    a layout probed on another edge / thickness is no answer, nor an aged one on the primary). Read
+    from the layout cache - non-blocking."""
+    if not taskbar_hwnd:
+        return None
+    _apps, _source, widgets, _pending = taskbar_layout_for(taskbar_hwnd)
+    if not taskbar_layout_matches_bar(taskbar_hwnd, bar_rect, is_primary=is_primary):
+        return None
+    if is_primary and widgets is not None and taskbar_layout_aged(taskbar_hwnd):
+        return None
+    return widgets
+
+
+def with_current_widgets_box(info: Any) -> Any:
+    """``info`` with its Widgets box re-read from the layout cache, when it changed since the snapshot
+    was taken (a TaskbarInfo is a snapshot: up to a tick old). A probe that just landed can carry a
+    Widgets button that grew back with the room the apps left - its label reappears the moment the
+    bar has space - so a judgement or a placement from the older snapshot anchored a pinned widget
+    off the compact button, 156 px left of where it then showed (VM pass 2.3.1 #3, bug C). Anything
+    but a real TaskbarInfo is returned unchanged."""
+    if not isinstance(info, TaskbarInfo) or not info.hwnd:
+        return info
+    try:
+        fresh = current_widgets_extent(info.hwnd, info.rect, bool(info.is_primary))
+    except Exception as e:  # noqa: BLE001 - the snapshot stands
+        logger.debug("Re-reading the Widgets box for HWND %s failed: %s", info.hwnd, e)
+        return info
+    if fresh == info.widgets_extent:
+        return info
+    return dataclasses.replace(info, widgets_extent=fresh)
 
 
 def get_apps_extent(taskbar_hwnd: Optional[int]) -> Tuple[Optional[Tuple[int, int, int, int]], Optional[str]]:
@@ -1895,9 +1944,59 @@ def get_taskbar_height() -> int:
  
           
 
-def is_taskbar_visible(taskbar_info: Optional[TaskbarInfo]) -> bool:
+def is_autohide_enabled(taskbar_hwnd: int) -> bool:
+    """True when the taskbar ``taskbar_hwnd`` has auto-hide on (SHAppBarMessage ABM_GETSTATE)."""
+    abd = APPBARDATA()
+    abd.cbSize = ctypes.sizeof(abd)
+    abd.hWnd = taskbar_hwnd
+    state_flags = windll.shell32.SHAppBarMessage(constants.shell.api.ABM_GETSTATE, byref(abd))
+    return bool(state_flags & constants.shell.api.ABS_AUTOHIDE)
+
+
+def autohide_bar_offset(bar_rect: Tuple[int, int, int, int],
+                        monitor_rect: Tuple[int, int, int, int],
+                        edge: constants.TaskbarEdge) -> int:
+    """How far (physical px, >= 0) an auto-hide bar has slid outward from sitting flush on its edge of
+    ``monitor_rect``: 0 while it is fully out, about its thickness once it is hidden."""
+    e = constants.taskbar.edge
+    if edge == e.BOTTOM:
+        return max(0, bar_rect[3] - monitor_rect[3])
+    if edge == e.TOP:
+        return max(0, monitor_rect[1] - bar_rect[1])
+    if edge == e.LEFT:
+        return max(0, monitor_rect[0] - bar_rect[0])
+    if edge == e.RIGHT:
+        return max(0, bar_rect[2] - monitor_rect[2])
+    return 0
+
+
+def autohide_bar_hidden(bar_rect: Tuple[int, int, int, int],
+                        monitor_rect: Tuple[int, int, int, int],
+                        edge: constants.TaskbarEdge,
+                        tolerance: int = constants.taskbar.taskbar.AUTOHIDE_TOLERANCE) -> bool:
+    """True once an auto-hide bar has slid (all but a few px) off its edge of ``monitor_rect``."""
+    e = constants.taskbar.edge
+    if edge == e.BOTTOM:
+        return bar_rect[1] >= monitor_rect[3] - tolerance
+    if edge == e.TOP:
+        return bar_rect[3] <= monitor_rect[1] + tolerance
+    if edge == e.LEFT:
+        return bar_rect[2] <= monitor_rect[0] + tolerance
+    if edge == e.RIGHT:
+        return bar_rect[0] >= monitor_rect[2] - tolerance
+    return False
+
+
+def _valid_monitor_rect(rect: Any) -> bool:
+    return bool(rect) and len(rect) == 4 and rect[2] - rect[0] > 0 and rect[3] - rect[1] > 0
+
+
+def is_taskbar_visible(taskbar_info: Optional[TaskbarInfo], autohide: Optional[bool] = None) -> bool:
     """
     Checks if the taskbar is in a visible state based on its own properties.
+
+    ``autohide``: the bar's auto-hide state when the caller already read it this tick (#135, the
+    widget's hook sync); None reads it here.
     """
     if not taskbar_info:
         return False
@@ -1917,13 +2016,15 @@ def is_taskbar_visible(taskbar_info: Optional[TaskbarInfo]) -> bool:
             return False
 
         # CHECK 2: Is it an auto-hiding taskbar that is currently hidden?
-        abd = APPBARDATA()
-        abd.cbSize = ctypes.sizeof(abd)
-        abd.hWnd = taskbar_info.hwnd
-        state_flags = windll.shell32.SHAppBarMessage(constants.shell.api.ABM_GETSTATE, byref(abd))
-        auto_hide_enabled = bool(state_flags & constants.shell.api.ABS_AUTOHIDE)
-
-        if auto_hide_enabled:
+        if autohide is None:
+            autohide = is_autohide_enabled(taskbar_info.hwnd)
+        if autohide:
+            # Physical px against the bar's own monitor (GetMonitorInfo) when known - the same test the
+            # auto-hide ride uses (#135), so the two never disagree. Qt's logical geometry * dpi below
+            # misplaces a scaled monitor that doesn't start at 0 (a 150% screen under a 100% primary).
+            if _valid_monitor_rect(taskbar_info.monitor_rect):
+                return not autohide_bar_hidden(taskbar_info.rect, taskbar_info.monitor_rect,
+                                               taskbar_info.get_edge_position())
             screen = taskbar_info.get_screen()
             if not screen: return False
 

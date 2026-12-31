@@ -30,6 +30,7 @@ from netspeedtray import constants
 from netspeedtray.utils.config import stable_pseudonym
 # We import taskbar_utils for low-level detection
 from netspeedtray.utils import taskbar_utils
+from netspeedtray.utils.window_state import existing_hwnd
 from netspeedtray.utils.taskbar_utils import (TaskbarInfo, get_taskbar_info, is_small_taskbar,
                                               horizontal_taskbar_strip, vertical_taskbar_strip)
 
@@ -429,6 +430,53 @@ def widgets_button_span_x(taskbar_info: Any, dpi_scale: float,
             taskbar_utils.physical_to_logical(rect[2], x_origin, scale))
 
 
+def left_end_is_free(taskbar_info: Any, screen: Any, align: Optional[int],
+                     scale: Optional[float] = None) -> Tuple[bool, Optional[Tuple[float, float]]]:
+    """Whether the LEFT end of a top/bottom taskbar is free for the left-anchor pin, and the
+    Widgets/weather button's x span (logical px) when one is there. ``(False, None)`` when the left
+    end is not free: a Win10-style bar with a task list at the left end, a left-aligned Win11
+    bar (TaskbarAl = 0; Start + apps grow from the left), or a mirrored (right-to-left Windows)
+    bar whose tray/clock sits in the bar's LEFT half - the pin then falls back to the normal
+    tray spot. A Widgets button in the bar's RIGHT half belongs to the tray end (a left-aligned bar
+    puts it beside the tray), which says the same thing when the registry read failed.
+    ``scale``: the one the physical rects convert with - the placement's (PositionManager.
+    placement_scale, #695), so the tray midpoint and the button span are in the same logical px the
+    widget is placed in; None falls back to the taskbar's own ``dpi_scale``."""
+    if taskbar_utils.valid_rect(getattr(taskbar_info, "tasklist_rect", None)) is not None:
+        return False, None
+    if align == 0:
+        return False, None
+    screen = screen if screen is not None else taskbar_info.get_screen()
+    geo = screen.geometry() if screen is not None else None
+    if geo is None:
+        return True, None
+    if scale and scale > 0:
+        dpi = scale
+    else:
+        dpi = taskbar_info.dpi_scale if taskbar_info.dpi_scale and taskbar_info.dpi_scale > 0 else 1.0
+    x_origin = taskbar_utils.screen_origin(taskbar_info)[0]
+    # A mirrored (right-to-left Windows) taskbar keeps the clock at the LEFT end: the left end is
+    # the tray end there, exactly as on a left-aligned bar. The tray rect's centre in the bar's
+    # left half is the same "the tray side owns this end" test the Widgets button's span makes
+    # below for the button beside the tray - with Widgets off, the tray is the only tell. A
+    # degenerate rect (a just-restarted Explorer reports (0,1032,0,1032) for seconds) is no
+    # answer: valid_rect drops it and the pin keeps its bar-edge / last-good anchor meanwhile.
+    try:
+        tray = taskbar_utils.valid_rect(taskbar_info.get_tray_rect())
+    except Exception:
+        tray = None
+    if tray is not None:
+        tray_mid = taskbar_utils.physical_to_logical((tray[0] + tray[2]) / 2.0, x_origin, dpi)
+        if tray_mid < geo.left() + geo.width() / 2.0:
+            return False, None
+    span = widgets_button_span_x(taskbar_info, dpi, x_origin)
+    if span is not None and (span[0] + span[1]) / 2.0 > geo.left() + geo.width() / 2.0:
+        # The button beside the tray is the tray end's, not the left end's (the same test
+        # _calculate_horizontal_position applies before stepping left of it).
+        return False, None
+    return True, span
+
+
 class ScreenUtils:
     """Provides static utility methods for screen-related operations using Qt."""
     @staticmethod
@@ -491,6 +539,10 @@ class PositionCalculator:
         # whether the switch to Qt's ratio was logged. A screen whose scales agree has no entry, and
         # never resets another screen's (a stuck screen beside a healthy one must still settle).
         self._scale_mismatch: Dict[Any, Tuple[tuple, float, bool]] = {}
+        # Screens whose two scales have agreed at least once this session. A disagreement on a screen
+        # never seen agreeing is no live change Qt is about to catch up with - it is how Qt runs here
+        # (QT_ENABLE_HIGHDPI_SCALING=0, a launch after the #695 standby): Qt's ratio from the start.
+        self._scale_agreed: set = set()
         self._clock: Callable[[], float] = time.monotonic
 
     def placement_scale(self, taskbar_info: TaskbarInfo, screen: Any) -> float:
@@ -506,8 +558,12 @@ class PositionCalculator:
         return self._scale_state(taskbar_info, screen)[0]
 
     def scale_settling(self, taskbar_info: TaskbarInfo, screen: Any) -> bool:
-        """True while the two scales disagree but the grace hasn't run out: the placement is still on
-        the taskbar's scale and may be about to move, so a locked spot must not be recorded from it."""
+        """True while the two scales disagree but the grace hasn't run out, so a locked spot must not be
+        recorded from this placement. On a screen that agreed before, the placement is still on the
+        taskbar's scale and may be about to move. On a screen never seen agreeing the placement uses
+        Qt's ratio at once, but the disagreement may still be a live change the launch landed in the
+        middle of (Qt catching up a moment later): a spot recorded then would be keyed and placed at
+        the transient scale. Past the grace, a disagreement there is how Qt runs (NoDpi, #695)."""
         return self._scale_state(taskbar_info, screen)[1]
 
     def _scale_state(self, taskbar_info: Any, screen: Any) -> Tuple[float, bool]:
@@ -523,10 +579,24 @@ class PositionCalculator:
         screen_id = name if isinstance(name, str) else None
         if abs(qt_scale - os_scale) < 1e-3:
             self._scale_mismatch.pop(screen_id, None)
+            self._scale_agreed.add(screen_id)
             return os_scale, False
         key = (round(os_scale, 3), round(float(qt_scale), 3))
         now = self._clock()
         entry = self._scale_mismatch.get(screen_id)
+        if screen_id not in self._scale_agreed:
+            # Out of step since the first look (VM pass 4: under QT_ENABLE_HIGHDPI_SCALING=0 the first
+            # 5 s placed the widget at physical / 1.5 while Qt's logical px ARE physical, and the #24
+            # yield judged that spot - converted at 1.5 - against a width in Qt's px). The grace is for
+            # a live change on a screen that agreed before; here there is nothing to wait for.
+            if entry is None or entry[0] != key or not entry[2]:
+                logger.info("Qt's display scale (%s) differs from the taskbar's (%s) from the start; "
+                            "placing the widget with Qt's (#695).", round(float(qt_scale), 3),
+                            round(os_scale, 3))
+                entry = (key, now, True)
+                self._scale_mismatch[screen_id] = entry
+            # Placed with Qt's at once; only the Lock-position record waits out the grace (scale_settling).
+            return float(qt_scale), (now - entry[1]) * 1000.0 < constants.timeouts.QT_SCALE_MISMATCH_GRACE_MS
         if entry is None or entry[0] != key:
             self._scale_mismatch[screen_id] = (key, now, False)
             return os_scale, True
@@ -1040,6 +1110,19 @@ class PositionManager(QObject):
         self._last_seen_tray: Optional[tuple] = None
         self._last_dock_owner: int = 0   # taskbar HWND of the last dock that started a settle window
         self._owner_set_to: int = 0      # taskbar HWND _ensure_taskbar_owner last set as the owner
+        # The owner was put back on the HIDDEN widget (restore_owner_while_hidden): that re-dock had
+        # no HWND_TOPMOST seat, settle or pin re-place - the next ensure_topmost on a visible widget
+        # owes them, though it finds the owner already set.
+        self._seat_owed: bool = False
+        # (widget band, taskbar band) at the first refused owner set of the current episode (None: no
+        # refusal since the last dock). Logged once per episode, whatever GetWindowBand reads later.
+        self._owner_refused: Optional[tuple] = None
+        # Refused owner sets in a row with the bar in the desktop band and the widget above it, the
+        # escapes from that state tried this session, and whether one is queued (_escape_raised_band).
+        self._owner_stuck_refusals: int = 0
+        self._band_escapes: int = 0
+        self._band_escape_pending: bool = False
+        self._band_escapes_spent_logged: bool = False
         # Start of the current continuous on-top stretch (is_buried_behind_taskbar);
         # None while we have not verified we are on top. Gates backoff retirement.
         self._on_top_since: Optional[float] = None
@@ -1121,6 +1204,31 @@ class PositionManager(QObject):
         # the background, and when (_refresh_trayless_bar_layout).
         self._trayless_probe_key: Optional[tuple] = None
         self._trayless_probe_at: float = 0.0
+        # The left-anchor pin (the reworked PR): the bar whose Widgets box the pin last requested a
+        # probe for, and when (_refresh_left_anchor_layout - same shape as the tray-less refresh).
+        self._left_anchor_probe_key: Optional[tuple] = None
+        self._left_anchor_probe_at: float = 0.0
+        # Taskbar HWNDs whose one-shot 250 ms first-sight layout wait already ran, so a bar whose
+        # probe keeps failing retries in the background without stalling the UI every 30 s.
+        self._left_anchor_waited_hwnds: set[int] = set()
+        # Cached left-anchored state from the last placement (_apply_geometry), so paintEvent does
+        # not re-read the taskbar alignment registry or tray rect on every repaint.
+        self._left_anchored: bool = False
+        # The last GOOD anchor the pin computed for a bar: (the bar SCREEN's device name, base x in
+        # logical px, the taskbar's DPI scale, the screen geometry it was read at) - kept while the
+        # Widgets button is enabled but its span is still unknown (an Explorer restart, or a
+        # re-probe on the same screen: the probe is pending). In memory only - it covers a restart
+        # or a re-probe within this run, not a fresh app start, which has nothing cached and falls
+        # back to the bar edge until its first probe answers (round-4 review). _left_anchor_base_x
+        # keeps this anchor instead of falling back to the bar's left edge, which would sit the
+        # widget on the weather button until the probe lands. Keyed by SCREEN, not the taskbar HWND
+        # (PR #604 third-round review): an Explorer restart's fresh HWND is exactly when the anchor
+        # is needed, and a HWND key lost it - the screen keeps it across the restart. Stored with
+        # the scale and geometry it was read at: a DPI or geometry change (see
+        # _left_anchor_last_good_get) invalidates the stored logical x.
+        # (screen name, anchor x, (the taskbar's scale, the scale the x was converted with), geometry)
+        self._left_anchor_last_good: Optional[
+            Tuple[str, int, Tuple[float, float], Tuple[int, int, int, int]]] = None
         # The Widgets re-enable (widgets_toggle_generation's on_at) the primary's follow-up probe ran for.
         self._primary_interim_probe_for: Optional[float] = None
         from netspeedtray.core.app_overlap_yield import AppOverlapYield
@@ -1226,6 +1334,12 @@ class PositionManager(QObject):
             # meanwhile) instead of moving to the off-bar fallback spot (rc.2 W5).
             if self.holding_for_taskbar(self._state.taskbar_info):
                 return
+
+            # Left-anchor pin: keep the docked bar's Widgets/weather box current so the anchor
+            # re-derives from the current button rect (a placement pass re-runs below either way).
+            # Before the lock: Lock position only stops drags for a pinned widget, and the pin
+            # outranks the locked spot in _apply_geometry, so its anchor must stay current.
+            self._refresh_left_anchor_layout(self._state.taskbar_info)
 
             tray_ready = self._tray_rect_ready()
             # Lock position (#647): the recorded spot, never the tray-relative one - a tray icon that
@@ -1705,7 +1819,8 @@ class PositionManager(QObject):
         layout has none yet - the spot the normal placement gives now, which is where the widget is.
         False (the caller places it normally) when the lock is off or doesn't apply. A recorded spot
         that no longer fits on the bar falls back to the normal placement, logged once, and is kept:
-        it applies again once the bar is back."""
+        it applies again once the bar is back. While the left-end pin applies, no new spot is recorded
+        (the pin places the widget; a spot recorded before pinning is kept for unpinning)."""
         self._forget_lock_records_if_saved_unlocked()
         if not self._lock_on():
             return False
@@ -1731,6 +1846,16 @@ class PositionManager(QObject):
         if normal is None:
             return False
         pos, status = self._locked_spot(info, size, normal)
+        # The left-end pin governs where a pinned widget sits (_apply_geometry outranks the locked x
+        # with it), and Lock only stops its drags: with no spot recorded for this layout yet, record
+        # NONE - the normal (tray-side) spot recorded now is a place the widget never was. A spot
+        # recorded before pinning is kept, so unpinning returns there.
+        # Asked only in the two branches below that need it - an applied recorded spot does not.
+        def pinned() -> bool:
+            return (bool(self._state.config.get('pin_left_edge', False))
+                    and self.left_anchor_spot_x(info) is not None)
+        if status == "none" and pinned():
+            return False
         if status == "none":
             wait = self._lock_record_wait(info)
             if wait is not None:
@@ -1743,7 +1868,10 @@ class PositionManager(QObject):
             self._record_lock(info, size, normal)
             pos = normal
         elif pos is None:
-            if self._lock_fallback_logged != status:
+            if pinned():
+                # The pin places the widget, not the tray-side fallback: nothing to warn about.
+                self._lock_fallback_logged = None
+            elif self._lock_fallback_logged != status:
                 if status == _LOCK_APPS_REACH:   # routine as apps come and go: not a warning
                     self._logger.info("Lock position: %s - placed clear of them until they leave.", status)
                 else:
@@ -1779,8 +1907,283 @@ class PositionManager(QObject):
             return True
         return False
 
-    def _apply_geometry(self, x: int, y: int) -> None:
+    # --- Left-anchor pin (Settings > Widget, `pin_left_edge`) -----------------------------------
+    #
+    # The pin anchors the widget to the FIRST shell thing on the LEFT of a top/bottom taskbar -
+    # the Widgets/weather button's right edge when one is there, else the bar's left edge -
+    # LEFT_ANCHOR_GAP_PX off it. When the bar's left end is not free (a Win10-style bar with its
+    # task list there, a left-aligned Win11 bar: Start + apps right at the left end, or a mirrored
+    # RTL bar with the clock at the left end) the pin falls back to the normal tray spot, and on a
+    # side bar it does not apply at all (the setting is greyed out there). While the widget floats
+    # (Free Move, or free-float on a taskbar-less display) the pin steps aside entirely - the user
+    # is placing it by hand (the Widget page's card greys out with the reason while Free Move is
+    # on). A drag while pinned saves `left_anchor_drag_dx` - measured FROM the anchor, never from
+    # tray_offset_x - and Reset position clears it.
+
+    def _left_anchor_base_x(self, taskbar_info: Optional[TaskbarInfo],
+                            screen: Any = None) -> Optional[int]:
+        """The left anchor for a pinned widget on this bar, in logical px: the Widgets/weather
+        button's right edge when one is at the left end, else the bar's left edge (a top/bottom bar
+        spans its screen). None when the pin does not apply to this bar (see left_end_is_free) or
+        there is no real taskbar to anchor to."""
+        if taskbar_info is None or not getattr(taskbar_info, "hwnd", 0) or screen is None:
+            return None
+        try:
+            edge = taskbar_info.get_edge_position()
+        except Exception:
+            return None
+        if edge not in (constants.taskbar.edge.TOP, constants.taskbar.edge.BOTTOM):
+            return None   # side bars stay out of scope (the option is greyed out for them)
+        # The placement's scale (#695): when Qt's ratio stays out of step with the taskbar's, the
+        # tray-side placement converts the physical rects with Qt's - the pin must too, or its
+        # anchor (and the free-left-end test) lands in different px than the widget is placed in.
+        # Read on the SAME screen the free-left-end test measures against: one coordinate space,
+        # even when the screen handed in is not the bar's own (VM pass 2.3.1, bug 4).
+        scale = self._calculator.placement_scale(taskbar_info, screen)
+        free, span = left_end_is_free(taskbar_info, screen, self._read_taskbar_alignment(), scale)
+        if not free:
+            return None
+        if span is not None:
+            base = int(round(span[1]))
+            self._left_anchor_last_good_store(taskbar_info, screen, base, scale)
+            return base
+        # No Widgets button known. There may be none (or Widgets is off) - the first shell thing on
+        # the left is then the bar's left edge itself. But while the button is ENABLED and its span
+        # is merely UNKNOWN (an Explorer restart, or a re-probe on the same screen: the probe is
+        # pending), falling back to the bar edge would sit the widget ON the weather button until
+        # the probe lands: keep the LAST GOOD anchor for this bar's SCREEN instead - in memory
+        # only, so it covers a restart or a re-probe within this run, not a fresh app start (that
+        # has nothing cached; the bar edge stands until its first probe answers) (round-4 review).
+        # The layout refresh keeps this bar's probe current, so the real button's edge re-anchors
+        # the widget the moment the probe answers; a button that appears, moves or changes width
+        # re-anchors off its edge the same way.
+        if taskbar_utils.widgets_button_enabled():
+            base = self._left_anchor_last_good_get(taskbar_info, screen, scale)
+            if base is not None:
+                return base
+        return int(screen.geometry().left())
+
+    def _left_anchor_last_good_store(self, taskbar_info: TaskbarInfo, screen: Any, base: int,
+                                     scale: Optional[float] = None) -> None:
+        """Remember the last GOOD anchor under the bar screen's device name (the reworked pin's
+        probe-pending stand-in, PR #604 third-round review), together with the scales and the
+        screen geometry it was read at - the things that would make the stored LOGICAL x stale, so
+        _left_anchor_last_good_get can drop it when any changes. The scales: the taskbar's own
+        (the button's physical size follows it) and the one the x was converted with (``scale``,
+        the placement's - #695: Qt's ratio once it stays out of step with the taskbar's)."""
+        try:
+            name = screen.name()
+        except Exception:  # noqa: BLE001 - a mocked / dying screen: nothing worth caching
+            return
+        dpi = taskbar_info.dpi_scale if taskbar_info.dpi_scale and taskbar_info.dpi_scale > 0 else 1.0
+        converted = scale if scale and scale > 0 else dpi
+        try:
+            geo = screen.geometry()
+            geo_key = (int(geo.left()), int(geo.top()), int(geo.width()), int(geo.height()))
+        except Exception:  # noqa: BLE001
+            geo_key = (0, 0, 0, 0)
+        self._left_anchor_last_good = (name, base, (dpi, converted), geo_key)
+
+    def _left_anchor_last_good_get(self, taskbar_info: TaskbarInfo, screen: Any,
+                                   scale: Optional[float] = None) -> Optional[int]:
+        """The cached last-good anchor for this bar's screen, or None: no anchor for THIS screen
+        yet, or it went stale. Keyed by the screen (not the taskbar HWND), so an Explorer restart's
+        fresh HWND on the same screen still hits - that restart is exactly when the anchor is
+        needed. A DPI scale or a geometry change (resolution, arrangement, a scale change) drops
+        it: the cached logical x was read at the old scale / arrangement and could sit anywhere.
+        That includes the placement scale (``scale``, #695) switching between the taskbar's and
+        Qt's: the same physical edge is a different logical x under each."""
+        cached = self._left_anchor_last_good
+        if cached is None or screen is None:
+            return None
+        name, base, (dpi, converted), geo_key = cached
+        try:
+            if screen.name() != name:
+                return None
+            geo = screen.geometry()
+            if (int(geo.left()), int(geo.top()), int(geo.width()), int(geo.height())) != geo_key:
+                return None
+        except Exception:  # noqa: BLE001 - a mocked / dying screen
+            return None
+        cur_dpi = taskbar_info.dpi_scale if taskbar_info.dpi_scale and taskbar_info.dpi_scale > 0 else 1.0
+        cur_converted = scale if scale and scale > 0 else cur_dpi
+        if abs(cur_dpi - dpi) > 1e-3 or abs(cur_converted - converted) > 1e-3:
+            return None
+        return base
+
+    def left_anchor_spot_x(self, taskbar_info: Optional[TaskbarInfo] = None,
+                           screen: Any = None) -> Optional[int]:
+        """Where a left-anchored widget is placed: anchor + LEFT_ANCHOR_GAP_PX, WITHOUT the user's
+        drag offset (``left_anchor_drag_dx``). None when the pin does not apply - while the widget
+        floats (Free Move / free-float: the user is placing it by hand, the same test
+        _app_overlap_context makes) or on a bar the pin cannot serve - the drag path and the #24
+        yield use that to fall back to the normal tray-side behaviour. ``screen``: the target
+        screen (the incoming position's probe in _apply_geometry); defaults to ``taskbar_info``'s
+        own screen when a bar is handed in (the #24 yield judges THAT bar, and the widget can sit on
+        another screen for a moment), else to the widget's."""
+        if self.is_floating():
+            return None   # Free Move / free-float: the pin steps aside while the widget floats
+        info = taskbar_info if taskbar_info is not None else self._state.taskbar_info
+        if screen is None and taskbar_info is not None:
+            try:
+                screen = taskbar_info.get_screen()
+            except Exception:
+                screen = None
+        if screen is None:
+            try:
+                screen = self._state.widget.screen()
+            except Exception:
+                screen = None
+        base = self._left_anchor_base_x(info, screen)
+        if base is None:
+            return None
+        return base + constants.layout.LEFT_ANCHOR_GAP_PX
+
+    def is_left_anchored(self) -> bool:
+        """Whether the widget was placed at the left end (`pin_left_edge` applying)."""
+        return bool(self._state.config.get('pin_left_edge', False)) and self._left_anchored
+
+    def _left_anchor_drag_dx(self) -> int:
+        """The user's drag offset from the left anchor (``left_anchor_drag_dx``, clamped >= 0)."""
+        value = self._state.config.get("left_anchor_drag_dx",
+                                       constants.config.defaults.DEFAULT_LEFT_ANCHOR_DRAG_DX)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            return 0
+        return value
+
+    def _left_anchor_drag_x(self, spot: int, screen: Any = None,
+                            taskbar_info: Optional[TaskbarInfo] = None) -> int:
+        """The anchored spot plus the user's drag offset (``left_anchor_drag_dx``), clamped to the
+        same right limit the drag itself uses (PositionCalculator.constrain_drag_position): the
+        TRAY's left edge minus the widget width and TRAY_EDGE_MIN_GAP_PX - not the screen edge, so
+        an offset saved near the tray cannot land on the clock after a monitor change, or when the
+        tray grows (a new tray icon, an IME indicator) (PR #604 third-round review). With no tray
+        rect known (a secondary bar has none - a known limit) the bar's screen edge stands, as
+        before. A wide offset saved on one monitor (say a 2560 px bar) must not end up off-screen
+        on a narrower one (a 1920 px bar) - the off-screen recovery cannot clear it, because the
+        offset is measured FROM the anchor and would only be re-saved by another drag. Mirrors the
+        clamp the drop path saves with (input_handler). ``taskbar_info``: the bar the spot was
+        anchored on - the #24 yield's (``_app_overlap_info``), which can be fresher than the
+        placement's snapshot; defaults to the placement's."""
+        x = spot + self._left_anchor_drag_dx()
+        try:
+            info = taskbar_info if taskbar_info is not None else self._state.taskbar_info
+            if screen is None:
+                screen = info.get_screen() if info is not None else None
+            geo = screen.geometry() if screen is not None else None
+            width = max(int(self._state.widget.width()), 0)
+            right_limit = geo.left() + geo.width() - width if geo is not None else None
+            if info is not None and right_limit is not None:
+                tray = taskbar_utils.valid_rect(info.get_tray_rect())
+                if tray is not None:
+                    # The placement's scale (#695) - the one the drag constraint and the drop
+                    # clamp (input_handler) convert the tray edge with - read on the screen the
+                    # anchor was converted on (_left_anchor_base_x), so spot and limit share px.
+                    dpi = self._calculator.placement_scale(info, screen)
+                    tray_limit = round(tray[0] / dpi) - width - constants.layout.TRAY_EDGE_MIN_GAP_PX
+                    # Never pull the widget LEFT of its anchored spot: a degenerate tray rect (a
+                    # just-restarted Explorer reports (0, 1032, 0, 1032) for seconds) must not
+                    # re-anchor the widget at the tray - the clamp only caps the drag offset's
+                    # reach to the right.
+                    right_limit = min(right_limit, max(tray_limit, spot))
+            if right_limit is not None:
+                x = min(x, right_limit)
+        except Exception as e:  # noqa: BLE001 - a clamped position is best-effort
+            self._logger.debug("left-anchor drag-offset clamp skipped: %s", e)
+        return x
+
+    def _refresh_left_anchor_layout(self, taskbar_info: Optional[TaskbarInfo]) -> None:
+        """Keep THIS bar's Widgets/weather button box current for a left-anchored widget (the pin):
+        the anchor is that button's right edge when one is there, so its rect must be. Requests a
+        layout probe - on FIRST sight of the bar (startup, a TaskbarCreated's fresh HWND) a one-shot
+        slot probe with a short bounded wait so the first placement anchors off the real button;
+        afterwards a background-queue probe (never the slot - the #24 yield and the side-bar
+        placement own it) at most every TRAYLESS_BAR_LAYOUT_REFRESH_S and on a Widgets toggle flip
+        (the gen is in the key). The next placement pass (the 1 s refresh, TaskbarCreated's
+        staggered refreshes) re-derives the anchor from whatever the probe answers: a button that
+        appears, moves or changes width re-anchors the widget."""
+        try:
+            if not self._state.config.get('pin_left_edge', False):
+                return
+            info = taskbar_info if taskbar_info is not None else self._state.taskbar_info
+            if info is None or not getattr(info, "hwnd", 0):
+                return
+            if self.left_anchor_spot_x(info) is None:
+                return   # the pin does not apply to this bar - no anchor to keep current
+            hwnd = int(info.hwnd)
+            flips, on_at = taskbar_utils.widgets_toggle_generation()
+            key = (hwnd, taskbar_utils.dock_signature(info), flips)
+            now = time.monotonic()
+            grace_end = on_at + constants.timeouts.WIDGETS_REENABLE_GRACE_S if on_at is not None else None
+            follow_up = grace_end is not None and self._left_anchor_probe_at < grace_end <= now
+            if (key == self._left_anchor_probe_key and not follow_up
+                    and now - self._left_anchor_probe_at < constants.timeouts.TRAYLESS_BAR_LAYOUT_REFRESH_S):
+                return
+            self._left_anchor_probe_key, self._left_anchor_probe_at = key, now
+            apps, widgets, pending = taskbar_utils.taskbar_layout_snapshot(hwnd)
+            if pending:
+                return   # a probe is in flight; it answers the next placement pass
+            if apps is None and widgets is None:
+                if hwnd not in self._left_anchor_waited_hwnds:
+                    # First sight of this bar HWND (startup, a TaskbarCreated's fresh HWND): a
+                    # one-shot slot probe with a short bounded wait, so the FIRST pinned placement
+                    # anchors off the real button instead of flashing on it until a background probe
+                    # lands - the same L1 precedent as the side-bar placement's first decision. Keyed
+                    # to the HWND so a bar whose probe keeps failing never stalls the UI every 30 s.
+                    self._left_anchor_waited_hwnds.add(hwnd)
+                    taskbar_utils.request_taskbar_layout_probe(hwnd)
+                    taskbar_utils.wait_for_taskbar_layout(
+                        hwnd, constants.timeouts.SIDE_BAR_FIRST_LAYOUT_WAIT_MS / 1000.0)
+                else:
+                    taskbar_utils.request_background_layout_probe(hwnd)
+            else:
+                # A box is already known: refresh it on the background queue (never the slot - the
+                # #24 yield and the side-bar placement own it), so a button that widens / moves is
+                # followed on the next placement pass.
+                taskbar_utils.request_background_layout_probe(hwnd)
+        except Exception as e:  # noqa: BLE001 - never break placement over a probe request
+            self._logger.debug("left-anchor layout refresh failed: %s", e)
+
+    def _apply_geometry(self, x: int, y: int, *, use_left_anchor_drag: bool = True) -> None:
         """Moves the widget to (x, y) unless it is already there (no redundant OS calls)."""
+        # Left-anchor pin (Settings > Widget, `pin_left_edge`): anchor the widget to the FIRST
+        # shell thing on the LEFT of its taskbar - the Widgets/weather button's right edge when
+        # one is there, else the bar's left edge - LEFT_ANCHOR_GAP_PX off it, plus the user's
+        # drag offset (left_anchor_drag_dx). Applied HERE - the single funnel every placement
+        # path ends in (saved free-move spot, free-float, calculated, substitute-tray) - so the
+        # pin outranks them all while it applies, and each re-placement re-derives the anchor
+        # from the CURRENT bar layout: a Widgets button that appears, moves or widens re-anchors
+        # on the next pass. The screen is picked from the incoming position - never clamping y
+        # to 0: a monitor arranged fully above the primary has a negative y-range, and a clamped
+        # probe would land in the primary - so a "Show on all taskbars" mirror pins to its own
+        # screen's bar. When the pin does not apply to this bar (a side bar, or a bar whose left
+        # end is not free: left-aligned / Win10-style), it is IGNORED for placement and the
+        # path's own spot - the normal tray spot - stands.
+        anchored = False
+        if self._state.config.get('pin_left_edge', False):
+            try:
+                widget_w = self._state.widget.width()
+                # Probe the incoming position itself: the pin follows the screen the placement
+                # targeted, so a mirror re-anchors on its own screen after a topology change.
+                probe = QPoint(int(x) + max(int(widget_w) // 2, 0), int(y))
+                screen = QApplication.screenAt(probe)
+                if screen is None:
+                    screen = self._state.widget.screen() or QApplication.primaryScreen()
+                spot = self.left_anchor_spot_x(screen=screen)
+                if spot is not None:
+                    x = self._left_anchor_drag_x(spot, screen) if use_left_anchor_drag else spot
+                    anchored = True
+            except Exception:
+                self._logger.debug("Left-anchor pin could not resolve an anchor; keeping x=%s", x)
+        if anchored != self._left_anchored:
+            self._left_anchored = anchored
+            # The paint reads it (slack_on_right: which side the spare width goes): repaint now, not
+            # on the next data tick, or the readout sits on the wrong side until then. The widget is
+            # the main one or a mirror - each paints from its own manager's flag, nothing cached.
+            try:
+                self._state.widget.update()
+            except Exception:  # noqa: BLE001 - a dying / mocked widget: the next paint catches up
+                pass
         new_rect = QRect(x, y, self._state.widget.width(), self._state.widget.height())
 
         # A drag owns the position until its drop saves the new spot. Not every reposition path checks
@@ -2055,6 +2458,26 @@ class PositionManager(QObject):
         button's padding, instead of left of it (AppOverlapYield.retreated, rc.3)."""
         return self._app_yield.retreated
 
+    def app_yield_holds_first_show(self) -> bool:
+        """True while a HIDDEN widget must wait for the yield's first reading of its bar before it is
+        shown (a pinned spot, VM pass 2.3.1 bug A - AppOverlapYield.holds_first_show)."""
+        return self._app_yield.holds_first_show
+
+    def app_yield_vetoes_show(self) -> bool:
+        """Judge, then show: the HIDDEN widget has just been placed for its show - True (and yielded
+        again) when the app buttons of the last reading reach the spot it now sits at. The pinned
+        context only (AppOverlapYield.vetoes_show); VM pass 2.3.1 #3, bug C: a return judged at one
+        spot showed the widget at another, over Start."""
+        widget = self._state.widget
+        try:
+            left = float(widget.pos().x())
+            width = float(widget.width())
+        except Exception:
+            return False
+        if width <= 0:
+            return False
+        return self._app_yield.vetoes_show((left, left + width))
+
     def is_yielding_to_apps(self) -> bool:
         """True while the widget steps aside for app buttons that reach it (#24)."""
         return self._app_yield.yielded
@@ -2072,18 +2495,21 @@ class PositionManager(QObject):
         the rest of this session, and True; otherwise the yield stays on (#373) and False."""
         return self._app_yield.suspend_for_session()
 
-    def _persist_app_drop(self, value: Optional[int]) -> None:
-        self._state.config["app_overlap_drop_offset"] = value
+    def _persist_app_drop(self, value: Optional[int], key: Optional[str] = None) -> None:
+        target = key if key is not None else self._app_yield.drop_config_key
+        self._state.config[target] = value
         if self.on_app_yield_persist is not None:
-            self.on_app_yield_persist({"app_overlap_drop_offset": value})
+            self.on_app_yield_persist({target: value})
 
     def _app_overlap_context(self):
         """The yield's view of the widget. A string when it must not yield (the reason, for the log):
         not a native Win11 TOP/BOTTOM bar (side bars, ExplorerPatcher / Win10 bars with a real task
         list), floating, or the user turned the setting off and the bar has no second default spot
-        (with one, the context carries ``may_hide=False``: the full-bar fallback only); NO_TASKBAR with no taskbar at all (only
-        reached once holding_for_taskbar's own hold has run out - _execute_refresh returns before it);
-        BUSY while the widget is dragged or its menu is open."""
+        (with one, the context carries ``may_hide=False``: the full-bar fallback only); NO_TASKBAR
+        with no taskbar at all (only reached once holding_for_taskbar's own hold has run out -
+        _execute_refresh returns before it); BUSY while the widget is dragged or its menu is open.
+        With the left-anchor pin on (and applying to this bar), the context judges the ANCHORED
+        left spot instead of the tray side (#24 on that side - _pinned_overlap_context)."""
         from netspeedtray.core.app_overlap_yield import BUSY, NO_TASKBAR, OverlapContext
         # Off (2.2.1 item 6): no hiding, but the full-bar fallback still keeps the widget off the app
         # buttons when the tray spot is clear - so a context (may_hide=False) is built while there IS a
@@ -2106,6 +2532,24 @@ class PositionManager(QObject):
             return "this taskbar has a classic task list"
         if self._widget_busy():
             return BUSY
+        # The left-anchor pin: the anchored spot is judged exactly like the tray side's widget spot -
+        # a centred bar with lots of apps grows until its buttons reach the left end, so a
+        # left-anchored widget yields (hides) there and returns when room comes back (#24).
+        # _pinned_overlap_context is asked FIRST (PR #604 third-round review): when the pin is on
+        # but does NOT apply to this bar (side bar, left-aligned / Win10 fallback: the widget sits
+        # at the normal tray spot) it returns None and the tray-side judgement below runs as before
+        # - INCLUDING its watch probe for a left-aligned bar with Widgets on while hiding is off,
+        # so the not-applying fallback behaves exactly like the normal tray spot (an early "setting
+        # is off" return used to skip it). When the pin DOES apply and hiding is off, the pinned
+        # path stands down like the tray side does when there is no second spot: the pinned context
+        # has no stepped / tray-spot pair for the full-bar fallback to weigh, so a context would
+        # keep the yield attached - and probing - for nothing.
+        if self._state.config.get('pin_left_edge', False):
+            pinned = self._pinned_overlap_context(info, may_hide, OverlapContext, BUSY)
+            if pinned is not None:
+                if not may_hide:
+                    return "the 'Hide while app buttons cover the widget' setting is off"
+                return pinned
         widget = self._state.widget
         os_dpi = info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0
         dpi = self.placement_scale(info)   # #695: the scale the widget span below was placed with
@@ -2183,6 +2627,70 @@ class PositionManager(QObject):
                               layout_key=layout_key, stepped=stepped, tray_spot=tray_spot,
                               tray_spot_clear=tray_spot_clear, may_hide=may_hide,
                               tray_spot_text_known=text_known)
+
+    def _pinned_overlap_context(self, info: TaskbarInfo, may_hide: bool,
+                                OverlapContext, BUSY: str):
+        """The #24 yield's context for a LEFT-ANCHORED widget (the pin). The anchored spot is the
+        "widget spot" on that side: judged shown or hidden (rc.2 H3 - a hidden window is never
+        re-placed, so its stale spot must not keep it hidden) - when the app buttons' rect reaches
+        it the widget hides through the same visibility gate as the tray side, and it returns once
+        two clear readings PINNED_YIELD_RETURN_CONFIRM_MS apart confirm room - by
+        PINNED_YIELD_RETURN_JITTER_PX more than the usual gap after a borderline hide (jitter
+        hysteresis, VM pass 2.3.1 bug B), at the gap after a clear one (one app opening and closing
+        always brings it back). There is no second spot (no stepped/tray_spot pair): the
+        pin has a single place to be. ``None`` when the pin does not apply to this bar (the caller
+        then judges the normal tray spot); ``BUSY`` when the monitor's scale disagrees with the
+        taskbar snapshot - one coordinate space per judgement, as on the tray side. Dropping a
+        dragged pinned widget onto the app buttons saves ``left_anchor_drop_offset`` (the pinned
+        counterpart of ``app_overlap_drop_offset``) until seen clear once or reset."""
+        # The anchored spot from the Widgets box of the probe being judged, not the (up to a tick old)
+        # snapshot's: the button's label grows back with the room the apps leave, and a return judged
+        # off the compact button showed a mirror 156 px further right - over Start (VM pass 2.3.1 #3,
+        # bug C). The placement that follows reads the same cache.
+        info = taskbar_utils.with_current_widgets_box(info)
+        spot = self.left_anchor_spot_x(info)
+        if spot is None:
+            return None
+        widget = self._state.widget
+        width = float(widget.width())
+        if width <= 0:
+            return None
+        # As on the tray side: the snapshot is checked against the OS scale NOW, while the UIA group
+        # converts with the scale the anchored span was placed with (#695 - Qt's ratio once it stays
+        # out of step), so the widget span and the app buttons are judged in one coordinate space.
+        os_dpi = info.dpi_scale if info.dpi_scale and info.dpi_scale > 0 else 1.0
+        dpi = self.placement_scale(info)
+        current = taskbar_utils.current_dpi_for_hwnd(int(info.hwnd))
+        if current is not None and abs(current - os_dpi) > 1e-3:   # OS snapshot vs OS now
+            return BUSY
+        dx = self._left_anchor_drag_dx()
+        anchored_x = self._left_anchor_drag_x(spot, taskbar_info=info)
+        drop_key = dx if dx != constants.config.defaults.DEFAULT_LEFT_ANCHOR_DRAG_DX else None
+        saved = self._state.config.get("left_anchor_drop_offset")
+        if self._app_yield_copy:
+            drop_key = saved = None
+        # The screen's Qt x origin: the UIA group is converted around it, the same space the
+        # anchored span is judged in (taskbar_utils.physical_to_logical, #373).
+        x_origin = taskbar_utils.screen_origin(info)[0]
+        align = self._read_taskbar_alignment()
+        try:
+            tray = info.get_tray_rect()
+            tray_left = int(tray[0]) if tray else None
+        except Exception:
+            tray_left = None
+        layout_key = (align, tray_left, taskbar_utils.widgets_button_enabled())
+        return OverlapContext(hwnd=int(info.hwnd), dpi=dpi, widget=(anchored_x, anchored_x + width),
+                              centered=None if align is None else align == 1,
+                              drop_key=drop_key,
+                              saved_drop=saved if isinstance(saved, int) else None,
+                              drop_config_key="left_anchor_drop_offset",
+                              layout_key=layout_key, stepped=None, tray_spot=None,
+                              may_hide=may_hide, x_origin=x_origin,
+                              return_jitter=float(constants.layout.PINNED_YIELD_RETURN_JITTER_PX),
+                              return_confirm_ms=constants.timeouts.PINNED_YIELD_RETURN_CONFIRM_MS,
+                              # Only while hiding is on: with it off the yield never hides the widget,
+                              # so holding its first show would only delay it.
+                              decide_before_show=may_hide)
 
     @staticmethod
     def _read_taskbar_alignment():
@@ -2298,23 +2806,35 @@ class PositionManager(QObject):
 
         # Otherwise, snap/constrain to taskbar
         res = self._calculator.constrain_drag_position(
-            pos, 
-            self._state.taskbar_info, 
+            pos,
+            self._state.taskbar_info,
             self._state.widget.size()
         )
-        return res if res else pos
+        res = res if res else pos
+        # Left-anchor pin: the drag slides the widget along the bar FROM the anchor, so it can
+        # never go left of anchor + LEFT_ANCHOR_GAP_PX - the offset (`left_anchor_drag_dx`) is
+        # clamped >= 0 live, and the widget cannot be dropped onto the shell button it is
+        # anchored off. When the pin does not apply to this bar (left-aligned / Win10 fallback,
+        # side bars) the spot is None and the tray-side drag rules stand.
+        if not self.is_floating() and self._state.config.get('pin_left_edge', False):
+            spot = self.left_anchor_spot_x()
+            if spot is not None:
+                res = QPoint(max(res.x(), spot), res.y())
+        return res
 
     def reset_to_default(self) -> None:
         """
         Resets the widget to its default position: clears the saved free-move spot AND the docked
         drag offsets (tray_offset_x / tray_offset_y - a docked drag's offset otherwise outlived every
-        reset), forgets the side-bar placement so it is decided afresh, and repositions.
+        reset; for a left-anchored widget, `left_anchor_drag_dx`, the drag offset measured from the
+        anchor), forgets the side-bar placement so it is decided afresh, and repositions.
         """
         defaults = constants.config.defaults
         self._state.config['position_x'] = None
         self._state.config['position_y'] = None
         self._state.config['tray_offset_x'] = defaults.DEFAULT_TRAY_OFFSET_X
         self._state.config['tray_offset_y'] = defaults.DEFAULT_TRAY_OFFSET_Y
+        self._state.config['left_anchor_drag_dx'] = defaults.DEFAULT_LEFT_ANCHOR_DRAG_DX
         self.forget_side_placement()
         self._last_applied_geometry = None
         # A locked widget is locked at the default spot from now on (#647): drop this layout's spot,
@@ -2329,6 +2849,9 @@ class PositionManager(QObject):
         self.update_position()
         self.ensure_topmost()
         self._app_yield.note_position_reset()
+        for key in ("app_overlap_drop_offset", "left_anchor_drop_offset"):
+            if self._state.config.get(key) is not None:
+                self._persist_app_drop(None, key=key)
 
     def move_to_default_for_session(self) -> bool:
         """
@@ -2353,7 +2876,7 @@ class PositionManager(QObject):
         if not pos:
             return False
         self._last_applied_geometry = None
-        self._apply_geometry(pos.x, pos.y)
+        self._apply_geometry(pos.x, pos.y, use_left_anchor_drag=False)
         return True
 
     def _ensure_taskbar_owner(self, hwnd: int) -> bool:
@@ -2383,12 +2906,180 @@ class PositionManager(QObject):
                 return False
             if (_GetWindowLongPtr(hwnd, _GWLP_HWNDPARENT) or 0) != tb_hwnd:
                 _SetWindowLongPtr(hwnd, _GWLP_HWNDPARENT, tb_hwnd)
+                # Read it back: Windows refuses an owner in another Z-band WITHOUT an error (a band-1
+                # window owned by a band-6 one keeps owner 0, last error 0 - local probe 2026-12-30).
+                # The taskbar sits in band 6 while Start / Task View is open, and an auto-hide bar
+                # can stay there after Start closes (VM pass 4, bug 2). A refused set is not a dock:
+                # no HWND_TOPMOST seat for it, and the next tick (or ride exit) tries again.
+                if (_GetWindowLongPtr(hwnd, _GWLP_HWNDPARENT) or 0) != tb_hwnd:
+                    bands = (_window_band(hwnd), _window_band(tb_hwnd))
+                    # Once per episode (first refusal -> next dock): a GetWindowBand call failing on
+                    # alternate ticks flips the pair between (1, 6) and (None, 6) and would log every
+                    # tick if the pair keyed the log.
+                    if self._owner_refused is None:
+                        self._owner_refused = bands
+                        self._logger.info("Docking to the taskbar was refused (widget Z-band %s, taskbar "
+                                          "Z-band %s) - retrying until the bands match again.", *bands)
+                    self._note_refused_owner(bands)
+                    return False
+                self._owner_stuck_refusals = 0
+                if self._owner_refused is not None:
+                    self._owner_refused = None
+                    self._logger.info("Docked to the taskbar again after a refused owner change.")
                 self._owner_set_to = tb_hwnd
                 self._logger.debug("Widget docked to taskbar HWND %s (owner Z-order).", tb_hwnd)
                 return True
         except Exception as e:
             self._logger.error("Failed to set taskbar owner: %s", e)
         return False
+
+    def _note_refused_owner(self, bands: tuple) -> None:
+        """Count a refused owner set toward the stuck-band escape. Only a KNOWN stuck state counts: the
+        widget above the desktop band while the bar is back in it - waiting cannot fix that, since
+        Windows moves an unowned window out of a raised band never, and refuses the owner that would
+        take it along. Any other refusal (the bar itself still raised: wait for it) restarts the count."""
+        widget_band, taskbar_band = bands
+        stuck = (widget_band is not None and taskbar_band is not None
+                 and widget_band > _ZBID_DESKTOP >= taskbar_band)
+        if not stuck:
+            self._owner_stuck_refusals = 0
+            return
+        self._owner_stuck_refusals += 1
+        if (self._owner_stuck_refusals < constants.timeouts.OWNER_STUCK_BAND_REFUSALS
+                or self._band_escape_pending):
+            return
+        if self._band_escapes >= constants.timeouts.OWNER_STUCK_BAND_ESCAPES_MAX:
+            if not self._band_escapes_spent_logged:
+                self._band_escapes_spent_logged = True
+                self._logger.warning("The widget is stuck in Z-band %s without its taskbar owner after %d "
+                                     "escapes this session - leaving it to burial recovery.",
+                                     widget_band, self._band_escapes)
+            return
+        # Out of the Z-order call that noticed it (a refresh tick, a ride's hide): it hides and may
+        # rebuild the window.
+        self._band_escape_pending = True
+        QTimer.singleShot(0, self._escape_raised_band)
+
+    def _escape_raised_band(self) -> None:
+        """Get a widget stuck above the desktop Z-band, unowned, back under its taskbar (VM pass 4, bug 2
+        follow-up). The owner was lost while the bar sat in band 6 (Qt drops it across a show / flag
+        change); once the bar is back in band 1 the widget is not taken along - nothing moves an
+        unowned window out of a raised band - and every owner set is refused across the bands.
+
+        1. Hide, then set the owner (cheap, same window). Shown again if it was visible.
+        2. Still refused: rebuild the native window (QWidget.destroy + create - same flags, styles and
+           geometry; a new window starts in the desktop band, checked with a throwaway window
+           2026-12-30), own it, and show it if it was visible. WinIdChange re-arms the shutdown
+           channel on the new handle.
+        The re-dock's HWND_TOPMOST seat is owed to the next ensure_topmost on the shown widget."""
+        self._band_escape_pending = False
+        try:
+            widget = self._state.widget
+            hwnd = existing_hwnd(widget)
+            tb_info = self._state.taskbar_info
+            tb_hwnd = int(tb_info.hwnd) if tb_info and tb_info.hwnd else 0
+            if not hwnd or not tb_hwnd or not win32gui.IsWindow(hwnd) or not win32gui.IsWindow(tb_hwnd):
+                return
+            if (_GetWindowLongPtr(hwnd, _GWLP_HWNDPARENT) or 0) == tb_hwnd:
+                return                                    # docked meanwhile
+            bands = (_window_band(hwnd), _window_band(tb_hwnd))
+            if not (bands[0] is not None and bands[1] is not None and bands[0] > _ZBID_DESKTOP >= bands[1]):
+                self._owner_stuck_refusals = 0            # no longer the stuck state: the normal retry
+                return
+            self._band_escapes += 1
+            self._owner_stuck_refusals = 0
+            was_visible = bool(widget.isVisible())
+            self._logger.info("The widget stayed in Z-band %s, unowned, after its taskbar returned to Z-band "
+                              "%s - re-docking it (escape %d of %d this session).", bands[0], bands[1],
+                              self._band_escapes, constants.timeouts.OWNER_STUCK_BAND_ESCAPES_MAX)
+            dismiss = getattr(widget, "dismiss_hover_card", None)
+            if callable(dismiss):
+                dismiss()   # a rebuild also rebuilds the native windows of Qt children; none stay up
+            if was_visible:
+                widget.setVisible(False)
+            how = "hide and re-own"
+            if not self._ensure_taskbar_owner(hwnd):
+                how = "rebuilt native window"
+                widget.destroy()
+                widget.create()
+                hwnd = existing_hwnd(widget) or int(widget.winId())
+                if not self._ensure_taskbar_owner(hwnd):
+                    self._logger.warning("Re-docking the widget out of Z-band %s failed (new window in Z-band "
+                                         "%s, taskbar in %s).", bands[0], _window_band(hwnd), bands[1])
+                    how = ""
+            if how:
+                self._seat_owed = True
+                self._logger.info("Widget re-docked out of the raised Z-band (%s, now Z-band %s).", how,
+                                  _window_band(hwnd))
+            if was_visible:
+                widget.setVisible(True)
+        except Exception as e:
+            self._logger.error("Escaping the raised Z-band failed: %s", e)
+
+    @staticmethod
+    def _owner_in_raised_band(hwnd: int, owner: int) -> bool:
+        """True when the widget or its owner sits ABOVE the desktop Z-band (Start / Task View open, or
+        an auto-hide bar Windows left in band 6 after Start closed). An owner dropped there cannot be
+        put back: Windows refuses an owner in another band, and a band-6 window without an owner
+        stays in band 6 - hidden from EnumWindows - until the bar's band changes (VM pass 4, bug 2).
+        Unknown bands (no API, a failed call) count as not raised: that is the pre-2.3.1 path."""
+        for h in (hwnd, owner):
+            band = _window_band(h) if h else None
+            if band is not None and band > _ZBID_DESKTOP:
+                return True
+        return False
+
+    def release_owner_for_show(self) -> None:
+        """
+        Drop the HIDDEN widget's taskbar owner just before Qt shows it for an auto-hide ride-in
+        (#624, VM pass 2.3.1 bug 2). Qt's show of an OWNED window waits on the owner's thread -
+        Explorer's, busy animating the very reveal the widget is meant to ride - so the GUI thread
+        froze for the whole slide-in and the widget appeared only once the bar was out (measured
+        live: 163-208 ms, the length of the slide; reproduced with a busy owner: a 2 s block).
+        Qt drops the owner across that show anyway (updateTransientParent), so dropping it first
+        changes nothing but the wait. Never reorders Z (owner field only).
+
+        The owner and the one HWND_TOPMOST seat come back through the normal ensure_topmost()
+        re-dock, which the widget defers to the refresh that runs once the bar is fully out.
+
+        NOT while the bar or the widget is in a raised Z-band (_owner_in_raised_band; VM pass 4,
+        bug 2): after Start on an auto-hide bar the bar can stay in band 6, and an owner dropped
+        there never came back - not on the next tick, not after an Explorer restart - and the
+        unowned band-6 window vanished from EnumWindows (--shutdown, the second launch and Setup's
+        graceful close could not find it). That ride-in show may wait on Explorer instead, as every
+        ride-in did before #624.
+        """
+        try:
+            hwnd = int(self._state.widget.winId())
+            owner = int(_GetWindowLongPtr(hwnd, _GWLP_HWNDPARENT) or 0) if hwnd else 0
+            if owner and not self._owner_in_raised_band(hwnd, owner):
+                _SetWindowLongPtr(hwnd, _GWLP_HWNDPARENT, 0)
+        except Exception as e:
+            self._logger.debug("Dropping the taskbar owner before a ride-in show failed: %s", e)
+
+    def restore_owner_while_hidden(self) -> None:
+        """
+        Put the taskbar owner back on a HIDDEN widget whose owner was dropped for a show or a hide
+        that must not wait on Explorer's thread (release_owner_for_show, a mirror's show / hide;
+        VM pass 2.3.1 bug D and the 16.5 s mirror freeze). Owner field only: a hidden window has
+        no Z-order to keep, and setting the field never waits on the owner's thread. A visible
+        widget is left to ensure_topmost(), which re-docks AND seats HWND_TOPMOST. Never creates
+        a native window.
+        """
+        try:
+            widget = self._state.widget
+            if widget is None or widget.isVisible():
+                return
+            hwnd = existing_hwnd(widget)
+            if hwnd and win32gui.IsWindow(hwnd) and self._ensure_taskbar_owner(hwnd):
+                # A re-dock with no seat: a hidden window has no Z-order to seat. Once the owner is
+                # back, the show finds it set and _ensure_taskbar_owner reports no change - so the
+                # one-time HWND_TOPMOST seat, the dock settle and the pin_left_edge re-place would
+                # never run after e.g. a fullscreen exit, and staying on top would rest on burial
+                # recovery alone. The first ensure_topmost on the visible widget pays them.
+                self._seat_owed = True
+        except Exception as e:
+            self._logger.debug("Restoring the taskbar owner on a hidden widget failed: %s", e)
 
     def ensure_topmost(self) -> None:
         """
@@ -2423,7 +3114,18 @@ class PositionManager(QObject):
             # Dock (or re-dock) to the taskbar. Only reorders Z when the owner is actually
             # (re)established; a single topmost assert then seats it in the band. This
             # never runs in steady state, so open shell menus are left alone (#200).
-            if self._ensure_taskbar_owner(hwnd):
+            docked = self._ensure_taskbar_owner(hwnd)
+            if not docked and self._seat_owed and self._state.widget.isVisible():
+                # The owner went back while hidden (restore_owner_while_hidden); this is the first
+                # visible call since: the re-dock's seat is still owed - if the owner is still set
+                # (a refused or dropped one is retried by _ensure_taskbar_owner above, not seated).
+                docked = bool(self._owner_set_to) and (
+                    (_GetWindowLongPtr(hwnd, _GWLP_HWNDPARENT) or 0) == self._owner_set_to)
+            if docked and self._state.widget.isVisible():
+                self._seat_owed = False
+            elif docked:
+                self._seat_owed = True   # re-docked while hidden (Reset position): seat on the show
+            if docked:
                 win32gui.SetWindowPos(
                     hwnd, win32con.HWND_TOPMOST, 0, 0, 0, 0,
                     win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE
@@ -2436,6 +3138,15 @@ class PositionManager(QObject):
                 if owner != self._last_dock_owner:
                     self._last_dock_owner = owner
                     self.note_layout_settle("dock")
+                # Left-anchor pin: the one-time topmost seat at a (re)dock (first dock at startup,
+                # an Explorer restart, Qt dropping the owner across a show / flag change) must land
+                # AT the anchor too - a (re)dock places nothing by itself. A placement pass here
+                # re-derives the anchored spot from the current bar layout, so the docked pinned
+                # widget holds HWND_TOPMOST and its anchor in one step. Only on the (re)dock
+                # itself - never periodic (#200): steady state reorders nothing and re-places
+                # through the normal refresh.
+                if self._state.config.get('pin_left_edge', False):
+                    self.update_position()
             # A widget that fell out of the topmost band (Qt can drop WS_EX_TOPMOST across
             # show/flag changes) is necessarily BELOW the topmost taskbar, so it is "buried"
             # in is_buried_behind_taskbar()'s terms and the widget's guarded recovery path
@@ -2607,7 +3318,7 @@ class PositionManager(QObject):
         point): hWndInsertAfter = the window right above the taskbar, or HWND_TOPMOST when
         the taskbar is first in the Z-order. Flags: NOMOVE | NOSIZE | NOACTIVATE |
         NOOWNERZORDER - never moves, never takes focus, never drags the taskbar's owner
-        cluster (#200).
+        cluster (#200). This is the ONE #327 seat for every docked widget.
 
         Because everything already above the taskbar stays above the widget, this cannot
         clip an open menu, jump list or flyout, and it never lifts the widget over a
@@ -2621,6 +3332,14 @@ class PositionManager(QObject):
         foreground switch to / from the taskbar or desktop (Show desktop) skip it and charge
         nothing. If SetWindowPos refuses the neighbour with
         Access denied, see _reseat_after_access_denied.
+
+        A left-anchored widget (the `pin_left_edge` pin) gets the SAME seat - there is no
+        pinned special case (2.2.2 review): Z-order does not depend on x, so the insertion
+        above the taskbar is already right for it, and the regular placement pass (the 1 s
+        refresh, every re-placement) re-derives the anchored spot from the current bar
+        layout and puts the widget back AT its anchor afterwards. A bare HWND_TOPMOST
+        re-assert instead would be the #200 bug - it pulls the owner cluster above open
+        menus / jump lists and skips the band checks.
 
         Returns True when the widget was actually re-seated.
         """
@@ -2682,6 +3401,13 @@ class PositionManager(QObject):
                 self._log_deferral(
                     "tb-band", "Re-seat deferred: the taskbar is in Z-band %s (Start / Task View).", raised)
                 return False
+            # The left-anchor pin gets NO special case here (2.2.2 review): a bare
+            # SetWindowPos(HWND_TOPMOST) without SWP_NOOWNERZORDER on a taskbar-owned window pulls
+            # the owner cluster above open menus / jump lists - the #200 bug - and it skipped the
+            # band checks. Z-order does not depend on x, so the #327 seat below is already right
+            # for a pinned widget too; the regular placement pass (the 1 s refresh, every
+            # re-placement) re-derives the anchored spot from the current bar layout and puts the
+            # widget back AT its anchor afterwards.
             own_band, tb_band = _window_band(hwnd), _window_band(tb)
             if own_band is not None and tb_band is not None and own_band != tb_band:
                 self._log_deferral(

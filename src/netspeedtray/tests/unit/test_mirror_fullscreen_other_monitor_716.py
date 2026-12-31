@@ -50,7 +50,8 @@ def test_mirror_stays_hidden_while_the_user_works_on_another_monitor(q_app):
         assert refresh(VIDEO) is True
         results = _readings(lambda: refresh(WORK), clock)
         assert results == [True, True, True], m._fs_latch.reason
-        m.setVisible.assert_called_with(False)
+        # 2.3.1: a mirror shows / hides without waiting on its owner's (Explorer's) thread.
+        m._set_visible_without_owner_wait.assert_called_with(False)
         desk.w[VIDEO].iconic = True
         assert _readings(lambda: refresh(WORK), clock, n=2) == [True, False]
 

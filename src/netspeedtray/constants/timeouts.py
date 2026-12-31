@@ -77,6 +77,14 @@ class TimeoutConstants:
     # for the 1s state-watcher tick (a visible ~1s lag). Cheap: short-circuits
     # before any taskbar query unless the foreground window is actually fullscreen.
     FULLSCREEN_POLL_INTERVAL_MS: Final[int] = 250
+    # An auto-hide taskbar slide reports a LOCATIONCHANGE every frame for ~200 ms. A slide with no
+    # event for this long lost its last one (auto-hide turned off mid-slide, Explorer restarting):
+    # the refresh tick cancels it and puts the widget back on its docked spot (#135).
+    AUTOHIDE_SLIDE_STUCK_MS: Final[int] = 600
+    # A ride-in show (the widget appearing with its bar's reveal) slower than this is logged once per
+    # session: the VM pass saw the reveal ridden by no event until the bar was out, consistent with
+    # the show / taskbar-owner re-seat waiting on Explorer's busy UI thread (2.3.1 bug 2).
+    AUTOHIDE_SHOW_SLOW_LOG_MS: Final[int] = 100
     # Bound on waiting for the elevated update shell to have created the installer, before the
     # launch guards are dropped anyway (update_installer.launch_installer).
     UPDATE_GUARD_WAIT_MS: Final[int] = 10_000
@@ -135,6 +143,15 @@ class TimeoutConstants:
     # nothing from this and still trips the cap exactly as before.
     SHOW_DESKTOP_GRACE_MS: Final[int] = 1000
     SHOW_DESKTOP_GRACE_REBURIALS: Final[int] = 2
+    # A widget left in a raised Z-band without its owner (Qt dropped it on a show / flag change while
+    # the bar was in band 6 after Start) stays there once the bar is back in band 1, and Windows refuses
+    # an owner across bands for good (PositionManager._escape_raised_band). After this many refused
+    # owner sets IN A ROW with the bar known to be in the desktop band and the widget known to be
+    # above it (~1 s apart, a refresh tick each), the widget is hidden and re-owned, and failing that
+    # its native window is rebuilt (a new window starts in the desktop band).
+    OWNER_STUCK_BAND_REFUSALS: Final[int] = 3
+    # ...at most this many times a session: past it, one WARNING and burial recovery alone.
+    OWNER_STUCK_BAND_ESCAPES_MAX: Final[int] = 3
     # The one INFO "recovered from taskbar burial" line per episode is meant for a REAL burial
     # (#327 note, rc.2 W8). The widget is also buried for a moment when it first docks (startup,
     # an Explorer restart) and when a tray icon arrives - the shell re-lays the taskbar and the
@@ -198,6 +215,11 @@ class TimeoutConstants:
     # (The probe rate limit, SIDE_BAR_MIN_PROBE_INTERVAL_MS, makes the real spacing >= 500 ms.) The
     # yield keeps this confirmation even with its faster nearby re-check cadence.
     APP_YIELD_SHOW_CONFIRM_MS: Final[int] = 300
+    # ...for a PINNED widget, the two clear readings must be at least this far apart (a time debounce
+    # on the return, beside PINNED_YIELD_RETURN_JITTER_PX): a Start edge that is clear for one reading
+    # and back the next (a transient, a console window's button flashing in and out - VM pass 2.3.1 #3)
+    # must not flash the widget up beside Start. Any reaching reading in between restarts the count.
+    PINNED_YIELD_RETURN_CONFIRM_MS: Final[int] = 1000
     # Horizontal app-button yield: a nearby or hidden widget needs a fresh layout every second,
     # even after long idle periods. Far-away bars still have no periodic UIA probes.
     APP_YIELD_ACTIVE_RECHECK_MS: Final[int] = 1000
@@ -225,6 +247,18 @@ class TimeoutConstants:
     # ~1 s meanwhile; past this a still-unknown layout shows the widget (it is the app's only surface).
     # Covers three 5 s probe timeouts. Never stacked with APP_YIELD_NEW_TASKBAR_HOLD_MS.
     APP_YIELD_UNKNOWN_HOLD_MS: Final[int] = 15000
+    # A PINNED widget's spot is judged before the widget first shows on a (newly) watched bar: a hidden
+    # widget waits for the yield's first reading of that bar, at most this long (a slow or failing UIA
+    # probe must not keep the app's only surface hidden - past it the normal gate shows it). VM pass
+    # 2.3.1 bug A: every launch showed the widget over the Widgets button and Start for ~0.5 s before
+    # the first reading hid it. Only a KNOWN reading ends the wait (VM pass 3: an unknown one - a probe
+    # another bar's request took the slot from mid-UIA - showed it at once, over Start, every launch).
+    APP_YIELD_FIRST_JUDGEMENT_MAX_MS: Final[int] = 3000
+    # ...except that a probe still in flight (or due) at that bound keeps the wait up to this long: on a
+    # slow start the first UIA reading of a secondary bar took > 3 s and the mirror flashed up over Start
+    # until it came (VM pass 3, samp-A3). One probe's own timeout (LAYOUT_PROBE_TIMEOUT_S, 5 s) plus the
+    # probe rate limit - past it the gate shows the widget whatever the yield knows.
+    APP_YIELD_FIRST_JUDGEMENT_PROBE_MAX_MS: Final[int] = 6000
     # #695: how long Qt's device pixel ratio for the taskbar's screen may disagree with the taskbar's
     # GetDpiForMonitor scale before the placement converts with Qt's. A live scale change reaches the
     # two a moment apart (main._resize_if_dock_changed); after a standby Qt can keep the old one for good.
@@ -242,6 +276,12 @@ class TimeoutConstants:
     # ...and it hides only from this many CONSECUTIVE no-taskbar refreshes (~1 s apart): the first one
     # just holds the position, so a single transient failed lookup can't flicker it (#440 review L5).
     TASKBAR_ABSENT_HIDE_AFTER_TICKS: Final[int] = 2
+    # The startup backstop (main._startup_show_backstop): the refresh gate is the only path that shows
+    # the widget, and its except can only hide. A widget never shown this long after the first gate
+    # run, with no known reason to stay hidden (fullscreen, the #24 yield or its first-reading hold -
+    # at most APP_YIELD_FIRST_JUDGEMENT_PROBE_MAX_MS - no taskbar, a hidden auto-hide bar), is shown
+    # with a WARNING. Re-checked this often while a known reason holds, until the first show.
+    STARTUP_SHOW_BACKSTOP_MS: Final[int] = 10000
 
     # A widget drag whose left-button release never arrives (a UAC prompt, Win+L, Alt+Tab or a modal
     # mid-drag) left ``_dragging`` True for good, and the #24 yield read BUSY every tick until a restart

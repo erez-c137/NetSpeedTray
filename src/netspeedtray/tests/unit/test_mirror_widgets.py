@@ -19,6 +19,7 @@ Design: Docs/releases/v2.2/design-229-all-monitors.md §4.1. What is pinned here
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import types
 import pytest
 from PyQt6.QtCore import QObject, QPoint, QRect, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QWidget
@@ -88,7 +89,8 @@ def _manager(taskbars, main_dock=(100, "PRIMARY"), fg=0, window_class=_classes):
 class TestOverlay:
     def test_pinned_keys_win_and_the_rest_falls_through(self):
         main = {"preferred_monitor": None, "free_move": True, "free_float": True, "position_x": 5,
-                "position_y": 6, "tray_offset_x": -200, "tray_offset_y": 40, "font_size": 11}
+                "position_y": 6, "tray_offset_x": -200, "tray_offset_y": 40,
+                "left_anchor_drag_dx": 40, "font_size": 11}
         cfg = _MirrorConfig(lambda: main, "DISPLAY2")
         d = constants.config.defaults
         assert cfg["preferred_monitor"] == "DISPLAY2"
@@ -96,6 +98,9 @@ class TestOverlay:
         assert cfg.get("position_x") is None and cfg.get("position_y") is None
         assert cfg.get("tray_offset_x") == d.DEFAULT_TRAY_OFFSET_X
         assert cfg.get("tray_offset_y") == d.DEFAULT_TRAY_OFFSET_Y
+        # The pin's drag offset joins the pinned keys (2.2.2 review): a copy is never dragged, so
+        # the main widget's offset must not drag the mirror off its own anchor.
+        assert cfg.get("left_anchor_drag_dx") == d.DEFAULT_LEFT_ANCHOR_DRAG_DX
         assert cfg.get("font_size") == 11
         assert cfg.get("missing", "dflt") == "dflt"
         assert "font_size" in cfg and set(main) <= set(cfg)
@@ -393,6 +398,7 @@ def _refresh_host(keep_visible=False, visible=False, menu=False):
     m.isVisible.return_value = visible
     m._resize_if_needed.return_value = False
     m._mode_for.return_value = "horizontal"
+    m._set_visible_without_owner_wait = types.MethodType(MirrorWidget._set_visible_without_owner_wait, m)
     return m
 
 
@@ -461,6 +467,38 @@ class TestMirrorRefresh:
         m.position_manager.sync_app_overlap.assert_called_once()
         m.setVisible.assert_called_once_with(True)
 
+    def test_placed_before_it_is_shown_again(self, per_monitor):
+        """VM pass 2.3.1 bug A: a hidden window is never re-placed - shown as it was, it appears at the
+        spot it was hidden at. The mirror is placed first, then shown, and placed only once."""
+        m = _refresh_host(visible=False)
+        m.position_manager.is_yielding_to_apps.return_value = False
+        m.position_manager.app_yield_holds_first_show.return_value = False
+        MirrorWidget.refresh(m, _tb(400, "C"), 0)
+        names = [c[0] for c in m.mock_calls]
+        assert names.index("position_manager.update_position") < names.index("setVisible")
+        m.position_manager.update_position.assert_called_once()
+
+    def test_a_hidden_mirror_whose_placed_spot_is_vetoed_stays_hidden(self, per_monitor):
+        """VM pass 2.3.1 #3 bug C: a return judged at 2009 showed the mirror at 2165, over Start. The
+        spot it was placed at for the show is judged first."""
+        m = _refresh_host(visible=False)
+        m.position_manager.is_yielding_to_apps.return_value = False
+        m.position_manager.app_yield_holds_first_show.return_value = False
+        m.position_manager.app_yield_vetoes_show.return_value = True
+        MirrorWidget.refresh(m, _tb(400, "C"), 0)
+        m.setVisible.assert_not_called()
+        names = [c[0] for c in m.mock_calls]
+        assert names.index("position_manager.update_position") < names.index(
+            "position_manager.app_yield_vetoes_show")
+
+    def test_a_hidden_mirror_waits_for_the_first_reading_of_its_bar(self, per_monitor):
+        m = _refresh_host(visible=False)
+        m.position_manager.is_yielding_to_apps.return_value = False
+        m.position_manager.app_yield_holds_first_show.return_value = True
+        MirrorWidget.refresh(m, _tb(400, "C"), 0)
+        m.setVisible.assert_not_called()
+        m.position_manager.update_position.assert_not_called()
+
     def test_skipped_while_the_shared_menu_is_open(self, per_monitor):
         m = _refresh_host(visible=True, menu=True)
         MirrorWidget.refresh(m, _tb(400, "C"), 0)
@@ -474,6 +512,37 @@ class TestMirrorRefresh:
         MirrorWidget.refresh(m, _tb(400, "C"), 0)
         assert m.dead is True
         m.setVisible.assert_not_called()
+
+    def test_a_mirror_show_drops_its_owner_first_and_re_docks_after(self, per_monitor):
+        """VM pass 2.3.1: 16.5 s frozen in the mirror's setVisible. Qt's show of a taskbar-OWNED
+        window waits on Explorer's thread. The owner is dropped first, and the ensure_topmost() after
+        the show re-docks it (owner + HWND_TOPMOST seat), so the end state is unchanged."""
+        m = _refresh_host(visible=False)
+        m.position_manager.is_yielding_to_apps.return_value = False
+        m.position_manager.app_yield_holds_first_show.return_value = False
+        m.position_manager.app_yield_vetoes_show.return_value = False
+        MirrorWidget.refresh(m, _tb(400, "C"), 0)
+        m.setVisible.assert_called_once_with(True)
+        names = [c[0] for c in m.mock_calls]
+        assert names.index("detach_owner") < names.index("setVisible") < names.index(
+            "position_manager.ensure_topmost")
+        m.position_manager.restore_owner_while_hidden.assert_not_called()
+
+    def test_a_mirror_hide_drops_its_owner_and_puts_it_back_once_hidden(self, per_monitor):
+        """The freeze was a hide (a yield flip). The hidden mirror ends owned, as before."""
+        m = _refresh_host(visible=True)
+        MirrorWidget.refresh(m, _tb(200, "B"), 9)
+        m.setVisible.assert_called_once_with(False)
+        names = [c[0] for c in m.mock_calls]
+        assert names.index("detach_owner") < names.index("setVisible") < names.index(
+            "position_manager.restore_owner_while_hidden")
+
+    def test_a_mirror_whose_visibility_holds_never_touches_its_owner(self, per_monitor):
+        m = _refresh_host(visible=True)
+        MirrorWidget.refresh(m, _tb(400, "C"), 0)
+        m.setVisible.assert_not_called()
+        m.detach_owner.assert_not_called()
+        m.position_manager.restore_owner_while_hidden.assert_not_called()
 
     def test_lost_owner_is_detached_first(self, per_monitor):
         m = _refresh_host(visible=True)
@@ -920,6 +989,18 @@ class TestSideWatcherNeverPerMirror:
         m.dead = True
         m._refresh_after_yield_change()
         assert calls == [real_mirror.tb]
+
+    def test_a_yield_flip_places_the_mirror_from_the_layout_its_probe_landed(self, real_mirror, monkeypatch):
+        """VM pass 2.3.1 #3 bug C: the cached bar is up to a tick old - its Widgets box is re-read from
+        the layout the yield's probe just landed (taskbar_utils.with_current_widgets_box)."""
+        m = real_mirror.mirror
+        fresh = SimpleNamespace(hwnd=real_mirror.tb.hwnd)
+        calls = []
+        monkeypatch.setattr(m, "refresh", lambda tb, fg: calls.append(tb))
+        monkeypatch.setattr(mirror_mod.taskbar_utils, "with_current_widgets_box",
+                            lambda tb: fresh if tb is real_mirror.tb else tb)
+        m._refresh_after_yield_change()
+        assert calls == [fresh]
 
     def test_a_retired_mirror_ignores_a_queued_yield_refresh(self, real_mirror, monkeypatch):
         """Review L2: a yield flip queues a 0 ms refresh; the same pass destroys the mirror - the refresh

@@ -499,10 +499,8 @@ class Flyout(QWidget):
         """Every way out - a button, Esc, Alt+F4, a system close, a replacement - reports ``dismissed``
         exactly once, and gives the foreground back if the card had taken it."""
         self._timer.stop()
-        try:
-            own = int(self.internalWinId())       # sip.voidptr: int() works, truthiness does not
-        except Exception:
-            own = 0
+        from netspeedtray.utils.window_state import existing_hwnd
+        own = existing_hwnd(self)
         try:
             restore_foreground(own, self._prev_foreground)
         except Exception:

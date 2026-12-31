@@ -45,7 +45,7 @@ def gate(monkeypatch):
     world = {"fg": 0, "on_screen": {JAVA, NORMAL, DESKTOP}, "covering": {JAVA, INVISIBLE_FS}}
     monkeypatch.setattr(widget_main, "get_taskbar_info",
                         lambda preferred_screen_name=None: types.SimpleNamespace(hwnd=TB_HWND))
-    monkeypatch.setattr(widget_main, "is_taskbar_visible", lambda tb: True)
+    monkeypatch.setattr(widget_main, "is_taskbar_visible", lambda tb, **_: True)
     monkeypatch.setattr(widget_main, "is_taskbar_obstructed", lambda tb, h: h in world["covering"])
     monkeypatch.setattr(widget_main, "is_window_on_screen", lambda h: h in world["on_screen"],
                         raising=False)
@@ -430,6 +430,8 @@ def mirror_host(monkeypatch):
     shown = {"v": True}
     m.isVisible.side_effect = lambda: shown["v"]
     m.setVisible.side_effect = lambda v: shown.update(v=v)
+    m._set_visible_without_owner_wait = types.MethodType(
+        mirror_mod.MirrorWidget._set_visible_without_owner_wait, m)
     m.position_manager.is_yielding_to_apps.return_value = False
     m._obstructed = False
     tb = types.SimpleNamespace(hwnd=TB_HWND)

@@ -75,6 +75,14 @@ class LayoutConstants:
     # Minimum gap (logical px) kept between the widget's tray-side edge and the tray boundary /
     # the "^" show-hidden-icons chevron, so the widget never abuts it and steals its clicks (#161 pt1).
     TRAY_EDGE_MIN_GAP_PX: Final[int] = 8
+    # Left-anchor pin (Settings > Widget): the widget is anchored to the FIRST shell thing on the
+    # LEFT of a top/bottom taskbar - the Widgets/weather button's right edge when one is there,
+    # else the bar's left edge - and kept this many logical px off it (so DPI scaling keeps the
+    # same visual gap on every display; the PositionManager re-derives the anchor from the CURRENT
+    # bar layout on every re-placement). Same rule as TRAY_EDGE_MIN_GAP_PX - never abut a shell
+    # button and steal its clicks - but a separate constant, so tuning the tray side does not
+    # move this one.
+    LEFT_ANCHOR_GAP_PX: Final[int] = 8
     # Minimum gap (logical px) kept between the widget and the Win11 Widgets/weather button when that
     # button sits between the widget's default spot and the tray (a LEFT-aligned bar puts it right
     # beside the tray). The same rule as the tray gap: never abut a shell button and steal its clicks
@@ -86,6 +94,17 @@ class LayoutConstants:
     # hysteresis: a group end hovering at the threshold must not swing the widget a whole Widgets
     # button left and right on every probe.
     WIDGETS_FALLBACK_RETURN_MARGIN_PX: Final[int] = 22
+    # The #24 yield for a PINNED (left-anchored) widget: pixel-jitter hysteresis at the threshold. A
+    # widget hidden by a BORDERLINE reading - the app buttons never came more than this far inside the
+    # usual gap while it was hidden - shows again only once they are this much MORE than the gap clear
+    # (logical px, so DPI-scaled). A Start edge hovering a few px either side of the gap (VM pass 2.3.1
+    # bug B: 2 px off a mirror's spot) no longer blinks it. A widget hidden by a clear reach comes
+    # back at the usual gap: one app opening moves a centred bar's Start edge half a slot (22 px) and
+    # closing it moves it back, so that widget must return at the gap it was showing with (VM pass #3
+    # review: the 22 px margin this replaces kept a widget 8-29 px clear hidden after one app came and
+    # went - the rc.5 #373 dead zone). Must stay below APP_BUTTON_SLOT_PX / 4 (11): a borderline hide
+    # caused by one app is then always >= the gap + this once that app closes.
+    PINNED_YIELD_RETURN_JITTER_PX: Final[int] = 6
     # A Win11 SECONDARY side (left/right) taskbar has no TrayNotifyWnd, so before (or without) a UIA
     # probe of its clock, this many logical px at the bar's bottom are kept for it - the vertical twin
     # of DEFAULT_SECONDARY_CLOCK_RESERVE_PX. Probed live (VM, Win11 26300, 100 %, 2026-10-23): the
