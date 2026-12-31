@@ -1110,7 +1110,7 @@ class OverviewTab(QWidget):
                     self._tiles["vram"].set(f"{vpct:.0f}%", list(self._vram_series),
                                             vmax=vhi, vmin=vlo, sub_text=self._mem_sub(vu, vt))
                 else:
-                    self._tiles["vram"].set(f"{float(vu):.1f} GB", [float(vu)],
+                    self._tiles["vram"].set(f"{self._num(float(vu))} GB", [float(vu)],
                                             vmax=None, sub_text=self._mem_sub(vu, vt))
 
             # Show only the tiles that actually have data, reflowed to fill the width (no empty hole
@@ -1623,8 +1623,8 @@ class OverviewTab(QWidget):
         if used is None:
             return ""
         if total:
-            return f"{float(used):.1f} / {float(total):.1f} GB"
-        return f"{float(used):.1f} GB"
+            return f"{self._num(float(used))} / {self._num(float(total))} GB"
+        return f"{self._num(float(used))} GB"
 
     @staticmethod
     def _pct(used: Optional[float], total: Optional[float]) -> float:

@@ -36,9 +36,9 @@ _LOCALE_NAMES = {
     "it_IT": {"Impostazioni", "Monitor", "Pausa", "Riprendi", "Internet"},
     "nl_NL": {"Instellingen", "Monitor", "Hervatten"},
     "pl_PL": {"Ustawienia", "Monitor", "Wstrzymaj", "Wznów"},
-    "ru_RU": {"Настройки", "Монитор", "Пауза", "Возобновить"},
+    "ru_RU": {"Настройки", "Монитор", "Пауза", "Возобновить", "Продолжить", "Мб"},
     "sl_SI": {"Nastavitve", "Nadzornik", "Premor", "Nadaljuj"},
-    "tr_TR": {"Duraklat", "Devam", "Et"},
+    "tr_TR": {"Duraklat", "Devam", "Et", "İzleyici"},
 }
 
 # The right-click menu items' switches (Settings > General, 2.2.1) are titled with the menu commands'

@@ -36,7 +36,7 @@ from PyQt6.QtWidgets import (
 from netspeedtray import constants
 from netspeedtray.utils import styles as su
 from netspeedtray.constants.styles import styles as tokens
-from netspeedtray.utils.helpers import format_speed, get_machine_id, format_duration_short, format_outage_duration, reveal_in_explorer, tr as _tr
+from netspeedtray.utils.helpers import format_speed, format_decimal, format_percent, get_machine_id, format_duration_short, format_outage_duration, reveal_in_explorer, tr as _tr
 from netspeedtray.core.db.schema_v8 import RAW_TS_RESOLUTION_SECONDS
 from netspeedtray.utils.timer_utils import resolve_poll_interval_seconds
 from netspeedtray.utils import summaries as S
@@ -498,7 +498,8 @@ class StatsDetailSheet(QDialog):
             # block is the public anchor, so "Internet" never shows router-only loss (2.2 D1/D3).
             bits = []
             if loss is not None and loss > 0:
-                bits.append(f"{loss:.1f}% {self._tr('STATS_DETAIL_LOSS', 'packet loss')}")
+                pct = format_percent(format_decimal(loss, self._i18n), self._i18n)
+                bits.append(f"{pct} {self._tr('STATS_DETAIL_LOSS', 'packet loss')}")
             try:
                 o = data["outage"]   # read on the reader thread (_load_subjects)
                 if o and o["count"]:
@@ -589,7 +590,7 @@ class StatsDetailSheet(QDialog):
             return lambda v: "-" if v is None else f"{float(v):.0f} ms"
         if unit == "W":
             return lambda v: "-" if v is None else f"{float(v):.0f} W"
-        return lambda v: "-" if v is None else f"{float(v):.1f} {unit}".strip()
+        return lambda v: "-" if v is None else f"{format_decimal(float(v), self._i18n)} {unit}".strip()
 
     def _coverage_text(self, summ) -> str:
         tier_label = {"raw": self._tr("STATS_TIER_RAW", "per-second"),
