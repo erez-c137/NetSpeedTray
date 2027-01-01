@@ -240,3 +240,24 @@ def test_feed_never_queues_a_second_sample_behind_a_slow_one(q_app):
     feed._poll()
     assert len(asked) == 3
     feed.teardown()
+
+
+def test_feed_keeps_polling_after_a_real_sample(q_app, monkeypatch):
+    """The worker's data_ready must reach the in-flight flag, or the list would update once and stop."""
+    import time
+    import netspeedtray.utils.rdp_utils as rdp
+    monkeypatch.setattr(rdp, "is_rdp_session", lambda: False)
+    monkeypatch.setattr(W, "win32pdh", None)
+    feed = HardwareFeed()
+    got = []
+    feed.payload_ready.connect(got.append)
+    try:
+        feed.start()
+        deadline = time.monotonic() + 20
+        while len(got) < 2 and time.monotonic() < deadline:
+            q_app.processEvents()
+            feed._poll()
+            time.sleep(0.01)
+        assert len(got) >= 2
+    finally:
+        feed.teardown()

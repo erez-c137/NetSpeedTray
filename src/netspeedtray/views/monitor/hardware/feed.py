@@ -2,11 +2,11 @@
 HardwareFeed - owns the per-process CPU/RAM/GPU sampler for the Monitor's Hardware tab.
 
 Same lifecycle shape as the Network tab's AppActivityFeed: a worker on its own QThread, polled only
-while the Hardware tab is visible, degrading to an 'unavailable' signal under RDP (where psutil
+while the Hardware tab is visible, degrading to an 'unavailable' signal under RDP (where
 performance data is unreliable and there's no GPU) without spawning a thread. On teardown it releases
 the worker's PDH GPU query on the worker thread, then deletes the worker on its own loop.
 
-Matplotlib-free: imports only Qt + the psutil/PDH worker + rdp_utils (lazy).
+Matplotlib-free: imports only Qt + the snapshot/PDH worker + rdp_utils (lazy).
 """
 from __future__ import annotations
 
@@ -95,6 +95,7 @@ class HardwareFeed(QObject):
             return
         if worker is not None:
             for signal, slot in ((worker.data_ready, self.payload_ready),
+                                 (worker.data_ready, self._on_sample_done),
                                  (self._request_sample, worker.sample)):
                 try:
                     signal.disconnect(slot)
