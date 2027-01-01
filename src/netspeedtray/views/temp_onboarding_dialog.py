@@ -379,6 +379,13 @@ class TempOnboardingDialog(QDialog):
         layout.addLayout(foot)
 
         self._apply_status(None)
+        # Size it before the first show: until then the minimum height was worked out at Qt's default
+        # width, hundreds of pixels too tall. Qt places the dialog by that size, so opened from the
+        # widget it landed at the top of the screen and then shrank there.
+        self.setMinimumHeight(0)
+        width = self.sizeHint().width()
+        self.setMinimumHeight(self._height_for_contents(width))
+        self.resize(width, self.minimumHeight())
         # Focus starts on Close (the default button, as in any Windows dialog); Tab order is the reading
         # order: step 1's link, More details, the reminder box, Close.
         self.close_button.setFocus(Qt.FocusReason.OtherFocusReason)

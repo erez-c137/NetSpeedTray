@@ -145,3 +145,18 @@ def test_steps_keep_their_text_with_real_fonts(tmp_path, scale):
     rows = json.loads(lines[-1][len("RESULT"):])
     assert sum(1 for r in rows if r[0] == "#seen") == 4, rows
     assert [r for r in rows if r[0] != "#seen"] == []
+
+
+def test_its_size_before_showing_is_the_size_it_shows_at(q_app):
+    """Qt places a dialog by its size before the first show. That was ~1270 px tall (the height at a far
+    too narrow width), so opened from the widget it landed at the top of the screen, then shrank."""
+    from netspeedtray.constants.i18n import I18nStrings
+    from netspeedtray.views.temp_onboarding_dialog import TempOnboardingDialog
+    dlg = TempOnboardingDialog(I18nStrings("en_US"))
+    before = dlg.size()
+    assert before.height() == dlg._height_for_contents(before.width())
+    dlg.show()
+    q_app.processEvents()
+    assert dlg.size() == before
+    dlg.close()
+    dlg.deleteLater()
