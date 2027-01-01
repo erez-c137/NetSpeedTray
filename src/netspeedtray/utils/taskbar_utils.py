@@ -1220,7 +1220,7 @@ class TaskbarInfo:
             if winapi_screen_name:
                 for screen in all_screens:
                     if screen.name() == winapi_screen_name:
-                        logger.warning("Used name-based fallback to get screen for HWND %s", self.hwnd)
+                        logger.debug("Matched the screen of taskbar HWND %s by device name", self.hwnd)
                         return screen
 
             # Layer 3: largest intersection with each screen's PHYSICAL rect (qt_screen_native_rect:
