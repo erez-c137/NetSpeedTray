@@ -75,6 +75,43 @@ ALSO
 
 ---
 
+## [2.3.0-beta.2] - January 1, 2027
+
+*A test build. Install it by hand from the release page, or let the app offer it if **Get beta
+versions** (Settings → General) is on. WinGet and the Store never offer prereleases.*
+
+Fixes only: a crash in Settings, a Monitor that froze on busy PCs, and memory that crept up over hours.
+
+### Fixed
+
+- **Scrolling over the network adapter list's scroll bar no longer closes the app.** Turning the wheel
+  there, in Settings → Interfaces, crashed it. Thanks @AlphaAnother for finding the exact cause. ([#731])
+- **The Monitor's Hardware tab no longer freezes on PCs with many processes.** It could stop responding
+  for seconds, and the stalls could follow you to other tabs. A reading now takes a few milliseconds
+  instead of up to several seconds. Thanks @AlphaAnother. ([#732])
+- **Memory no longer creeps up while the app runs.** It grew by about 0.3 MB an hour, up to roughly
+  5 MB. ([#734])
+- **The temperature setup window opens next to the widget**, not at the top of the screen. ([#734])
+
+### Changed
+
+- **Protected system processes show their private memory in the Hardware list**, like Task Manager. They
+  used to show a larger number that included memory shared with other programs. ([#733])
+
+### Developer notes
+
+- `utils/process_snapshot.py` reads every process's name, CPU time and private working set with one
+  `NtQuerySystemInformation` call. psutil takes that same full snapshot once per process it may not
+  open, so the old sweep got much slower with every extra process.
+- `install_wheel_guard()` covers `QSlider`, not `QAbstractSlider`: that includes every `QScrollBar`, and
+  a guarded scroll bar forwarded the wheel to itself until the stack overflowed.
+- The hourly database maintenance ends with `PRAGMA shrink_memory`.
+
+[#731]: https://github.com/erez-c137/NetSpeedTray/issues/731
+[#732]: https://github.com/erez-c137/NetSpeedTray/issues/732
+[#733]: https://github.com/erez-c137/NetSpeedTray/pull/733
+[#734]: https://github.com/erez-c137/NetSpeedTray/pull/734
+
 ## [2.3.0-beta.1] - December 31, 2026
 
 *A test build. Install it by hand from the release page, or let the app offer it if **Get beta
