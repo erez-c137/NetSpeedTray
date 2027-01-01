@@ -1265,6 +1265,9 @@ class DatabaseWorker(QThread):
                 cursor.execute("INSERT OR REPLACE INTO metadata (key, value) VALUES ('last_maintenance_at', ?)",
                                (str(now_ts),))
             self.logger.debug("Database maintenance committed: %s", out)
+            # The roll-ups fill the page cache (up to cache_size, ~8 MB) about 0.3 MB an hour, and the
+            # per-second writes never need those pages again: hand them back.
+            self.conn.execute("PRAGMA shrink_memory")
         except sqlite3.Error as e:
             self.logger.error("Maintenance failed: %s", e)
             return
