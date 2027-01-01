@@ -2,11 +2,13 @@ r"""
 HardwareActivityWorker - per-process CPU / RAM / GPU sampler for the Monitor's Hardware tab.
 
 Honest, admin-free, and every number measured (not estimated):
-  * CPU%  - psutil per-process, summed across a program's PIDs, normalized to total-CPU (0-100%).
-  * RAM   - psutil USS (Unique Set Size = private resident memory), summed across PIDs. This is what
-            Task Manager's "Memory" column shows; rss would double-count shared DLLs across a
-            multi-process app and read 2-3x high. USS is heavier to read, so it's refreshed every
-            ~6s (every 3rd poll) and cached, while CPU%/GPU% stay on the 2s cadence.
+  * CPU%  - each process's CPU time since the last poll, summed across a program's PIDs, normalized to
+            total-CPU (0-100%).
+  * RAM   - private working set, summed across PIDs. This is what Task Manager's "Memory" column
+            shows; the full working set would double-count shared DLLs across a multi-process app and
+            read 2-3x high.
+            Both come from one system-wide snapshot (utils/process_snapshot.py), never from a call per
+            process: that froze the window for seconds on a PC with many processes (#732).
   * GPU%  - Windows PDH "\GPU Engine(*)\Utilization Percentage", parsed pid_<PID>_..._engtype_ and
             reduced with MAX across that PID's engines - the per-engine busy fractions overlap in the
             same wall-clock interval (a frame uses 3D + Copy + Video at once) so they are NOT
@@ -14,7 +16,7 @@ Honest, admin-free, and every number measured (not estimated):
             gracefully when the GPU Engine counter set isn't present (non-Windows / odd drivers).
 
 Runs in a dedicated QThread, only while the Hardware tab is visible. The first sample is a baseline
-(psutil cpu_percent needs two reads, PDH rate counters need two collects), so CPU/GPU read ~0 on the
+(CPU time and PDH rate counters both need two reads), so CPU/GPU read ~0 on the
 very first emit and settle on the next.
 """
 from __future__ import annotations
@@ -23,7 +25,7 @@ import logging
 import re
 from collections import defaultdict
 from datetime import datetime
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import psutil
 from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
@@ -35,6 +37,7 @@ except ImportError:  # pragma: no cover - non-Windows / missing pywin32
 
 from netspeedtray import constants
 from netspeedtray.utils import pdh_counters
+from netspeedtray.utils.process_snapshot import ProcessSnapshotReader, Snapshot
 
 _PID_RE = re.compile(r"pid_(\d+)_")
 _GPU_COUNTER_PATH = r"\GPU Engine(*)\Utilization Percentage"
@@ -54,19 +57,14 @@ class HardwareActivityWorker(QObject):
     data_ready = pyqtSignal(object)
     error = pyqtSignal(str)
 
-    #: Reading USS (memory_full_info) for every process is ~2.5x the cost of a plain rss sweep, but
-    #: memory moves slowly - so refresh it only every Nth poll and cache it between (CPU%/GPU% still
-    #: update every poll). With the feed's 2s cadence that's a USS refresh roughly every 6s.
-    _USS_EVERY_N_POLLS: int = 3
-
     def __init__(self) -> None:
         super().__init__()
         self.logger = logging.getLogger("NetSpeedTray.HardwareActivityWorker")
         self._cpu_count = psutil.cpu_count(logical=True) or 1
         self._gpu_query = None
         self._gpu_counter = None
-        self._poll_count = 0
-        self._uss_cache: Dict[str, int] = {}   # identity_key -> summed USS, refreshed every Nth poll
+        self._reader: Optional[ProcessSnapshotReader] = None
+        self._previous: Optional[Snapshot] = None
 
     @pyqtSlot()
     def sample(self) -> None:
@@ -74,56 +72,21 @@ class HardwareActivityWorker(QObject):
             gpu_by_pid = self._sample_gpu_by_pid()
             agg: Dict[str, Dict[str, Any]] = defaultdict(self._new_agg)
 
-            # USS (Unique Set Size) = a process's private *resident* memory - exactly what Task Manager's
-            # "Memory" column shows. rss (the full working set) includes shared DLLs, so summing it across
-            # a multi-process app's children (Code's 16 procs) double-counts the shared pages and reads
-            # 2-3x high. USS is ~2.5x heavier to read, so we only refresh it every Nth poll and cache it;
-            # the first poll always refreshes so memory is correct on the very first emit.
-            self._poll_count += 1
-            refresh_uss = (self._poll_count == 1) or (self._poll_count % self._USS_EVERY_N_POLLS == 0)
-
-            for proc in psutil.process_iter(["pid", "name"]):
-                try:
-                    pid = int(proc.info["pid"])
-                    name = proc.info["name"] or f"PID {pid}"
-                    name_key = name.casefold()
-                    if pid in _SKIP_PIDS or name_key in _SKIP_NAMES:
-                        continue
-                    cpu = proc.cpu_percent(None)          # delta on psutil's cached Process object
-                    # Read USS on a full refresh, OR for a program we have no cached USS for yet (e.g.
-                    # one that just launched between refreshes) - otherwise a new multi-process app would
-                    # fall back to summed rss and read 2-3x high until the next refresh.
-                    uss = None
-                    if refresh_uss or name_key not in self._uss_cache:
-                        try:
-                            fi = proc.memory_full_info()
-                            rss, uss = fi.rss, fi.uss     # one call yields both; uss is the displayed value
-                        except (psutil.AccessDenied, OSError):
-                            rss = proc.memory_info().rss  # USS denied (protected proc) → fall back to rss
-                    else:
-                        rss = proc.memory_info().rss      # cheap; this program already has a cached USS
-                except (psutil.NoSuchProcess, psutil.ZombieProcess, psutil.AccessDenied, OSError):
+            if self._reader is None:
+                self._reader = ProcessSnapshotReader()
+            snapshot = self._reader.read()
+            cpu_by_pid = self._cpu_since_previous(snapshot)
+            for proc in snapshot.processes:
+                name = proc.name or f"PID {proc.pid}"
+                name_key = name.casefold()
+                if proc.pid in _SKIP_PIDS or name_key in _SKIP_NAMES:
                     continue
                 a = agg[name_key]
                 a["display_name"] = name
-                a["pids"].add(pid)
-                a["cpu"] += float(cpu)
-                a["rss"] += int(rss)
-                a["gpu"] += float(gpu_by_pid.get(pid, 0.0))
-                if uss is not None:
-                    a["uss"] += uss
-                    a["has_uss"] = True
-
-            # On a full refresh, rebuild the cache from scratch (drops programs that have gone away, so it
-            # can't grow unbounded). Otherwise augment it with any programs measured this poll (the newly
-            # launched ones), keeping the existing cached values for the rest. The cached value lags by
-            # ≤6s between refreshes, which is invisible for slow-moving memory.
-            if refresh_uss:
-                self._uss_cache = {k: a["uss"] for k, a in agg.items() if a.get("has_uss")}
-            else:
-                for k, a in agg.items():
-                    if a.get("has_uss"):
-                        self._uss_cache[k] = a["uss"]
+                a["pids"].add(proc.pid)
+                a["cpu"] += cpu_by_pid.get(proc.pid, 0.0)
+                a["memory"] += proc.private_bytes
+                a["gpu"] += float(gpu_by_pid.get(proc.pid, 0.0))
 
             rows = []
             for key, a in agg.items():
@@ -133,7 +96,7 @@ class HardwareActivityWorker(QObject):
                     "pids": sorted(a["pids"]),
                     # Normalize summed-across-cores CPU to a 0-100% share of the whole CPU.
                     "cpu_pct": min(100.0, a["cpu"] / self._cpu_count),
-                    "rss_bytes": self._uss_cache.get(key, a["rss"]),  # accurate USS if cached, else rss
+                    "rss_bytes": a["memory"],
                     "gpu_pct": min(100.0, a["gpu"]),   # max-of-engines is already 0-100; clamp is belt-and-braces
                 })
             rows.sort(key=lambda r: (-r["cpu_pct"], -r["gpu_pct"], r["display_name"].casefold()))
@@ -153,8 +116,20 @@ class HardwareActivityWorker(QObject):
 
     @staticmethod
     def _new_agg() -> Dict[str, Any]:
-        return {"display_name": "", "pids": set(), "cpu": 0.0, "rss": 0, "gpu": 0.0,
-                "uss": 0, "has_uss": False}
+        return {"display_name": "", "pids": set(), "cpu": 0.0, "memory": 0, "gpu": 0.0}
+
+    def _cpu_since_previous(self, snapshot: Snapshot) -> Dict[int, float]:
+        """Percent of ONE core each pid used since the last poll; empty on the first. A process that was
+        not there last time (or has a reused pid) spent all of its CPU time in between."""
+        previous, self._previous = self._previous, snapshot
+        if previous is None:
+            return {}
+        elapsed = snapshot.taken_at - previous.taken_at
+        if elapsed <= 0:
+            return {}
+        before = {(p.pid, p.create_time): p.cpu_time for p in previous.processes}
+        return {p.pid: max(0.0, p.cpu_time - before.get((p.pid, p.create_time), 0.0)) / elapsed * 100.0
+                for p in snapshot.processes}
 
     # --- GPU% via PDH (per the verified spike) ----------------------------------
     def _ensure_gpu_query(self) -> None:

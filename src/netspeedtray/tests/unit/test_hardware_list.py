@@ -10,24 +10,25 @@ import pytest
 from netspeedtray.constants.i18n import I18nStrings
 from netspeedtray.views.monitor.hardware.list import HardwareBarList, HardwareRow
 from netspeedtray.views.monitor.hardware.feed import HardwareFeed
+from netspeedtray.utils.process_snapshot import ProcessReading, ProcessSnapshotReader, Snapshot
 import netspeedtray.views.monitor.hardware.worker as W
 
 
-class _FakeProc:
-    def __init__(self, pid, name, cpu, rss):
-        self.info = {"pid": pid, "name": name}
-        self._cpu, self._rss = cpu, rss
+def _proc(pid, name, cpu_time=0.0, mem=0, created=1):
+    return ProcessReading(pid, name, created, cpu_time, mem)
 
-    def cpu_percent(self, _):
-        return self._cpu
 
-    def memory_info(self):
-        return types.SimpleNamespace(rss=self._rss)
-
-    def memory_full_info(self):
-        # Real psutil exposes USS here; the worker prefers it (matches Task Manager). The mock's rss
-        # doubles as uss so the existing summed-memory assertions stay valid.
-        return types.SimpleNamespace(rss=self._rss, uss=self._rss)
+def _worker(monkeypatch, *polls, cores=4, every=2.0):
+    """A worker whose successive samples read `polls` (lists of processes), `every` seconds apart."""
+    shots = iter([Snapshot(100.0 + i * every, procs) for i, procs in enumerate(polls)])
+    monkeypatch.setattr(W, "ProcessSnapshotReader", lambda: types.SimpleNamespace(read=lambda: next(shots)))
+    w = W.HardwareActivityWorker()
+    w._cpu_count = cores
+    got = []
+    w.data_ready.connect(got.append)
+    for _ in polls:
+        w.sample()
+    return got
 
 
 def _hrow(name, cpu, rss=0, gpu=0.0):
@@ -45,70 +46,85 @@ def _hpayload(rows, gpu=True):
 # --- worker --------------------------------------------------------------------
 
 def test_worker_excludes_idle_and_normalises_cpu(monkeypatch, q_app):
-    import psutil
     monkeypatch.setattr(W, "win32pdh", None)   # no GPU column in this test
-    procs = [
-        _FakeProc(0, "System Idle Process", 400, 0),       # must be excluded
-        _FakeProc(10, "a.exe", 200, 100 * 1024 * 1024),
-        _FakeProc(11, "a.exe", 100, 50 * 1024 * 1024),     # same identity -> summed
-        _FakeProc(20, "b.exe", 40, 10 * 1024 * 1024),
-    ]
-    monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: iter(procs))
-    w = W.HardwareActivityWorker()
-    w._cpu_count = 4
-    got = []
-    w.data_ready.connect(got.append)
-    w.sample()
+    MB = 1024 * 1024
+    got = _worker(
+        monkeypatch,
+        [_proc(0, "", 1000.0), _proc(10, "a.exe", 50.0), _proc(11, "a.exe", 7.0), _proc(20, "b.exe", 1.0)],
+        [_proc(0, "", 1008.0),                     # idle time is not work: must be excluded
+         _proc(10, "a.exe", 54.0, 100 * MB),       # 4 s of CPU in 2 s = 200% of a core
+         _proc(11, "a.exe", 9.0, 50 * MB),         # same identity -> summed
+         _proc(20, "b.exe", 1.8, 10 * MB)])
+    assert all(r["cpu_pct"] == 0.0 for r in got[0]["rows"])   # the first read is only a baseline
     rows = {r["display_name"]: r for r in got[-1]["rows"]}
-    assert "System Idle Process" not in rows
+    assert set(rows) == {"a.exe", "b.exe"}
     assert abs(rows["a.exe"]["cpu_pct"] - 75.0) < 0.1      # (200+100)/4
-    assert rows["a.exe"]["rss_bytes"] == 150 * 1024 * 1024
+    assert rows["a.exe"]["rss_bytes"] == 150 * MB
     assert abs(rows["b.exe"]["cpu_pct"] - 10.0) < 0.1
     assert got[-1]["rows"][0]["display_name"] == "a.exe"   # sorted busiest-first
     assert got[-1]["gpu_available"] is False
 
 
-def test_worker_new_multiproc_app_between_refreshes_uses_uss(monkeypatch, q_app):
-    """A multi-process program that appears AFTER the first (refresh) poll must still report summed USS,
-    not summed rss - which double-counts shared DLLs. Regression for the cache-miss fallback (USS is
-    only fully refreshed every Nth poll, so a newly launched app would otherwise read 2-3x high)."""
+def test_worker_counts_a_reused_pid_as_a_new_process(monkeypatch, q_app):
+    """The new owner of a pid has its own CPU clock: neither negative nor the old owner's total."""
+    monkeypatch.setattr(W, "win32pdh", None)
+    got = _worker(monkeypatch,
+                  [_proc(10, "old.exe", 500.0, created=1), _proc(11, "old2.exe", 1.0, created=1)],
+                  [_proc(10, "new.exe", 2.0, created=2), _proc(11, "new2.exe", 2.0, created=2)])
+    rows = {r["display_name"]: r["cpu_pct"] for r in got[-1]["rows"]}
+    assert rows == {"new.exe": pytest.approx(25.0), "new2.exe": pytest.approx(25.0)}   # 2 s of 2 s, 4 cores
+
+
+def test_worker_never_asks_psutil_per_process(monkeypatch, q_app):
+    """#732: one call per process, each refused one taking a full snapshot, froze the window for
+    seconds. The sampler reads the one system-wide snapshot."""
     import psutil
     monkeypatch.setattr(W, "win32pdh", None)
-    MB = 1024 * 1024
-
-    class _Proc:
-        def __init__(self, pid, name, rss, uss):
-            self.info = {"pid": pid, "name": name}
-            self._rss, self._uss = rss, uss
-        def cpu_percent(self, _): return 0.0
-        def memory_info(self): return types.SimpleNamespace(rss=self._rss)
-        def memory_full_info(self): return types.SimpleNamespace(rss=self._rss, uss=self._uss)
-
-    poll1 = [_Proc(10, "a.exe", 100 * MB, 60 * MB)]                       # cached on the refresh poll
-    poll2 = poll1 + [_Proc(20, "b.exe", 200 * MB, 80 * MB),               # NEW app, 2 procs sharing DLLs:
-                     _Proc(21, "b.exe", 200 * MB, 80 * MB)]               # summed rss 400MB vs summed USS 160MB
-    calls = {"n": 0}
-    def _iter(attrs=None):
-        seq = poll1 if calls["n"] == 0 else poll2
-        calls["n"] += 1
-        return iter(seq)
-    monkeypatch.setattr(psutil, "process_iter", _iter)
-
+    monkeypatch.setattr(psutil, "process_iter",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("per-process sweep")))
     w = W.HardwareActivityWorker()
-    w._cpu_count = 4
-    got = []
+    got, errors = [], []
     w.data_ready.connect(got.append)
-    w.sample()   # poll 1: refresh -> a.exe USS cached
-    w.sample()   # poll 2: NON-refresh -> b.exe is new (cache miss) and must be measured via USS
-    rows = {r["display_name"]: r for r in got[-1]["rows"]}
-    assert rows["b.exe"]["rss_bytes"] == 160 * MB     # summed USS, NOT summed rss (400MB)
-    assert rows["a.exe"]["rss_bytes"] == 60 * MB      # still the value cached on poll 1
+    w.error.connect(errors.append)
+    w.sample()
+    assert errors == [] and got[0]["proc_count"] > 5
+
+
+def test_snapshot_matches_psutil_for_this_process():
+    """The struct offsets against the live system: our own name, start, CPU time and memory."""
+    import os
+    import psutil
+    me = psutil.Process()
+    reader = ProcessSnapshotReader()
+    before = sum(me.cpu_times()[:2])
+    processes = {p.pid: p for p in reader.read().processes}
+    after = sum(me.cpu_times()[:2])
+    mine = processes[os.getpid()]
+    assert mine.name.casefold() == me.name().casefold()
+    assert before - 0.02 <= mine.cpu_time <= after + 0.02
+    assert mine.create_time / 1e7 - 11644473600 == pytest.approx(me.create_time(), abs=1.0)
+    assert mine.private_bytes == pytest.approx(me.memory_full_info().uss, rel=0.25)
+    assert processes[4].name == "System"
+    assert len(processes) == pytest.approx(len(psutil.pids()), abs=25)
+
+
+def test_snapshot_grows_its_buffer(monkeypatch):
+    import ctypes
+    import os
+    reader = ProcessSnapshotReader()
+    reader._buffer = ctypes.create_string_buffer(64)
+    assert os.getpid() in {p.pid for p in reader.read().processes}
+
+
+def test_snapshot_refused_raises():
+    reader = ProcessSnapshotReader()
+    reader._query = lambda *a: 0xC0000022
+    with pytest.raises(OSError, match="C0000022"):
+        reader.read()
 
 
 def test_worker_max_gpu_per_pid_from_pdh(monkeypatch, q_app):
     """GPU% is the MAX across a PID's engines (they overlap in time), matching the system sampler."""
-    import psutil
-
     class _PDH:
         PDH_FMT_DOUBLE = 0
         def OpenQuery(self): return "q"
@@ -124,12 +140,7 @@ def test_worker_max_gpu_per_pid_from_pdh(monkeypatch, q_app):
         def CloseQuery(self, q): pass
 
     monkeypatch.setattr(W, "win32pdh", _PDH())
-    procs = [_FakeProc(10, "a.exe", 0, 0), _FakeProc(20, "b.exe", 0, 0)]
-    monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: iter(procs))
-    w = W.HardwareActivityWorker()
-    got = []
-    w.data_ready.connect(got.append)
-    w.sample()
+    got = _worker(monkeypatch, [_proc(10, "a.exe"), _proc(20, "b.exe")])
     rows = {r["display_name"]: r for r in got[-1]["rows"]}
     assert abs(rows["a.exe"]["gpu_pct"] - 30.0) < 0.1       # max(30, 10) across engines
     assert abs(rows["b.exe"]["gpu_pct"] - 5.0) < 0.1
@@ -138,20 +149,9 @@ def test_worker_max_gpu_per_pid_from_pdh(monkeypatch, q_app):
 
 def test_worker_excludes_system_and_pseudo_processes(monkeypatch, q_app):
     """PID 4 System and the Memory Compression / Registry pseudo-processes are excluded too."""
-    import psutil
     monkeypatch.setattr(W, "win32pdh", None)
-    procs = [
-        _FakeProc(4, "System", 60, 0),
-        _FakeProc(100, "MemCompression", 0, 900 * 1024 * 1024),
-        _FakeProc(101, "Registry", 0, 59 * 1024 * 1024),
-        _FakeProc(200, "real.exe", 8, 10 * 1024 * 1024),
-    ]
-    monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: iter(procs))
-    w = W.HardwareActivityWorker()
-    w._cpu_count = 4
-    got = []
-    w.data_ready.connect(got.append)
-    w.sample()
+    got = _worker(monkeypatch, [_proc(4, "System", 60.0), _proc(100, "MemCompression", 0.0, 900 << 20),
+                                _proc(101, "Registry", 0.0, 59 << 20), _proc(200, "real.exe", 8.0, 10 << 20)])
     names = {r["display_name"] for r in got[-1]["rows"]}
     assert names == {"real.exe"}   # System / MemCompression / Registry all excluded
 
@@ -222,4 +222,21 @@ def test_feed_rdp_degrades_without_thread(q_app, monkeypatch):
     feed.unavailable.connect(seen.append)
     feed.start()
     assert seen == ["rdp"] and feed._worker is None
+    feed.teardown()
+
+
+def test_feed_never_queues_a_second_sample_behind_a_slow_one(q_app):
+    """#732: samples slower than the 2 s timer piled up and kept running after the tab was left."""
+    feed = HardwareFeed()
+    asked = []
+    feed._request_sample.connect(lambda: asked.append(1))
+    for _ in range(4):
+        feed._poll()
+    assert len(asked) == 1
+    feed._on_sample_done({})
+    feed._poll()
+    assert len(asked) == 2
+    feed._on_worker_error("refused")    # a failed sample must not stop the polling
+    feed._poll()
+    assert len(asked) == 3
     feed.teardown()

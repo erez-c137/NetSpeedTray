@@ -36,7 +36,8 @@ class HardwareFeed(QObject):
         self._rdp = False
         self._timer = QTimer(self)
         self._timer.setInterval(self.POLL_MS)
-        self._timer.timeout.connect(self._request_sample)
+        self._timer.timeout.connect(self._poll)
+        self._in_flight = False   # a sample is running or queued on the worker thread
 
     def _ensure_worker(self) -> None:
         if self._worker is not None or self._rdp:
@@ -50,6 +51,7 @@ class HardwareFeed(QObject):
         self._worker = HardwareActivityWorker()
         self._worker.moveToThread(self._thread)
         self._worker.data_ready.connect(self.payload_ready)
+        self._worker.data_ready.connect(self._on_sample_done)
         self._worker.error.connect(self._on_worker_error)
         self._request_sample.connect(self._worker.sample)
         # On thread finish (during quit), release the PDH query then delete the worker - both on the
@@ -58,7 +60,18 @@ class HardwareFeed(QObject):
         self._thread.finished.connect(self._worker.deleteLater)
         self._thread.start()
 
+    def _poll(self) -> None:
+        """Ask for a sample unless one is still pending: slower-than-the-timer samples would queue up
+        and keep running after the tab was left (#732)."""
+        if not self._in_flight:
+            self._in_flight = True
+            self._request_sample.emit()
+
+    def _on_sample_done(self, _payload: object) -> None:
+        self._in_flight = False
+
     def _on_worker_error(self, message: str) -> None:
+        self._in_flight = False
         self.logger.debug("hardware feed worker error: %s", message)
 
     def start(self) -> None:
@@ -67,7 +80,7 @@ class HardwareFeed(QObject):
             return
         if not self._timer.isActive():
             self._timer.start()
-        self._request_sample.emit()
+        self._poll()
 
     def stop(self) -> None:
         self._timer.stop()
@@ -77,6 +90,7 @@ class HardwareFeed(QObject):
         thread, worker = self._thread, self._worker
         self._worker = None
         self._thread = None
+        self._in_flight = False
         if thread is None:
             return
         if worker is not None:

@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QBoxLayout, QCheckBox, QLabel, QSlider,
     QSizePolicy, QStyle, QStyleOption, QLineEdit, QFrame, QToolButton, QButtonGroup,
     QPushButton, QColorDialog, QComboBox,
-    QApplication, QScrollArea, QAbstractSlider, QAbstractSpinBox, QAbstractButton,
+    QApplication, QScrollArea, QAbstractSpinBox, QAbstractButton,
     QStyledItemDelegate, QAbstractItemDelegate
 )
 from PyQt6.QtCore import (Qt, QSize, pyqtSignal, QPropertyAnimation, QEasingCurve, QPoint, QTimer, QObject, QEvent,
@@ -70,9 +70,12 @@ def install_wheel_guard(root: QWidget) -> None:
     Call once on a page/dialog (e.g. after building a settings page): scrolling the page then
     scrolls it, instead of changing the slider/combo/spin box the cursor passes over. Covers the
     custom Win11 controls too, since Win11ComboBox is a QComboBox and Win11Slider wraps a QSlider.
+
+    QSlider, never QAbstractSlider: that includes every QScrollBar, and a guarded scroll bar got the
+    wheel forwarded to itself until the stack overflowed (#731).
     """
     guard = _wheel_guard()
-    for cls in (QComboBox, QAbstractSpinBox, QAbstractSlider):
+    for cls in (QComboBox, QAbstractSpinBox, QSlider):
         for w in root.findChildren(cls):
             w.installEventFilter(guard)
             # Drop wheel-focus so a scroll can't first focus the control and then change it.
