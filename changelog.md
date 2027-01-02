@@ -75,6 +75,28 @@ ALSO
 
 ---
 
+## [2.3.0-rc.1] - January 2, 2027
+
+*A test build. Install it by hand from the release page, or let the app offer it if **Get beta
+versions** (Settings → General) is on. WinGet and the Store never offer prereleases.*
+
+The release candidate: unless testing turns something up, this becomes 2.3.0. Two Monitor fixes since beta.2.
+
+### Fixed
+
+- **The Monitor no longer freezes the first time you open a tab with a graph.** The window could stop
+  responding for a second or more while the graphs loaded. It now opens right away and the graph
+  follows. ([#736])
+- **Graphs no longer go empty when Windows switches between light and dark.** With the Monitor open on
+  Overview, the Network and Hardware graphs stayed blank until you reopened it. ([#736])
+
+### Developer notes
+
+- matplotlib is imported on a background thread (`_EngineImport` in `graph_host.py`), starting 100 ms
+  after the window shows. Starting it at once leaves the window white until the first paint.
+
+[#736]: https://github.com/erez-c137/NetSpeedTray/pull/736
+
 ## [2.3.0-beta.2] - January 1, 2027
 
 *A test build. Install it by hand from the release page, or let the app offer it if **Get beta
