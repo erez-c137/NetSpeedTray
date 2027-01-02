@@ -54,8 +54,7 @@ aren't saved; they stay on screen until you copy them or close the sheet.
 
 ## On the widget
 
-!!! tip "New in 2.3 - in testing"
-    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases) or with **Settings → General → Get beta versions**.
+*New in 2.3.*
 
 When the connection drops, a small mark replaces the upload arrow and the speeds dim. While everything's
 fine, nothing changes.
@@ -89,8 +88,7 @@ a problem holds. Times follow your language's own clock (3:05 PM / 15:05).
 
 ## Notifications
 
-!!! tip "New in 2.3 - in testing"
-    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases) or with **Settings → General → Get beta versions**.
+*New in 2.3.*
 
 NetSpeedTray tells you when the connection drops and when it's back:
 
@@ -125,8 +123,7 @@ everyone with the `DisableConnectionAlerts` policy (see [Deploying](deploying.md
 
 ## Connection history
 
-!!! tip "New in 2.3 - in testing"
-    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases) or with **Settings → General → Get beta versions**.
+*New in 2.3.*
 
 A sheet that shows when the connection dropped, where, and for how long - what you'd send your ISP.
 

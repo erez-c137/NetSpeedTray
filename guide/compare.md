@@ -88,8 +88,8 @@ of it, and moves with it - top, bottom, side, Small taskbar, multiple monitors
 - **Hardware:** CPU, GPU, RAM and VRAM, temperatures and power, from NVIDIA, AMD and Intel's own
   libraries with no admin; LibreHardwareMonitor optional for full CPU temperatures
   ([Hardware & temperatures](hardware.md)).
-- **Connection health:** a router check, Check connection's "where does the loss start" verdict, and in
-  2.3 (in testing) a drop mark, notifications and a connection history
+- **Connection health:** a router check, Check connection's "where does the loss start" verdict,
+  a drop mark, notifications and a connection history
   ([Connection health](connection-health.md)).
 - **History and data:** a Monitor window with history, per-app connections and statistics, a monthly
   data cap with alerts, CSV/JSON export ([The Monitor](monitor.md), [Data usage](data-usage.md)).

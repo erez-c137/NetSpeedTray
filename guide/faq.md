@@ -6,10 +6,10 @@ description: "Answers to common NetSpeedTray questions: accuracy, CPU use, admin
 
 ## Will it slow down my PC?
 
-No. It idles at about **40-50 MB** of RAM and near-zero CPU (about 0.1-0.2% at the default 1 s update, a
+No. It idles at about **40-55 MB** of RAM and near-zero CPU (about 0.1-0.2% at the default 1 s update, a
 bit more at 0.5 s), waking only to take its readings, so it's easy on a laptop battery. Opening the
 Monitor's Network or Hardware **charts** adds roughly **50-60 MB** until you close the Monitor; the
-Overview tab stays light. (40-50 MB is the figure Task Manager shows. The full working set, which counts
+Overview tab stays light. (40-55 MB is the figure Task Manager shows. The full working set, which counts
 shared Windows and Qt libraries, is about 100 MB.)
 
 For longer battery life, pick **Efficient (5s)** or **Power saver (10s)** in Settings → General → Update

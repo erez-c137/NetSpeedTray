@@ -50,21 +50,23 @@ winget install --id erez-c137.NetSpeedTray
 
 More in the guide: [Getting started →](https://erez-c137.github.io/NetSpeedTray/getting-started/)
 
-## Coming in 2.3 - try the test build
+## New in 2.3
 
-> **"Is it me or the internet?"** When your connection drops, a small mark replaces the upload arrow, a notification tells you when it's down and when it's back, and a new **Connection history** shows when it dropped, where, and for how long - the thing you'd send your ISP. Plus a **Bars** and a **Trend + bars** graph style, the mini graph **beside the numbers**, and an **hourly view** in Usage history.
->
-> It's in testing now: grab [the latest test build](https://github.com/erez-c137/NetSpeedTray/releases), or turn on **Settings → General → Get beta versions**, and tell me how it goes on the [testers thread](https://github.com/erez-c137/NetSpeedTray/issues/706). [Connection health in the guide →](https://erez-c137.github.io/NetSpeedTray/connection-health/)
+**"Is it me or the internet?"** When your connection drops, a small mark replaces the upload arrow, a notification tells you when it's down and when it's back, and **Connection history** shows when it dropped, where, and for how long - the thing you'd send your ISP. [Connection health →](https://erez-c137.github.io/NetSpeedTray/connection-health/)
+
+There's also a **Bars** and a **Trend + bars** graph style, the mini graph **beside the numbers**, a dock at the **left end of the taskbar**, a widget that slides with an **auto-hide taskbar**, **usage by hour**, and a much faster Monitor. [Everything that changed →](changelog.md)
+
+[▶ **Watch the one-minute tour**](https://erez-c137.github.io/NetSpeedTray/#see-it-in-a-minute) (captions only, no sound)
 
 ## Features
 
 - **Network on your taskbar.** Live upload and download speeds, every second by default (0.5 s to 10 s if you like). It finds your internet connection on its own or watches the adapters you pick, and color-codes heavy traffic. It's docked into the taskbar itself, so it stays put through the Start menu, Quick Settings and the tray overflow. [The widget →](https://erez-c137.github.io/NetSpeedTray/widget/)
-- **Every taskbar, every position.** Bottom, top, left or right, and Windows 11's Small taskbar - it follows when you move or resize the taskbar, steps aside for your app buttons, and can show on every taskbar. [Positioning →](https://erez-c137.github.io/NetSpeedTray/widget/#positioning)
-- **A mini graph your way.** A trend line behind the numbers (Bars, Trend + bars and a side position are in the 2.3 test build), in your colors, auto-scaled or fixed to your plan speed. [The mini graph →](https://erez-c137.github.io/NetSpeedTray/widget/#the-mini-graph)
+- **Every taskbar, every position.** Bottom, top, left or right, and Windows 11's Small taskbar - it follows when you move or resize the taskbar, steps aside for your app buttons, slides with an auto-hide taskbar, docks at either end, and can show on every taskbar. [Positioning →](https://erez-c137.github.io/NetSpeedTray/widget/#positioning)
+- **A mini graph your way.** Trend, Bars or Trend + bars, behind the numbers or beside them, in your colors, auto-scaled or fixed to your plan speed. [The mini graph →](https://erez-c137.github.io/NetSpeedTray/widget/#the-mini-graph)
 - **Hardware stats too.** CPU and GPU usage, temperature, power, RAM and VRAM - NVIDIA, AMD and Intel, from the card maker's own library where it can. Two or more GPUs? Pick the one the taskbar shows; the hover card lists them all. [Hardware & temperatures →](https://erez-c137.github.io/NetSpeedTray/hardware/)
-- **Is it me or the internet?** A light check of your own router gives a plain verdict - **Router: Good / OK / Slow**. **Check connection** tells you whether packet loss starts on your Wi-Fi or beyond it, and in 2.3 (in testing) drops get a mark, a notification and a history. [Connection health →](https://erez-c137.github.io/NetSpeedTray/connection-health/)
+- **Is it me or the internet?** A light check of your own router gives a plain verdict - **Router: Good / OK / Slow**. **Check connection** tells you whether packet loss starts on your Wi-Fi or beyond it, and when the connection drops you get a mark on the widget, a notification and a history to send your ISP. [Connection health →](https://erez-c137.github.io/NetSpeedTray/connection-health/)
 - **The Monitor.** One window, three tabs - **Overview, Network, Hardware** - with history charts, per-app connections, per-process resource use, and statistics you can export to CSV/JSON. [The Monitor →](https://erez-c137.github.io/NetSpeedTray/monitor/)
-- **Usage & data caps.** Usage by day, month and year (by hour in 2.3, in testing), a monthly cap with your billing reset day, and 80% / 100% alerts. Your history is exact bytes in a local SQLite file you can back up, query or wipe. [Data usage →](https://erez-c137.github.io/NetSpeedTray/data-usage/)
+- **Usage & data caps.** Usage by hour, day, month and year, a monthly cap with your billing reset day, and 80% / 100% alerts. Your history is exact bytes in a local SQLite file you can back up, query or wipe. [Data usage →](https://erez-c137.github.io/NetSpeedTray/data-usage/)
 - **Make it yours.** Fonts, colors for light and dark taskbars, arrow styles, speed units, layouts, and a live preview in Settings that shows the exact effect before you save. [Settings →](https://erez-c137.github.io/NetSpeedTray/settings/)
 
 <p align="center">
@@ -91,7 +93,7 @@ Details: [Privacy Policy](privacy.md) · [Privacy in the guide](https://erez-c13
 <details>
 <summary><b>Will it slow down my PC?</b></summary>
 
-No. It idles at about **40-50 MB** of RAM and near-zero CPU (~0.1-0.2% at the default 1 s update), waking only to take its readings, so it's easy on a laptop battery. Opening the Monitor's charts adds roughly 50-60 MB until you close it. [More in the FAQ →](https://erez-c137.github.io/NetSpeedTray/faq/#will-it-slow-down-my-pc)
+No. It idles at about **40-55 MB** of RAM and near-zero CPU (~0.1-0.2% at the default 1 s update), waking only to take its readings, so it's easy on a laptop battery. Opening the Monitor's charts adds roughly 50-60 MB until you close it. [More in the FAQ →](https://erez-c137.github.io/NetSpeedTray/faq/#will-it-slow-down-my-pc)
 
 </details>
 

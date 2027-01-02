@@ -38,7 +38,7 @@ carry a signature at all, so check the zip against `checksums.txt` (below).
 Each GitHub release also has a `checksums.txt` with the SHA-256 of every file. Compare it with:
 
 ```powershell
-Get-FileHash .\NetSpeedTray-2.2.3-x64-Setup.exe -Algorithm SHA256
+Get-FileHash .\NetSpeedTray-2.3.0-x64-Setup.exe -Algorithm SHA256
 ```
 
 ## Updates check themselves

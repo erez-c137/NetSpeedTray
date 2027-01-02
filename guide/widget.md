@@ -53,8 +53,7 @@ Turn it on in **Settings → Widget → Show mini graph**.
 
 ### Graph styles
 
-!!! tip "New in 2.3 - in testing"
-    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases) or with **Settings → General → Get beta versions**.
+*New in 2.3.*
 
 **Graph style** has three choices:
 
@@ -77,8 +76,7 @@ first minutes after start, say); plain Trend stretches as before.
 
 ### Graph position
 
-!!! tip "New in 2.3 - in testing"
-    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases) or with **Settings → General → Get beta versions**.
+*New in 2.3.*
 
 **Graph position**: **Behind the numbers** (the default), **Left** or **Right**. Beside the numbers, the
 widget grows by a narrow strip. Left and right are the physical sides in every language. On a side
@@ -115,7 +113,7 @@ Most of this is on **Settings → Appearance**, with a live preview at the botto
   automatic **Kbps · Mbps · Gbps**, in bits or bytes, decimal or binary (MiB/s). Mbps matches internet
   plans, MB/s matches download apps. Automatic units never drop to B/s or bps: 300 B/s reads 0.3 KB/s, and
   idle reads 0.0 KB/s. **Decimal places**, **Hide unit suffix** and **Short unit labels** (Mb) are here too.
-- Units are dimmer (2.3, in testing; automatic, no switch) - the unit ("KB/s", "Mbps") is drawn a step dimmer than the number, in the default
+- Units are dimmer (new in 2.3; automatic, no switch) - the unit ("KB/s", "Mbps") is drawn a step dimmer than the number, in the default
   color and the speed-band colors, on dark and light taskbars. Each unit color keeps at least 4.5:1
   contrast against its taskbar and falls back to the number's color where it wouldn't (an opaque or accent
   background). Custom text colors and High Contrast are left as they are.
@@ -134,8 +132,7 @@ Most of this is on **Settings → Appearance**, with a live preview at the botto
 
 ### Hardware label palettes
 
-!!! tip "New in 2.3 - in testing"
-    This arrives with 2.3. Try it now in the [test build](https://github.com/erez-c137/NetSpeedTray/releases) or with **Settings → General → Get beta versions**.
+*New in 2.3.*
 
 The CPU and GPU labels come in four brand-color palettes (Settings → Hardware → **Indicator color**):
 
@@ -171,13 +168,13 @@ needs Location access; both are read locally and never sent (see the [FAQ](faq.m
   the widget it steps aside, and comes back when there's room. It never sits on the weather button unless
   you drag it there. Turn this off to keep it visible.
 - **Keep visible in fullscreen** - keeps it showing over fullscreen apps. Otherwise the widget hides while
-  a fullscreen game or video fills its monitor, even when you're working on another monitor (2.3, in testing).
-- **Dock at the left end of the taskbar** (2.3, in testing; top or bottom taskbars) - the widget sits just
+  a fullscreen game or video fills its monitor, even when you're working on another monitor (since 2.3).
+- **Dock at the left end of the taskbar** (new in 2.3; top or bottom taskbars) - the widget sits just
   right of the Widgets button, or at the far left when Widgets is off. Drag it along the bar to move it;
   **Reset position** brings it back. It still steps aside for app buttons and hides for fullscreen apps.
   The switch is grayed out, with the reason, under **Free move**, on a side taskbar, and when your taskbar
   icons are left-aligned (Start already sits there, so the widget stays next to the clock).
-- **Auto-hide taskbars** (2.3, in testing) - the widget slides out and back in with the taskbar instead of
+- **Auto-hide taskbars** (new in 2.3) - the widget slides out and back in with the taskbar instead of
   lingering on the desktop.
 
 ### Side and Small taskbars

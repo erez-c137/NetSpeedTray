@@ -8,10 +8,9 @@ Every release, with what changed and why, is in
 [changelog.md](https://github.com/erez-c137/NetSpeedTray/blob/main/changelog.md) on GitHub. The short,
 friendly version of each release is on the [releases page](https://github.com/erez-c137/NetSpeedTray/releases).
 
-## New in 2.3 (in testing)
+## New in 2.3
 
-2.3, "Is it me or the internet?", is out as a test build. Turn on **Settings → General → Get beta
-versions** to get it, or install it by hand from the releases page.
+The "Is it me or the internet?" release. The highlights:
 
 - A [mark on the widget](connection-health.md#on-the-widget) when your connection drops, and
   [notifications](connection-health.md#notifications) when it's down and when it's back.
@@ -25,5 +24,5 @@ versions** to get it, or install it by hand from the releases page.
 - Dimmer units, four [label palettes](widget.md#hardware-label-palettes), and an
   [hourly view](data-usage.md#usage-history) in Usage history.
 - [Lock position](widget.md#positioning) that keeps the widget where you put it.
-- A much faster Monitor on long histories, and High Contrast support throughout.
+- A much faster Monitor, with long histories and with many processes, and High Contrast support throughout.
 - All 16 translations reviewed line by line.
