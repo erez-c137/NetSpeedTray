@@ -20,7 +20,7 @@ description: "Fix common NetSpeedTray problems: the widget is missing or misplac
 ## It landed in the middle of the taskbar after standby
 
 On a scaled screen (say 4K at 175%), Qt could keep reporting 100% after a wake while Windows said 175%.
-In 2.3 (in testing), the widget is placed by the scale Qt actually uses once the two disagree for 5 seconds. It can
+Since 2.3, the widget is placed by the scale Qt actually uses once the two disagree for 5 seconds. It can
 still draw small until Qt picks the scale up again - a restart fixes that.
 
 ## SmartScreen or Smart App Control blocks it
