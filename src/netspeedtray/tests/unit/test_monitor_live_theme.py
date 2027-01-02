@@ -462,3 +462,38 @@ def test_the_support_card_is_rebuilt_in_the_new_theme(q_app, monkeypatch):
         assert prompt.host.layout().indexOf(prompt.card) >= 0
     finally:
         w.close()
+
+
+def _flip_on_overview(w, monkeypatch, dark):
+    """A theme change while Overview shows, on a SHOWN window: only then does the page stack bring an
+    old chart tab up for a moment as it swaps pages. Returns the old chart tabs that were shown."""
+    shown = []
+    for d in w._descriptors[1:]:
+        if d.page is not None:
+            page, real = d.page, d.page.showEvent
+            monkeypatch.setattr(page, "showEvent", lambda e, p=page, r=real: (shown.append(p), r(e)))
+    _theme(monkeypatch, dark)
+    w._retheme()
+    QTest.qWait(50)   # the retired pages are deleted
+    return shown
+
+
+def test_a_theme_change_on_overview_keeps_the_charts(q_app, monkeypatch):
+    """The old chart tab was shown while it was being replaced, took the shared canvas back and was
+    deleted with it: every chart stayed empty until the Monitor was reopened."""
+    _theme(monkeypatch, True)
+    w = _window()
+    try:
+        w.show()
+        w.select_tab("network")
+        assert _wait_for(lambda: w._graph_host._loaded)
+        w.select_tab("overview")
+        shown = _flip_on_overview(w, monkeypatch, False)
+        canvas = w._graph_host.renderer.canvas
+        assert not shown and not sip.isdeleted(canvas)
+        assert w._stack.count() == len(w._descriptors) and w._stack.currentIndex() == 0
+        w.select_tab("network")
+        slot = w._descriptors[1].page._plot_slot
+        assert slot.layout().count() == 1 and canvas.parentWidget() is slot
+    finally:
+        w.close()

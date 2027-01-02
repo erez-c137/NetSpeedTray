@@ -356,6 +356,11 @@ class MonitorWindow(QWidget):
                 self._graph_host.park_canvas()   # out of the tab about to be retired
             except Exception as e:
                 self.logger.debug("Graph canvas park failed: %s", e)
+        # A blank page stays on top during the swap: removing the shown page makes the stack show its
+        # neighbor, and an old chart tab shown that way took the shared canvas back, to be deleted with it.
+        blank = self._placeholder()
+        self._stack.addWidget(blank)   # last, so the tabs keep their indexes
+        self._stack.setCurrentWidget(blank)
         for i, d in enumerate(self._descriptors):
             if d.page is None:
                 continue
@@ -388,7 +393,10 @@ class MonitorWindow(QWidget):
             except Exception as e:
                 self.logger.debug("Graph re-theme failed: %s", e)
         if 0 <= current < len(self._descriptors):
+            self._stack.setCurrentIndex(current)
             self._on_tab_changed(current)
+        self._stack.removeWidget(blank)
+        blank.deleteLater()
         self._sweep_timer.start(0)   # delete the parked pages once back in the event loop
         if lost_focus:
             btn = self._tab_bar.current_button()
