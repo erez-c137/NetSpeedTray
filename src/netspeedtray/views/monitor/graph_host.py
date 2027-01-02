@@ -15,6 +15,9 @@ GraphHost writes its own clean, render-only data callback.
 
 IMPORT FIREWALL: this module imports nothing from netspeedtray.views.graph at module scope. Every
 graph import is lazy (inside ensure_loaded / the refresh methods).
+
+The first import takes seconds on a slow PC (matplotlib also lists the installed fonts), so the first
+attach_to() of a session runs it on a background thread and mounts the chart when it is done (#732).
 """
 from __future__ import annotations
 
@@ -23,10 +26,59 @@ import threading
 from datetime import datetime
 from typing import Any, Dict, Optional, Tuple
 
-from PyQt6.QtCore import QEvent, QObject, Qt, QThread, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QWidget, QVBoxLayout
 
 from netspeedtray.utils import styles as su   # matplotlib-free; OK at module scope under the firewall
+
+
+# Let the window draw itself before the import starts: both need Python's lock, and a Monitor opened on
+# a chart tab stayed white meanwhile.
+_IMPORT_DELAY_MS = 100
+_IMPORT_POLL_MS = 25   # then, how often a waiting host checks the background import
+
+
+class _EngineImport:
+    """The process-wide import of the graph engine (and matplotlib), run once on its own thread."""
+    _thread: Optional[threading.Thread] = None
+    _ready = False
+
+    @staticmethod
+    def _load() -> None:
+        import netspeedtray.views.graph.coordinator  # noqa: F401
+        import netspeedtray.views.graph.renderer  # noqa: F401
+        import netspeedtray.views.graph.worker  # noqa: F401
+        import netspeedtray.views.monitor.graph_hover  # noqa: F401
+
+    @classmethod
+    def _run(cls) -> None:
+        try:
+            cls._load()
+            cls._ready = True
+        except Exception as e:   # the waiting host imports again on the UI thread, which reports it
+            logging.getLogger("NetSpeedTray.GraphHost").warning("Graph engine import failed: %s", e)
+
+    @classmethod
+    def ready(cls) -> bool:
+        """True once the engine can be used without blocking. Never judged by sys.modules: a module
+        is listed there while it is still being imported."""
+        return cls._ready
+
+    @classmethod
+    def mark_ready(cls) -> None:
+        cls._ready = True
+
+    @classmethod
+    def start(cls) -> None:
+        if cls._ready or cls.running():
+            return
+        # Not a daemon: quitting mid-import waits for it instead of ending Python under it.
+        cls._thread = threading.Thread(target=cls._run, name="GraphEngineImport", daemon=False)
+        cls._thread.start()
+
+    @classmethod
+    def running(cls) -> bool:
+        return cls._thread is not None and cls._thread.is_alive()
 
 
 def bind_reader_thread(thread: QThread, widget_state, on_ident=None) -> None:
@@ -381,6 +433,13 @@ class GraphHost(QObject):
         self.interaction = _InteractionShim()
         self.config_handler = _ConfigHandlerShim(self)
 
+        # The first attach_to() of a session waits here while the engine is imported (see _EngineImport).
+        self._pending_slot = None             # the plot-slot layout to mount the canvas in
+        self._realtime_wanted = False         # start_realtime() was asked for meanwhile
+        self._import_started = False
+        self._import_timer = QTimer(self)
+        self._import_timer.timeout.connect(self._check_import)
+
         # built on first ensure_loaded()
         self.renderer = None
         self.worker = None
@@ -400,6 +459,7 @@ class GraphHost(QObject):
         from netspeedtray.views.graph.renderer import GraphRenderer
         from netspeedtray.views.graph.worker import GraphDataWorker
         from netspeedtray.views.graph.coordinator import GraphCoordinator
+        _EngineImport.mark_ready()
 
         # The renderer builds the canvas inside a container; we reparent renderer.canvas per tab.
         self._canvas_container = QWidget()
@@ -439,6 +499,30 @@ class GraphHost(QObject):
         self._hover.attach()
 
         self._loaded = True
+
+    def _must_wait(self) -> bool:
+        """The engine is not imported yet: using it now would freeze the window for the import."""
+        return not self._loaded and not _EngineImport.ready()
+
+    def _check_import(self) -> None:
+        """Start the background import, then mount the chart in the waiting tab once it ended."""
+        if not self._import_started:
+            self._import_started = True
+            _EngineImport.start()
+            self._import_timer.start(_IMPORT_POLL_MS)
+            return
+        if _EngineImport.running():
+            return
+        self._import_timer.stop()
+        slot, self._pending_slot = self._pending_slot, None
+        if self._is_closing or slot is None:
+            return
+        try:
+            self._mount(slot, self._current_stat)
+            if self._realtime_wanted:
+                self.start_realtime()
+        except Exception as e:
+            self.logger.error("The graph could not be shown: %s", e, exc_info=True)
 
     def _route_settings(self, page, anchor_key=None) -> None:
         """The widget's settings router (NetworkSpeedWidget.open_settings)."""
@@ -482,6 +566,7 @@ class GraphHost(QObject):
     def park_canvas(self) -> None:
         """Move the shared canvas out of the tab that holds it (back into its own hidden container),
         so a tab can be retired without taking the canvas down with it."""
+        self._pending_slot = None   # the retired tab's; the rebuilt tab attaches again when shown
         canvas = getattr(self.renderer, "canvas", None) if self.renderer is not None else None
         if canvas is not None and self._canvas_container is not None:
             canvas.setParent(self._canvas_container)
@@ -489,7 +574,22 @@ class GraphHost(QObject):
     # ------------------------------------------------------------------ canvas hosting
 
     def attach_to(self, plot_slot_layout, stat_type: str) -> None:
-        """Reparent the single canvas into ``plot_slot_layout`` and refresh for ``stat_type``."""
+        """Reparent the single canvas into ``plot_slot_layout`` and refresh for ``stat_type``. The
+        first time in a session the engine is imported in the background first, so the tab shows at
+        once and the chart follows."""
+        if self._is_closing:
+            return
+        if self._must_wait():
+            self._current_stat = stat_type
+            self._pending_slot = plot_slot_layout
+            if not self._import_timer.isActive():
+                self._import_started = False
+                self._import_timer.start(_IMPORT_DELAY_MS)
+            return
+        self._mount(plot_slot_layout, stat_type)
+
+    def _mount(self, plot_slot_layout, stat_type: str) -> None:
+        self._pending_slot = None   # a tab that was waiting for the import must not take it back
         self.ensure_loaded()
         self._current_stat = stat_type
         canvas = self.renderer.canvas
@@ -509,12 +609,18 @@ class GraphHost(QObject):
         in-flight reply for the previous stat can't paint the new one."""
         if self._is_closing or stat_type == self._current_stat:
             return
+        if self._must_wait():
+            self._current_stat = stat_type   # drawn when the chart is mounted
+            return
         self.ensure_loaded()
         self._current_stat = stat_type
         self._accept_from_seq = self._current_request_id + 1
         self.update_graph(show_loading=True)
 
     def start_realtime(self) -> None:
+        self._realtime_wanted = True
+        if self._must_wait():
+            return
         self.ensure_loaded()
         try:
             self.coordinator.start_realtime()   # itself a no-op while _is_live_update_enabled is False
@@ -522,6 +628,7 @@ class GraphHost(QObject):
             self.logger.debug("start_realtime failed: %s", e)
 
     def stop_realtime(self) -> None:
+        self._realtime_wanted = False
         try:
             if self.coordinator is not None:
                 self.coordinator.stop_realtime()
@@ -559,6 +666,11 @@ class GraphHost(QObject):
         resets the renderer's sticky y-limits, and clears stale visuals - so switching periods on
         the shared canvas behaves exactly like the standalone graph window."""
         if self._is_closing:
+            return
+        if self._must_wait():
+            self._history_period_value = int(period_value)
+            self.config_handler.queue_config_update(
+                {"history_period_slider_value": self._history_period_value})
             return
         self.ensure_loaded()
         self._history_period_value = int(period_value)
@@ -645,6 +757,9 @@ class GraphHost(QObject):
         """Scope the network graph + its totals to one NIC ('all'/None = every interface). Raises the
         dedup floor so an in-flight all-interface reply can't paint the newly-filtered view."""
         if self._is_closing:
+            return
+        if self._must_wait():
+            self.interface_filter = None if name in (None, "all") else name
             return
         self.ensure_loaded()
         self.interface_filter = None if name in (None, "all") else name
@@ -792,6 +907,8 @@ class GraphHost(QObject):
         objects, not the module. (Overview never imports it, so a glance-only session stays at
         baseline.) Idempotent: safe if called more than once or before ensure_loaded()."""
         self._is_closing = True
+        self._import_timer.stop()
+        self._pending_slot = None
         self.stop_realtime()
 
         try:

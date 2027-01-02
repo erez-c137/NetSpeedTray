@@ -28,6 +28,7 @@ from netspeedtray.views.monitor.timeline_selector import TimelineSelector
 from netspeedtray.views.monitor.network.header import _period_value
 
 _TELEMETRY_MS = 1000
+_FIRST_READING_MS = 100   # the process list starts this long after the tab shows
 
 
 class HardwareTab(QWidget):
@@ -113,6 +114,11 @@ class HardwareTab(QWidget):
         body.addWidget(splitter, 1)
         root.addLayout(body, 1)
 
+        # The first reading builds ~100 rows. Wait for the window to draw itself, or it stays white.
+        self._feed_timer = QTimer(self)
+        self._feed_timer.setSingleShot(True)
+        self._feed_timer.setInterval(_FIRST_READING_MS)
+        self._feed_timer.timeout.connect(self._start_feed)
         self._feed = HardwareFeed(self)
         self._feed.payload_ready.connect(self._list.set_payload)
         self._feed.unavailable.connect(self._list.set_unavailable)
@@ -192,6 +198,9 @@ class HardwareTab(QWidget):
         self._apply_graph(first_mount=True)
         self._update_telemetry()       # paint once immediately, then tick
         self._tele_timer.start()
+        self._feed_timer.start()
+
+    def _start_feed(self) -> None:
         try:
             self._feed.start()
         except Exception:
@@ -199,6 +208,7 @@ class HardwareTab(QWidget):
 
     def hideEvent(self, event) -> None:
         self._tele_timer.stop()
+        self._feed_timer.stop()
         try:
             self._host.stop_realtime()
         except Exception:
@@ -212,6 +222,7 @@ class HardwareTab(QWidget):
     def teardown(self) -> None:
         # GraphHost is owned + torn down by the MonitorWindow; we stop our loops + tear down the feed.
         self._tele_timer.stop()
+        self._feed_timer.stop()
         try:
             self._host.stop_realtime()
         except Exception:
